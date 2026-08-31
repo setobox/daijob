@@ -2,6 +2,9 @@
   "name": "@daijob/cli",
   "version": "0.0.1",
   "private": true,
+  "bin": {
+    "daijob": "./dist/index.js"
+  },
   "type": "module",
   "scripts": {
     "build": "vp pack",
