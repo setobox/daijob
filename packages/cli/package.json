@@ -1,0 +1,15 @@
+{
+  "name": "@daijob/cli",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp pack",
+    "dev": "node src/index.ts",
+    "start": "node dist/index.js",
+    "prepublishOnly": "vp run build"
+  },
+  "dependencies": {
+    "citty": "catalog:"
+  }
+}
