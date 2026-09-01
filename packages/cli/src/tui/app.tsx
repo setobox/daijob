@@ -1,52 +1,46 @@
-import { Box, Text, useApp, useInput } from "ink";
-import { useEffect, useState } from "react";
+import { Box, Text, useInput } from "ink";
+import { useState } from "react";
 
 export function App() {
   const [input, setInput] = useState("");
-  const [submittedInput, setSubmittedInput] = useState<string>();
-  const { exit, waitUntilRenderFlush } = useApp();
+  const [messages, setMessages] = useState<string[]>([]);
 
-  useInput(
-    (character, key) => {
-      if (key.return) {
-        setSubmittedInput(input);
+  useInput((character, key) => {
+    if (key.return) {
+      if (!input) {
         return;
       }
 
-      if (key.backspace || key.delete) {
-        setInput((currentInput) => currentInput.slice(0, -1));
-        return;
-      }
-
-      if (character && !key.ctrl && !key.meta) {
-        setInput((currentInput) => currentInput + character);
-      }
-    },
-    { isActive: submittedInput === undefined },
-  );
-
-  useEffect(() => {
-    if (submittedInput === undefined) {
+      setMessages((currentMessages) => [...currentMessages, input]);
+      setInput("");
       return;
     }
 
-    void waitUntilRenderFlush().then(() => exit());
-  }, [exit, submittedInput, waitUntilRenderFlush]);
+    if (key.backspace || key.delete) {
+      setInput((currentInput) => currentInput.slice(0, -1));
+      return;
+    }
+
+    if (character && !key.ctrl && !key.meta) {
+      setInput((currentInput) => currentInput + character);
+    }
+  });
 
   return (
     <Box flexDirection="column">
       <Text>daijob</Text>
       <Text> </Text>
-      <Text>
-        › {input}
-        {submittedInput === undefined ? "_" : ""}
-      </Text>
-      {submittedInput === undefined ? null : (
-        <>
+
+      {messages.map((message, index) => (
+        <Box key={`${index}:${message}`} flexDirection="column">
+          <Text>› {message}</Text>
           <Text> </Text>
-          <Text>You: {submittedInput}</Text>
-        </>
-      )}
+          <Text>echo: {message}</Text>
+          <Text> </Text>
+        </Box>
+      ))}
+
+      <Text>› {input}_</Text>
     </Box>
   );
 }
