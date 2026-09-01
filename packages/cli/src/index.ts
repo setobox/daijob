@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 
 import { defineCommand, runMain } from "citty";
+import { render } from "ink";
+import { createElement } from "react";
+import { App } from "./tui/app.js";
 
 const main = defineCommand({
   meta: {
@@ -9,9 +12,10 @@ const main = defineCommand({
     description: "Your personal job-search agent",
   },
 
-  run() {
-    console.log("daijob — your personal job-search agent");
+  async run() {
+    const { waitUntilExit } = render(createElement(App));
+    await waitUntilExit();
   },
 });
 
-runMain(main);
+void runMain(main);
