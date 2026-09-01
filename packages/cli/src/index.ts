@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { createEchoAgent } from "@daijob/agent";
 import { defineCommand, runMain } from "citty";
 import { render } from "ink";
 import { createElement } from "react";
@@ -13,7 +14,8 @@ const main = defineCommand({
   },
 
   async run() {
-    const { waitUntilExit } = render(createElement(App));
+    const agent = createEchoAgent();
+    const { waitUntilExit } = render(createElement(App, { agent }));
     await waitUntilExit();
   },
 });
