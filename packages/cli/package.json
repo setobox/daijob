@@ -3,16 +3,21 @@
   "version": "0.0.1",
   "private": true,
   "bin": {
-    "daijob": "./dist/index.js"
+    "daijob": "./dist/index.mjs"
   },
   "type": "module",
   "scripts": {
     "build": "vp pack",
-    "dev": "node src/index.ts",
-    "start": "node dist/index.js",
+    "dev": "vp pack && node dist/index.mjs",
+    "start": "node dist/index.mjs",
     "prepublishOnly": "vp run build"
   },
   "dependencies": {
-    "citty": "catalog:"
+    "citty": "catalog:",
+    "ink": "catalog:",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@types/react": "catalog:"
   }
 }
