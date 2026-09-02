@@ -6,7 +6,7 @@ import type {
   SessionRecord,
   ToolInvocationRecord,
 } from "../domain/index.js";
-import { profileRecordSchema, sessionRecordSchema } from "../domain/index.js";
+import { jobRecordSchema, profileRecordSchema, sessionRecordSchema } from "../domain/index.js";
 import type { SessionService } from "../sessions/index.js";
 import { ToolRegistry } from "./registry.js";
 import type {
@@ -51,6 +51,14 @@ const persistedResultSchema = z.strictObject({
       profile: profileRecordSchema,
       markdown: z.string(),
       markdownPath: z.string(),
+    }),
+    z.strictObject({
+      kind: z.literal("job-created"),
+      message: z.string(),
+      job: jobRecordSchema,
+      session: sessionRecordSchema,
+      summary: z.string(),
+      jdPath: z.string(),
     }),
   ]) satisfies z.ZodType<ToolPresentation>,
 });
@@ -235,7 +243,7 @@ export class ToolExecutor {
     input,
     owner,
   }: RunValidatedInput): Promise<ToolExecutionResult> {
-    const availability = definition.checkAvailability(context, input);
+    const availability = await definition.checkAvailability(context, input);
     if (!availability.available) {
       return this.#unavailable(owner, invocation, availability);
     }
@@ -350,6 +358,20 @@ export class ToolExecutor {
         });
       }
 
+      if (
+        definition.interaction !== undefined &&
+        request.approved === true &&
+        owner.pendingInteraction &&
+        owner.pendingInteraction.kind !== "confirm"
+      ) {
+        return this.resolveInteraction({
+          sessionId: request.sessionId,
+          interactionId: owner.pendingInteraction.id,
+          value: request.input,
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
+        });
+      }
+
       if (owner.pendingInteraction?.toolCallId === request.toolCallId) {
         return {
           status: "interaction-required",
@@ -415,7 +437,7 @@ export class ToolExecutor {
     }
 
     const context = await this.#context(request.entryPoint, request.sessionId, request.signal);
-    const availability = definition.checkAvailability(context, parsedInput.data);
+    const availability = await definition.checkAvailability(context, parsedInput.data);
     if (!availability.available) {
       return this.#unavailable(owner, invocation, availability);
     }
@@ -447,6 +469,16 @@ export class ToolExecutor {
         return this.#unavailable(owner, invocation, {
           available: false,
           reason: `工具 ${definition.id} 未配置交互请求。`,
+        });
+      }
+
+      if (definition.interaction.isRequired?.(context, parsedInput.data) === false) {
+        return this.#runValidated({
+          context,
+          definition,
+          invocation: { ...invocation, input: parsedInput.data },
+          input: parsedInput.data,
+          owner,
         });
       }
 
@@ -570,7 +602,7 @@ export class ToolExecutor {
     }
 
     const context = await this.#context("tui", request.sessionId, request.signal);
-    const availability = definition.checkAvailability(context, parsedInput.data);
+    const availability = await definition.checkAvailability(context, parsedInput.data);
     if (!availability.available) {
       return this.#unavailable(owner, invocation, availability);
     }
@@ -611,6 +643,16 @@ export class ToolExecutor {
         return this.#unavailable(owner, invocation, {
           available: false,
           reason: `工具 ${definition.id} 未配置交互请求。`,
+        });
+      }
+      if (definition.interaction.isRequired?.(context, parsedInput.data) === false) {
+        owner = await this.#sessions.get(request.sessionId);
+        return this.#runValidated({
+          context,
+          definition,
+          invocation: { ...invocation, input: parsedInput.data, status: "pending" },
+          input: parsedInput.data,
+          owner,
         });
       }
       const nextInteraction = await definition.interaction.create(

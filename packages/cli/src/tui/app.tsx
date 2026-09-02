@@ -630,7 +630,11 @@ export function App({
         type: "page.set",
         page: {
           kind: "loading",
-          message: submittedInput.startsWith("/add") ? "正在分析简历…" : "正在执行命令…",
+          message: submittedInput.startsWith("/add")
+            ? "正在分析简历…"
+            : submittedInput.startsWith("/job")
+              ? "正在分析 JD…"
+              : "正在执行命令…",
           returnPage,
         },
       });
@@ -824,6 +828,18 @@ export function App({
           notice: {
             tone: "success",
             text: `个人信息已刷新：${presentation.markdownPath}`,
+          },
+        });
+        return;
+      }
+
+      if (presentation.kind === "job-created") {
+        dispatch({ type: "session.added", session: presentation.session });
+        dispatch({
+          type: "notice.set",
+          notice: {
+            tone: "success",
+            text: `Job 已创建，JD 保存至 ${presentation.jdPath}`,
           },
         });
         return;

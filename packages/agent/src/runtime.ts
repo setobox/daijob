@@ -27,7 +27,11 @@ function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
-function buildSystemPrompt(basePrompt: string | undefined, profileMarkdown: string | undefined) {
+function buildSystemPrompt(
+  basePrompt: string | undefined,
+  profileMarkdown: string | undefined,
+  jobContext: string | undefined,
+) {
   const sections = [basePrompt?.trim()];
   if (profileMarkdown?.trim()) {
     sections.push(
@@ -35,6 +39,15 @@ function buildSystemPrompt(basePrompt: string | undefined, profileMarkdown: stri
         "以下是用户已确认的个人信息。回答时只能使用其中明确记录的事实，不得编造经历：",
         "",
         profileMarkdown.trim(),
+      ].join("\n"),
+    );
+  }
+  if (jobContext?.trim()) {
+    sections.push(
+      [
+        "以下是当前 Job 的已确认上下文。回答时应以原始 JD 和结构化信息为准：",
+        "",
+        jobContext.trim(),
       ].join("\n"),
     );
   }
@@ -74,7 +87,11 @@ export function createAgent({ model, systemPrompt }: CreateAgentOptions): Agent 
       try {
         options?.signal?.throwIfAborted();
 
-        const effectiveSystemPrompt = buildSystemPrompt(systemPrompt, request.profileMarkdown);
+        const effectiveSystemPrompt = buildSystemPrompt(
+          systemPrompt,
+          request.profileMarkdown,
+          request.jobContext,
+        );
         const response = model.stream({
           messages: [...request.history, userMessage],
           ...(effectiveSystemPrompt ? { system: effectiveSystemPrompt } : {}),

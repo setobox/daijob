@@ -1,5 +1,10 @@
 import type { ZodType } from "zod";
-import type { PendingInteraction, ProfileRecord, SessionRecord } from "../domain/index.js";
+import type {
+  JobRecord,
+  PendingInteraction,
+  ProfileRecord,
+  SessionRecord,
+} from "../domain/index.js";
 import type { SessionService } from "../sessions/index.js";
 
 export type ToolExecutionPolicy = "auto" | "confirm" | "interactive";
@@ -47,6 +52,14 @@ export type ToolPresentation =
       profile: ProfileRecord;
       markdown: string;
       markdownPath: string;
+    }
+  | {
+      kind: "job-created";
+      message: string;
+      job: JobRecord;
+      session: SessionRecord;
+      summary: string;
+      jdPath: string;
     };
 
 export interface ToolContext {
@@ -58,6 +71,7 @@ export interface ToolContext {
 }
 
 export interface ToolInteractionDefinition<Input> {
+  isRequired?(context: ToolContext, input: Input): boolean;
   create(
     context: ToolContext,
     input: Input,
@@ -86,7 +100,10 @@ export interface ToolDefinition<Input, Output> {
   executionPolicy?: ToolExecutionPolicy;
   confirmation?(context: ToolContext, input: Input): ToolConfirmation;
   interaction?: ToolInteractionDefinition<Input>;
-  checkAvailability(context: ToolContext, input: Input): ToolAvailability;
+  checkAvailability(
+    context: ToolContext,
+    input: Input,
+  ): ToolAvailability | Promise<ToolAvailability>;
   execute(context: ToolContext, input: Input): Promise<Output>;
   present(result: Output): ToolPresentation;
 }

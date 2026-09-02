@@ -2,6 +2,7 @@ export type DataStoreErrorCode =
   | "invalid-data"
   | "unsupported-schema-version"
   | "unsafe-path"
+  | "file-exists"
   | "io-error";
 
 export interface DataStoreErrorOptions {
