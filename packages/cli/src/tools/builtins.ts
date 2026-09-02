@@ -3,6 +3,7 @@ import type { SessionRecord } from "../domain/index.js";
 import { ToolRegistry } from "./registry.js";
 import type { ToolDefinition } from "./types.js";
 import { createProfileTools, type ProfileToolDependencies } from "./profile-tools.js";
+import { createJobTool, type JobToolDependencies } from "./job-tools.js";
 
 const emptyInputSchema = z.strictObject({});
 const agentStartInputSchema = z.strictObject({
@@ -28,6 +29,7 @@ const helpTool: ToolDefinition<z.infer<typeof emptyInputSchema>, { message: stri
         "/agent [标题] — 新建通用 Agent 会话",
         "/add <简历路径> — 导入并确认个人信息",
         "/refresh [Profile ID] — 刷新个人信息 Markdown",
+        "/job <JD 文件或文本> — 创建 Job 会话",
         "/delete [会话 ID] — 删除会话（必须确认）",
       ].join("\n"),
     };
@@ -128,6 +130,7 @@ const sessionDeleteTool: ToolDefinition<
 
 export function createBuiltinToolRegistry(
   profileDependencies?: ProfileToolDependencies,
+  jobDependencies?: JobToolDependencies,
 ): ToolRegistry {
   const registry = new ToolRegistry()
     .register(helpTool)
@@ -137,6 +140,9 @@ export function createBuiltinToolRegistry(
   if (profileDependencies) {
     const [addProfile, refreshProfile] = createProfileTools(profileDependencies);
     registry.register(addProfile).register(refreshProfile);
+  }
+  if (jobDependencies) {
+    registry.register(createJobTool(jobDependencies));
   }
   return registry;
 }

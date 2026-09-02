@@ -292,6 +292,85 @@ test("routes slash commands through the command callback instead of the Agent", 
   }
 });
 
+test("shows JD analysis status and opens the created Job conversation", async () => {
+  const slashInputs: ExecuteSlashCommandInput[] = [];
+  let completeJob: ((result: ToolExecutionResult) => void) | undefined;
+  const jobResult = new Promise<ToolExecutionResult>((resolve) => {
+    completeJob = resolve;
+  });
+  const jobSession: SessionRecord = {
+    ...createSession("job-session", "示例科技 / TypeScript 工程师", {
+      turns: [
+        {
+          id: "job-user",
+          role: "user",
+          content: "已导入 JD。",
+          status: "completed",
+          createdAt: timestamp,
+        },
+        {
+          id: "job-assistant",
+          role: "assistant",
+          content: "示例科技 / TypeScript 工程师\n技术栈要求：TypeScript",
+          status: "completed",
+          createdAt: timestamp,
+        },
+      ],
+    }),
+    kind: "job",
+    profileId: "profile-1",
+    jobId: "job-1",
+  };
+  const { view, calls } = renderApp({
+    async onSlash(input) {
+      slashInputs.push(input);
+      return jobResult;
+    },
+  });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "/job ", () => frame(view).includes("/job"));
+    await writeAndWait(view, "\u001B[200~第一行\n第二行\u001B[201~", () =>
+      frame(view).includes("第二行"),
+    );
+    await writeAndWait(view, keys.enter, () => frame(view).includes("正在分析 JD"));
+    completeJob?.({
+      status: "completed",
+      toolCallId: "job-call",
+      output: {},
+      presentation: {
+        kind: "job-created",
+        message: "已创建 Job",
+        job: {
+          id: "job-1",
+          profileId: "profile-1",
+          company: "示例科技",
+          role: "TypeScript 工程师",
+          jdPath: "jobs/job-1/jd.md",
+          techStack: ["TypeScript"],
+          responsibilities: [],
+          requirements: [],
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+        session: jobSession,
+        summary: "示例科技 / TypeScript 工程师",
+        jdPath: "D:\\data\\jobs\\job-1\\jd.md",
+      },
+      reused: false,
+    });
+    await waitFor(() => frame(view).includes("当前：示例科技 / TypeScript 工程师"));
+
+    expect(slashInputs[0]?.command).toBe("/job 第一行\n第二行");
+    expect(frame(view)).toContain("技术栈要求：TypeScript");
+    expect(frame(view)).toContain("Job 已创建，JD 保存至 D:\\data\\jobs");
+    expect(calls).toEqual([]);
+  } finally {
+    dispose(view);
+  }
+});
+
 test("resolves confirm, select, and multi-select pages with keyboard controls", async () => {
   const interactions: PendingInteraction[] = [
     {

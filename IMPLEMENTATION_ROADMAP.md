@@ -76,7 +76,7 @@ vp run -r build
 | [x]  | 3. 完整 TUI 外壳        | 首页、会话、导航、确认和多选    | 阶段 2   |
 | [x]  | 4. Tool Registry 与命令 | Shell/斜杠命令共享执行器        | 阶段 3   |
 | [x]  | 5. Profile 纵向流程     | 导入简历并生成个人信息 Markdown | 阶段 4   |
-| [ ]  | 6. Job 纵向流程         | 输入 JD 并创建可继续对话的 Job  | 阶段 5   |
+| [x]  | 6. Job 纵向流程         | 输入 JD 并创建可继续对话的 Job  | 阶段 5   |
 | [ ]  | 7. Agent Tool Calling   | 自然语言自动、安全地调用工具    | 阶段 6   |
 | [ ]  | 8. MVP 求职能力         | 完成四类核心求职任务            | 阶段 7   |
 | [ ]  | 9. 保存与导出           | 确认保存和多选合并导出          | 阶段 8   |
@@ -455,10 +455,10 @@ interface ToolDefinition<Input, Output> {
 
 ### 退出门禁
 
-- [ ] Shell 与斜杠 Job 流程均可完成。
-- [ ] 原始 JD 和结构化上下文可重启恢复。
-- [ ] Job 会话正确绑定 Profile。
-- [ ] 通用检查通过。
+- [x] Shell 与斜杠 Job 流程均可完成。
+- [x] 原始 JD 和结构化上下文可重启恢复。
+- [x] Job 会话正确绑定 Profile。
+- [x] 通用检查通过。
 
 ---
 

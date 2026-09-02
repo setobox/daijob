@@ -2,6 +2,7 @@ import type { Agent, AgentEvent, AgentRunOptions } from "@daijob/agent";
 import type { ModelMessage } from "@daijob/model";
 import { randomUUID } from "node:crypto";
 import type { SessionRecord, TurnRecord } from "../domain/index.js";
+import type { JobService } from "../jobs/index.js";
 import type { ProfileService } from "../profiles/index.js";
 import type { SessionService } from "./session-service.js";
 
@@ -15,6 +16,7 @@ export interface CreateSessionConversationOptions {
   sessions: SessionService;
   sessionId: string;
   profiles?: ProfileService;
+  jobs?: JobService;
   now?: () => Date;
   createId?: () => string;
 }
@@ -72,6 +74,7 @@ export function createSessionConversation({
   sessions,
   sessionId,
   profiles,
+  jobs,
   now = () => new Date(),
   createId = randomUUID,
 }: CreateSessionConversationOptions): SessionConversation {
@@ -106,6 +109,7 @@ export function createSessionConversation({
         const history = sessionToModelHistory(session);
         const profileId = session.profileId ?? profiles?.currentProfileId;
         const profileMarkdown = profileId ? await profiles?.readMarkdown(profileId) : undefined;
+        const jobContext = session.jobId ? await jobs?.readContext(session.jobId) : undefined;
         const createdAt = now().toISOString();
         assistantTurnId = createId();
         workingSession = {
@@ -136,7 +140,7 @@ export function createSessionConversation({
             input: submittedInput,
             history,
             profileMarkdown,
-            jobContext: undefined,
+            jobContext,
             availableTools: [],
           },
           options,

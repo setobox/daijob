@@ -10,6 +10,7 @@ import {
   type SessionConversation,
 } from "../src/sessions/index.js";
 import { createProfileService } from "../src/profiles/index.js";
+import { createJobService } from "../src/jobs/index.js";
 import { LocalDataStore } from "../src/storage/index.js";
 
 interface FakeResponse {
@@ -350,5 +351,50 @@ TypeScript
     await profiles.refresh();
     await collectEvents(conversation, "再介绍一次");
     expect(requests[1]?.system).toContain("手工补充：Node.js");
+  });
+});
+
+test("supplies persisted Job structure and original JD to continued conversation", async () => {
+  await withTemporaryStore(async (store) => {
+    const jobs = createJobService(store, {
+      now: () => new Date(timestamp),
+      createId: () => "job-1",
+    });
+    const createdJob = await jobs.create({
+      profileId: "profile-1",
+      jdMarkdown: "示例科技招聘 TypeScript 工程师，负责 CLI 开发。",
+      analysis: {
+        company: "示例科技",
+        role: "TypeScript 工程师",
+        techStack: ["TypeScript"],
+        responsibilities: ["CLI 开发"],
+        requirements: ["熟悉 Node.js"],
+      },
+    });
+    const sessions = createSessionService(store, {
+      createId: () => "session-job",
+      now: () => new Date(timestamp),
+    });
+    const session = await sessions.create({
+      kind: "job",
+      title: "示例科技 / TypeScript 工程师",
+      jobId: createdJob.job.id,
+    });
+    const { model, requests } = createFakeModel([{ chunks: ["answer"], text: "answer" }]);
+    const conversation = createSessionConversation({
+      agent: createAgent({ model }),
+      sessions,
+      jobs,
+      sessionId: session.id,
+      now: () => new Date(timestamp),
+      createId: sequence(["assistant-job", "user-job"]),
+    });
+
+    await collectEvents(conversation, "这个岗位怎么样？");
+
+    expect(requests[0]?.system).toContain("当前 Job");
+    expect(requests[0]?.system).toContain("公司：示例科技");
+    expect(requests[0]?.system).toContain("职责：CLI 开发");
+    expect(requests[0]?.system).toContain("原始 JD");
   });
 });

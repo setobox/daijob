@@ -37,6 +37,18 @@ function parseSlashArguments(command: string): string[] {
   return arguments_;
 }
 
+function parseSlashRemainder(command: string): string {
+  const firstWhitespace = command.search(/\s/u);
+  if (firstWhitespace === -1) {
+    return "";
+  }
+  const remainder = command.slice(firstWhitespace).trim();
+  const quote = remainder[0];
+  return (quote === '"' || quote === "'") && remainder.at(-1) === quote
+    ? remainder.slice(1, -1)
+    : remainder;
+}
+
 export class CommandService {
   readonly #executor: ToolExecutor;
   readonly #createId: () => string;
@@ -113,6 +125,16 @@ export class CommandService {
         toolId: "profile.refresh",
         input: { profileId: arguments_[0] },
         approved: true,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+    }
+
+    if (normalizedName === "/job") {
+      return this.execute({
+        entryPoint: "slash",
+        sessionId: input.sessionId,
+        toolId: "job.create",
+        input: { jd: parseSlashRemainder(input.command), sourceMode: "auto" },
         ...(input.signal === undefined ? {} : { signal: input.signal }),
       });
     }

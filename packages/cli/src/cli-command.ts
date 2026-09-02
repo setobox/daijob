@@ -8,6 +8,7 @@ type DaijobSubcommands = {
     | "agent"
     | "add"
     | "refresh"
+    | "job"
     | "delete"]: SubCommandsDef[string];
 };
 
