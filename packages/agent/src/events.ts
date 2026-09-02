@@ -5,6 +5,7 @@ export type AgentEvent =
     }
   | {
       type: "message.completed";
+      text: string;
     }
   | {
       type: "error";

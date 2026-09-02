@@ -2,7 +2,11 @@ import { z } from "zod";
 
 export const schemaVersion = 1 as const;
 
-const identifierSchema = z.string().trim().min(1);
+const identifierSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .regex(/^[a-z0-9][a-z0-9._-]*$/iu, "标识只能包含字母、数字、点、下划线和连字符");
 const nonEmptyTextSchema = z.string().trim().min(1);
 const timestampSchema = z.iso.datetime({ offset: true });
 const relativeFilePathSchema = z
