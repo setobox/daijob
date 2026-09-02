@@ -1,6 +1,6 @@
 import type { Model, ModelRequest, ModelResponse } from "@daijob/model";
 import { createAgent, type AgentRunOptions } from "@daijob/agent";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -9,6 +9,7 @@ import {
   createSessionService,
   type SessionConversation,
 } from "../src/sessions/index.js";
+import { createProfileService } from "../src/profiles/index.js";
 import { LocalDataStore } from "../src/storage/index.js";
 
 interface FakeResponse {
@@ -282,5 +283,72 @@ test("records an aborted response as cancelled", async () => {
       { role: "user", content: "cancel me", status: "completed" },
       { role: "assistant", content: "partial", status: "cancelled" },
     ]);
+  });
+});
+
+test("supplies the selected and refreshed profile Markdown to every Agent turn", async () => {
+  await withTemporaryStore(async (store) => {
+    const profiles = createProfileService(store, {
+      manifest: await store.readManifest(),
+      now: () => new Date(timestamp),
+      createId: () => "profile-1",
+    });
+    const markdown = `# 张三
+
+## 基本信息
+张三
+## 求职目标
+TypeScript 工程师
+## 核心优势
+TypeScript
+## 工作经历
+无
+## 项目经历
+无
+## 技能
+TypeScript
+## 教育经历
+无
+## 求职偏好
+无
+## 补充信息
+无`;
+    const profile = await profiles.create({
+      name: "张三",
+      targetRole: "TypeScript 工程师",
+      markdown,
+    });
+    const sessions = createSessionService(store, {
+      createId: () => "session-1",
+      now: () => new Date(timestamp),
+    });
+    const session = await sessions.create({
+      kind: "agent",
+      title: "Profile Agent",
+      profileId: profile.profile.id,
+    });
+    const { model, requests } = createFakeModel([
+      { chunks: ["first"], text: "first" },
+      { chunks: ["second"], text: "second" },
+    ]);
+    const conversation = createSessionConversation({
+      agent: createAgent({ model, systemPrompt: "基础提示" }),
+      sessions,
+      profiles,
+      sessionId: session.id,
+      now: () => new Date(timestamp),
+      createId: sequence(["assistant-1", "user-1", "assistant-2", "user-2"]),
+    });
+
+    await collectEvents(conversation, "介绍我");
+    expect(requests[0]?.system).toContain("基础提示");
+    expect(requests[0]?.system).toContain("TypeScript 工程师");
+    expect(requests[0]?.system).toContain("不得编造经历");
+
+    const editedMarkdown = `${markdown}\n手工补充：Node.js`;
+    await writeFile(profile.absolutePath, editedMarkdown, "utf8");
+    await profiles.refresh();
+    await collectEvents(conversation, "再介绍一次");
+    expect(requests[1]?.system).toContain("手工补充：Node.js");
   });
 });

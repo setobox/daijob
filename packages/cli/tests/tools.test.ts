@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { createSessionService, type SessionService } from "../src/sessions/index.js";
+import { createProfileService, type ProfileDraft } from "../src/profiles/index.js";
 import { LocalDataStore } from "../src/storage/index.js";
 import {
   CommandService,
@@ -373,4 +374,203 @@ test("routes Shell and slash list commands through equivalent tool presentations
       },
     });
   });
+});
+
+const confirmedProfileDraft: ProfileDraft = {
+  name: "张三",
+  targetRole: "TypeScript 工程师",
+  markdown: `# 张三
+
+## 基本信息
+张三
+## 求职目标
+TypeScript 工程师
+## 核心优势
+TypeScript
+## 工作经历
+无
+## 项目经历
+无
+## 技能
+TypeScript
+## 教育经历
+无
+## 求职偏好
+无
+## 补充信息
+无
+`,
+};
+
+test("persists and resumes profile.add confirmation without duplicate profiles or files", async () => {
+  const temporaryPath = await mkdtemp(join(tmpdir(), "daijob-profile-tool-"));
+  const store = new LocalDataStore(join(temporaryPath, ".daijob"), {
+    now: () => new Date(timestamp),
+  });
+  try {
+    const manifest = await store.initialize();
+    let sessionSequence = 0;
+    const sessions = createSessionService(store, {
+      now: () => new Date(timestamp),
+      createId: () => `session-${++sessionSequence}`,
+    });
+    const owner = await sessions.create({ kind: "agent", title: "Owner" });
+    const profiles = createProfileService(store, {
+      manifest,
+      now: () => new Date(timestamp),
+      createId: () => "profile-1",
+    });
+    let extractions = 0;
+    let organizations = 0;
+    const registry = createBuiltinToolRegistry({
+      profiles,
+      extractor: {
+        async extract(path) {
+          extractions += 1;
+          return { format: "md", path, text: "原始简历" };
+        },
+      },
+      organizer: {
+        async organize() {
+          organizations += 1;
+          return confirmedProfileDraft;
+        },
+      },
+      async readTemplate() {
+        return confirmedProfileDraft.markdown;
+      },
+    });
+    const request = {
+      toolId: "profile.add",
+      toolCallId: "profile-add-1",
+      entryPoint: "slash" as const,
+      sessionId: owner.id,
+      input: { resumePath: "resume.md" },
+    };
+    const firstExecutor = new ToolExecutor(registry, sessions, {
+      now: () => new Date(timestamp),
+    });
+    const rejected = await firstExecutor.execute({
+      ...request,
+      toolCallId: "profile-add-rejected",
+    });
+    if (rejected.status !== "interaction-required") {
+      throw new Error("Expected rejected profile confirmation.");
+    }
+    expect(
+      await firstExecutor.resolveInteraction({
+        sessionId: owner.id,
+        interactionId: rejected.interaction.id,
+        value: false,
+      }),
+    ).toMatchObject({ status: "rejected" });
+    expect(await profiles.list()).toEqual([]);
+    extractions = 0;
+    organizations = 0;
+
+    const pending = await firstExecutor.execute(request);
+    expect(pending).toMatchObject({
+      status: "interaction-required",
+      interaction: { kind: "form", title: "确认个人信息" },
+    });
+    expect(await profiles.list()).toEqual([]);
+
+    const restartedExecutor = new ToolExecutor(registry, sessions, {
+      now: () => new Date(timestamp),
+    });
+    expect(await restartedExecutor.execute(request)).toMatchObject({
+      status: "interaction-required",
+      reused: true,
+    });
+    expect(extractions).toBe(1);
+    expect(organizations).toBe(1);
+    if (pending.status !== "interaction-required") {
+      throw new Error("Expected profile confirmation.");
+    }
+
+    const completed = await restartedExecutor.resolveInteraction({
+      sessionId: owner.id,
+      interactionId: pending.interaction.id,
+      value: {
+        name: "张三",
+        targetRole: "高级 TypeScript 工程师",
+        markdown: confirmedProfileDraft.markdown,
+      },
+    });
+    expect(completed).toMatchObject({
+      status: "completed",
+      presentation: {
+        kind: "profile-created",
+        profile: { name: "张三", targetRole: "高级 TypeScript 工程师" },
+        session: { kind: "profile", profileId: "profile-1" },
+      },
+    });
+    expect(await profiles.list()).toHaveLength(1);
+    expect(await sessions.list()).toHaveLength(2);
+
+    expect(await restartedExecutor.execute(request)).toMatchObject({
+      status: "completed",
+      reused: true,
+    });
+    expect(await profiles.list()).toHaveLength(1);
+    expect(await sessions.list()).toHaveLength(2);
+  } finally {
+    await rm(temporaryPath, { recursive: true, force: true });
+  }
+});
+
+test("refreshes the manually edited Markdown selected by a profile session", async () => {
+  const temporaryPath = await mkdtemp(join(tmpdir(), "daijob-profile-refresh-"));
+  const store = new LocalDataStore(join(temporaryPath, ".daijob"), {
+    now: () => new Date(timestamp),
+  });
+  try {
+    const manifest = await store.initialize();
+    let sessionSequence = 0;
+    const sessions = createSessionService(store, {
+      now: () => new Date(timestamp),
+      createId: () => `session-${++sessionSequence}`,
+    });
+    const profiles = createProfileService(store, {
+      manifest,
+      now: () => new Date(timestamp),
+      createId: () => "profile-1",
+    });
+    const created = await profiles.create(confirmedProfileDraft);
+    const profileSession = await sessions.create({
+      kind: "profile",
+      title: "张三 / TypeScript 工程师",
+      profileId: created.profile.id,
+    });
+    const editedMarkdown = `${confirmedProfileDraft.markdown}\n手工补充：开源项目`;
+    await writeFile(created.absolutePath, editedMarkdown, "utf8");
+    const registry = createBuiltinToolRegistry({
+      profiles,
+      extractor: {
+        async extract() {
+          throw new Error("unused");
+        },
+      },
+      async readTemplate() {
+        return "unused";
+      },
+    });
+    const executor = new ToolExecutor(registry, sessions, {
+      now: () => new Date(timestamp),
+    });
+
+    const result = await executor.execute({
+      toolId: "profile.refresh",
+      toolCallId: "refresh-1",
+      entryPoint: "slash",
+      sessionId: profileSession.id,
+      input: {},
+    });
+    expect(result).toMatchObject({
+      status: "completed",
+      presentation: { kind: "profile-refreshed", markdown: editedMarkdown },
+    });
+  } finally {
+    await rm(temporaryPath, { recursive: true, force: true });
+  }
 });

@@ -1,10 +1,19 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createAgent, type Agent } from "@daijob/agent";
-import { createModel } from "@daijob/model";
+import { createModel, type Model } from "@daijob/model";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { LlmConfigError, type LlmConfig } from "./config.js";
 import type { SessionRecord } from "./domain/index.js";
+import {
+  createProfileOrganizer,
+  createProfileService,
+  createResumeDocumentExtractor,
+  readProfileTemplate,
+  type ProfileOrganizer,
+  type ProfileService,
+  type ResumeDocumentExtractor,
+} from "./profiles/index.js";
 import {
   createSessionConversation,
   createSessionService,
@@ -34,20 +43,26 @@ export interface CreateApplicationRuntimeOptions {
   dataRootPath?: string;
   currentDirectory?: string;
   homeDirectory?: string;
+  profiles?: ProfileService;
+  profileOrganizer?: ProfileOrganizer;
+  resumeDocumentExtractor?: ResumeDocumentExtractor;
+  readProfileTemplate?: () => Promise<string>;
 }
 
-export function createApplicationAgent(config: LlmConfig): Agent {
+export function createApplicationModel(config: LlmConfig): Model {
   const provider = createOpenAICompatible({
     name: "daijob",
     baseURL: config.baseURL,
     ...(config.apiKey === undefined ? {} : { apiKey: config.apiKey }),
   });
 
-  const model = createModel({
+  return createModel({
     languageModel: provider.chatModel(config.modelId),
   });
+}
 
-  return createAgent({ model });
+export function createApplicationAgent(config: LlmConfig): Agent {
+  return createAgent({ model: createApplicationModel(config) });
 }
 
 async function resolveStartupDataRoot({
@@ -74,14 +89,25 @@ export async function createApplicationRuntime(
   options: CreateApplicationRuntimeOptions = {},
 ): Promise<ApplicationRuntime> {
   const store = new LocalDataStore(await resolveStartupDataRoot(options));
-  await store.initialize();
+  const manifest = await store.initialize();
   const sessions = createSessionService(store);
+  const profiles = options.profiles ?? createProfileService(store, { manifest });
   const initialSession =
     (await sessions.getMostRecent()) ??
     (await sessions.create({ kind: "agent", title: "通用 Agent" }));
-  const agent = config ? createApplicationAgent(config) : undefined;
+  const model = config ? createApplicationModel(config) : undefined;
+  const agent = model ? createAgent({ model }) : undefined;
+  const profileOrganizer =
+    options.profileOrganizer ?? (model ? createProfileOrganizer(model) : undefined);
   const conversations = new Map<string, SessionConversation>();
-  const registry = createBuiltinToolRegistry();
+  const registry = createBuiltinToolRegistry({
+    profiles,
+    extractor:
+      options.resumeDocumentExtractor ??
+      createResumeDocumentExtractor(options.currentDirectory ?? process.cwd()),
+    ...(profileOrganizer === undefined ? {} : { organizer: profileOrganizer }),
+    readTemplate: options.readProfileTemplate ?? (() => readProfileTemplate()),
+  });
   const executor = new ToolExecutor(registry, sessions);
   const commands = new CommandService(executor);
 
@@ -108,6 +134,7 @@ export async function createApplicationRuntime(
 
     const conversation = createSessionConversation({
       agent,
+      profiles,
       sessions,
       sessionId,
     });
