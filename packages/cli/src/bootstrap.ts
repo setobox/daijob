@@ -6,6 +6,14 @@ import { resolve } from "node:path";
 import { LlmConfigError, type LlmConfig } from "./config.js";
 import type { SessionRecord } from "./domain/index.js";
 import {
+  createJobAnalyzer,
+  createJobService,
+  createJobSourceReader,
+  type JobAnalyzer,
+  type JobService,
+  type JobSourceReader,
+} from "./jobs/index.js";
+import {
   createProfileOrganizer,
   createProfileService,
   createResumeDocumentExtractor,
@@ -46,6 +54,9 @@ export interface CreateApplicationRuntimeOptions {
   profiles?: ProfileService;
   profileOrganizer?: ProfileOrganizer;
   resumeDocumentExtractor?: ResumeDocumentExtractor;
+  jobs?: JobService;
+  jobAnalyzer?: JobAnalyzer;
+  jobSourceReader?: JobSourceReader;
   readProfileTemplate?: () => Promise<string>;
 }
 
@@ -92,6 +103,7 @@ export async function createApplicationRuntime(
   const manifest = await store.initialize();
   const sessions = createSessionService(store);
   const profiles = options.profiles ?? createProfileService(store, { manifest });
+  const jobs = options.jobs ?? createJobService(store);
   const initialSession =
     (await sessions.getMostRecent()) ??
     (await sessions.create({ kind: "agent", title: "通用 Agent" }));
@@ -99,15 +111,28 @@ export async function createApplicationRuntime(
   const agent = model ? createAgent({ model }) : undefined;
   const profileOrganizer =
     options.profileOrganizer ?? (model ? createProfileOrganizer(model) : undefined);
+  const jobAnalyzer = options.jobAnalyzer ?? (model ? createJobAnalyzer(model) : undefined);
+  const resumeDocumentExtractor =
+    options.resumeDocumentExtractor ??
+    createResumeDocumentExtractor(options.currentDirectory ?? process.cwd());
+  const jobSourceReader =
+    options.jobSourceReader ??
+    createJobSourceReader(resumeDocumentExtractor, options.currentDirectory ?? process.cwd());
   const conversations = new Map<string, SessionConversation>();
-  const registry = createBuiltinToolRegistry({
-    profiles,
-    extractor:
-      options.resumeDocumentExtractor ??
-      createResumeDocumentExtractor(options.currentDirectory ?? process.cwd()),
-    ...(profileOrganizer === undefined ? {} : { organizer: profileOrganizer }),
-    readTemplate: options.readProfileTemplate ?? (() => readProfileTemplate()),
-  });
+  const registry = createBuiltinToolRegistry(
+    {
+      profiles,
+      extractor: resumeDocumentExtractor,
+      ...(profileOrganizer === undefined ? {} : { organizer: profileOrganizer }),
+      readTemplate: options.readProfileTemplate ?? (() => readProfileTemplate()),
+    },
+    {
+      profiles,
+      jobs,
+      sourceReader: jobSourceReader,
+      ...(jobAnalyzer === undefined ? {} : { analyzer: jobAnalyzer }),
+    },
+  );
   const executor = new ToolExecutor(registry, sessions);
   const commands = new CommandService(executor);
 
@@ -135,6 +160,7 @@ export async function createApplicationRuntime(
     const conversation = createSessionConversation({
       agent,
       profiles,
+      jobs,
       sessions,
       sessionId,
     });

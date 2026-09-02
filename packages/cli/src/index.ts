@@ -162,6 +162,40 @@ const refreshCommand = defineCommand({
     }),
 });
 
+const jobCommand = defineCommand({
+  meta: { name: "job", description: "读取 JD 并创建 Job 会话" },
+  args: {
+    jd: {
+      type: "positional",
+      description: "JD 本地文件路径或直接文本；直接文本包含空格时请使用引号",
+      required: false,
+    },
+    file: { type: "boolean", description: "将参数强制视为本地文件路径", default: false },
+    text: { type: "boolean", description: "将参数强制视为直接 JD 文本", default: false },
+    profile: { type: "string", description: "使用指定的 Profile ID" },
+    "tool-call-id": {
+      type: "string",
+      description: "待处理 Profile 选择返回的 toolCallId",
+    },
+  },
+  run: ({ args }) => {
+    if (args.file && args.text) {
+      throw new Error("--file 与 --text 不能同时使用。");
+    }
+    return executeShellTool({
+      toolId: "job.create",
+      toolInput: {
+        jd: args.jd,
+        profileId: args.profile,
+        sourceMode: args.file ? "file" : args.text ? "text" : "auto",
+      },
+      approved: Boolean(args["tool-call-id"] && args.profile),
+      requiresLlm: Boolean(args.jd),
+      ...(args["tool-call-id"] === undefined ? {} : { toolCallId: args["tool-call-id"] }),
+    });
+  },
+});
+
 const deleteCommand = defineCommand({
   meta: { name: "delete", description: "删除一条会话（必须确认）" },
   args: {
@@ -236,6 +270,7 @@ const main = createRootCommand({
   agent: agentCommand,
   add: addCommand,
   refresh: refreshCommand,
+  job: jobCommand,
   delete: deleteCommand,
 });
 

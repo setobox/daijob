@@ -181,6 +181,24 @@ export class LocalDataStore {
     }
   }
 
+  async writeNewText(relativePath: string, content: string): Promise<string> {
+    const absolutePath = this.resolvePath(relativePath);
+    await this.#createDirectory(dirname(absolutePath));
+    try {
+      await this.#fileSystem.writeText(absolutePath, content, { exclusive: true });
+      return absolutePath;
+    } catch (error) {
+      throw new DataStoreError({
+        code: hasErrorCode(error, "EEXIST") ? "file-exists" : "io-error",
+        message: hasErrorCode(error, "EEXIST")
+          ? `拒绝覆盖已有数据文件：${absolutePath}`
+          : `无法创建数据文件：${absolutePath}`,
+        path: absolutePath,
+        cause: error,
+      });
+    }
+  }
+
   async removeFile(relativePath: string): Promise<void> {
     const absolutePath = this.resolvePath(relativePath);
 
