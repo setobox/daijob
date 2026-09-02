@@ -1,76 +1,385 @@
-import { Box, Text, useApp, useInput } from "ink";
-import { useEffect, useRef, useState } from "react";
-import type { SessionRecord, TurnRecord } from "../domain/index.js";
+import {
+  Box,
+  measureElement,
+  Text,
+  useApp,
+  useCursor,
+  useInput,
+  useIsScreenReaderEnabled,
+  usePaste,
+  useWindowSize,
+  type DOMElement,
+} from "ink";
+import { useEffect, useReducer, useRef } from "react";
+import type { SessionRecord } from "../domain/index.js";
 import type { SessionConversation } from "../sessions/index.js";
+import {
+  getCursorLayout,
+  inputValue,
+  insertInput,
+  moveInputCursor,
+  moveInputCursorTo,
+  removeInputBackward,
+  removeInputForward,
+  splitInputAtCursor,
+  type InputEditorState,
+} from "./input-editor.js";
+import {
+  appReducer,
+  createInitialAppState,
+  interactionToPage,
+  type ConversationPage,
+  type ConversationTurn,
+  type NavigationPage,
+  type NoticeState,
+  type PageState,
+} from "./state.js";
 
-interface ConversationTurn {
-  id: string;
-  input: string;
-  response: string;
-  status: "running" | "completed" | "cancelled" | "interrupted" | "error";
-  error?: string;
+export interface ResolveInteractionInput {
+  sessionId: string;
+  interactionId: string;
+  value: unknown;
 }
 
-interface AppProps {
-  conversation: SessionConversation;
-  initialSession: SessionRecord;
+export interface AppProps {
+  initialSessions: SessionRecord[];
+  initialSessionId: string;
+  getConversation(this: void, sessionId: string): SessionConversation;
+  deleteSession(this: void, sessionId: string): Promise<void>;
+  resolveInteraction?(this: void, input: ResolveInteractionInput): Promise<void> | void;
+  onExit?(this: void): void;
+  guardWindowMs?: number;
+  viewport?: {
+    columns: number;
+    rows: number;
+  };
+}
+
+interface InputFieldProps {
+  editor: InputEditorState;
+  active: boolean;
+  disabled: boolean;
+  width: number;
 }
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function toConversationStatus(turn: TurnRecord): ConversationTurn["status"] {
-  if (turn.status === "failed") {
-    return "error";
-  }
+function InputField({ editor, active, disabled, width }: InputFieldProps) {
+  const inputBox = useRef<DOMElement | null>(null);
+  const { setCursorPosition } = useCursor();
+  const value = inputValue(editor);
+  const { before, cursorCharacter, after } = splitInputAtCursor(editor);
 
-  return turn.status;
-}
-
-function toConversationTurns(session: SessionRecord): ConversationTurn[] {
-  const conversationTurns: ConversationTurn[] = [];
-  let pendingUserTurn: TurnRecord | undefined;
-
-  for (const turn of session.turns) {
-    if (turn.role === "user") {
-      pendingUserTurn = turn;
-      continue;
+  useEffect(() => {
+    if (!active || disabled || !inputBox.current) {
+      setCursorPosition(undefined);
+      return;
     }
 
-    if (turn.role !== "assistant" || !pendingUserTurn) {
-      continue;
-    }
+    const metrics = measureElement(inputBox.current);
+    const cursor = getCursorLayout(editor, Math.max(1, metrics.width), 2);
+    setCursorPosition({ x: metrics.x + cursor.column, y: metrics.y + cursor.row });
 
-    conversationTurns.push({
-      id: `${pendingUserTurn.id}:${turn.id}`,
-      input: pendingUserTurn.content,
-      response: turn.content,
-      status: toConversationStatus(turn),
-      ...(turn.error === undefined ? {} : { error: turn.error }),
-    });
-    pendingUserTurn = undefined;
-  }
+    return () => setCursorPosition(undefined);
+  }, [active, disabled, editor, setCursorPosition, width]);
 
-  if (pendingUserTurn) {
-    conversationTurns.push({
-      id: pendingUserTurn.id,
-      input: pendingUserTurn.content,
-      response: "",
-      status: "interrupted",
-    });
-  }
-
-  return conversationTurns;
+  return (
+    <Box
+      ref={inputBox}
+      width="100%"
+      minHeight={1}
+      aria-role="textbox"
+      aria-label="消息输入框"
+      aria-state={{ disabled, multiline: true }}
+    >
+      <Text {...(active ? { color: "cyan" as const } : {})}>› </Text>
+      {active && !disabled ? (
+        <Text>
+          {before}
+          <Text inverse>{cursorCharacter}</Text>
+          {after}
+        </Text>
+      ) : value ? (
+        <Text>{value}</Text>
+      ) : (
+        <Text dimColor>输入消息…</Text>
+      )}
+    </Box>
+  );
 }
 
-export function App({ conversation, initialSession }: AppProps) {
+function Notice({ notice }: { notice: NoticeState | undefined }) {
+  if (!notice) {
+    return null;
+  }
+
+  const color =
+    notice.tone === "success"
+      ? "green"
+      : notice.tone === "warning"
+        ? "yellow"
+        : notice.tone === "error"
+          ? "red"
+          : "cyan";
+  return <Text color={color}>{notice.text}</Text>;
+}
+
+function sessionKindLabel(kind: SessionRecord["kind"]): string {
+  if (kind === "profile") {
+    return "个人信息";
+  }
+
+  if (kind === "job") {
+    return "Job";
+  }
+
+  return "Agent";
+}
+
+interface HomeViewProps {
+  sessions: SessionRecord[];
+  selectedIndex: number;
+  sessionsFocused: boolean;
+  screenReader: boolean;
+}
+
+function HomeView({ sessions, selectedIndex, sessionsFocused, screenReader }: HomeViewProps) {
+  return (
+    <Box flexDirection="column" flexGrow={1} overflow="hidden">
+      <Text bold>会话</Text>
+      <Text dimColor>选择已有会话继续，或在底部直接输入。</Text>
+      <Text> </Text>
+      {sessions.length === 0 ? (
+        <Text color="yellow">暂无会话。后续可通过 /agent 或 /job 创建。</Text>
+      ) : (
+        <Box
+          flexDirection="column"
+          aria-role="list"
+          aria-label={`会话列表，当前选择：${sessions[selectedIndex]?.title ?? "无"}`}
+        >
+          {sessions.map((session, index) => {
+            const selected = sessionsFocused && index === selectedIndex;
+            return (
+              <Box
+                key={session.id}
+                aria-role="listitem"
+                aria-label={`${sessionKindLabel(session.kind)}：${session.title}`}
+                aria-state={{ selected }}
+              >
+                <Text
+                  {...(selected ? { color: "cyan" as const } : {})}
+                  bold={selected}
+                  wrap="truncate-end"
+                >
+                  {screenReader ? `${selected ? "已选择" : "未选择"} ` : selected ? "› " : "  "}[
+                  {sessionKindLabel(session.kind)}] {session.title}
+                </Text>
+              </Box>
+            );
+          })}
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+function TurnView({ turn }: { turn: ConversationTurn }) {
+  return (
+    <Box flexDirection="column" marginBottom={1}>
+      <Text color="cyan">你：{turn.input}</Text>
+      {turn.response ? <Text>daijob：{turn.response}</Text> : null}
+      {turn.status === "running" ? <Text color="cyan">正在生成回复…</Text> : null}
+      {turn.status === "cancelled" ? <Text color="yellow">请求已取消。</Text> : null}
+      {turn.status === "interrupted" ? <Text color="yellow">上次回复已中断。</Text> : null}
+      {turn.status === "error" ? <Text color="red">请求失败：{turn.error}</Text> : null}
+    </Box>
+  );
+}
+
+interface ConversationViewProps {
+  session: SessionRecord | undefined;
+  turns: ConversationTurn[];
+  scrollOffset: number;
+  visibleTurnCount: number;
+}
+
+function ConversationView({
+  session,
+  turns,
+  scrollOffset,
+  visibleTurnCount,
+}: ConversationViewProps) {
+  const endIndex = Math.max(0, turns.length - scrollOffset);
+  const startIndex = Math.max(0, endIndex - visibleTurnCount);
+  const visibleTurns = turns.slice(startIndex, endIndex);
+
+  return (
+    <Box flexDirection="column" flexGrow={1} overflow="hidden">
+      <Text bold>{session?.title ?? "会话"}</Text>
+      {startIndex > 0 ? <Text dimColor>PageUp 查看更早内容</Text> : null}
+      <Text> </Text>
+      {visibleTurns.length === 0 ? (
+        <Text dimColor>还没有对话，直接输入即可开始。</Text>
+      ) : (
+        visibleTurns.map((turn) => <TurnView key={turn.id} turn={turn} />)
+      )}
+      {scrollOffset > 0 ? <Text dimColor>PageDown 返回较新内容</Text> : null}
+    </Box>
+  );
+}
+
+function ConfirmView({ page }: { page: Extract<PageState, { kind: "confirm" }> }) {
+  return (
+    <Box
+      flexDirection="column"
+      flexGrow={1}
+      aria-role="radiogroup"
+      aria-label={page.interaction.title}
+    >
+      <Text bold>{page.interaction.title}</Text>
+      <Text>{page.interaction.message}</Text>
+      <Text> </Text>
+      <Text {...(page.selected === "confirm" ? { color: "cyan" as const } : {})}>
+        {page.selected === "confirm" ? "› " : "  "}
+        {page.interaction.confirmLabel ?? "确认"}
+      </Text>
+      <Text {...(page.selected === "cancel" ? { color: "cyan" as const } : {})}>
+        {page.selected === "cancel" ? "› " : "  "}
+        {page.interaction.cancelLabel ?? "取消"}
+      </Text>
+    </Box>
+  );
+}
+
+function SelectView({ page }: { page: Extract<PageState, { kind: "select" }> }) {
+  return (
+    <Box
+      flexDirection="column"
+      flexGrow={1}
+      aria-role="listbox"
+      aria-label={page.interaction.title}
+    >
+      <Text bold>{page.interaction.title}</Text>
+      <Text>{page.interaction.message}</Text>
+      <Text> </Text>
+      {page.interaction.options.map((option, index) => {
+        const selected = index === page.selectedIndex;
+        return (
+          <Box key={option.id} flexDirection="column" aria-role="option" aria-state={{ selected }}>
+            <Text {...(selected ? { color: "cyan" as const } : {})}>
+              {selected ? "› " : "  "}
+              {option.label}
+            </Text>
+            {option.description ? <Text dimColor> {option.description}</Text> : null}
+          </Box>
+        );
+      })}
+    </Box>
+  );
+}
+
+function MultiSelectView({ page }: { page: Extract<PageState, { kind: "multi-select" }> }) {
+  return (
+    <Box
+      flexDirection="column"
+      flexGrow={1}
+      aria-role="listbox"
+      aria-label={page.interaction.title}
+      aria-state={{ multiselectable: true }}
+    >
+      <Text bold>{page.interaction.title}</Text>
+      <Text>{page.interaction.message}</Text>
+      <Text> </Text>
+      {page.interaction.options.map((option, index) => {
+        const focused = index === page.selectedIndex;
+        const checked = page.selectedIds.includes(option.id);
+        return (
+          <Box
+            key={option.id}
+            aria-role="checkbox"
+            aria-label={option.label}
+            aria-state={{ checked, selected: focused }}
+          >
+            <Text {...(focused ? { color: "cyan" as const } : {})}>
+              {focused ? "› " : "  "}[{checked ? "x" : " "}] {option.label}
+            </Text>
+          </Box>
+        );
+      })}
+    </Box>
+  );
+}
+
+function OverlayView({ page }: { page: PageState }) {
+  if (page.kind === "confirm") {
+    return <ConfirmView page={page} />;
+  }
+
+  if (page.kind === "select") {
+    return <SelectView page={page} />;
+  }
+
+  if (page.kind === "multi-select") {
+    return <MultiSelectView page={page} />;
+  }
+
+  if (page.kind === "loading") {
+    return (
+      <Box flexDirection="column" flexGrow={1} aria-role="progressbar" aria-state={{ busy: true }}>
+        <Text color="cyan">{page.message}</Text>
+      </Box>
+    );
+  }
+
+  if (page.kind === "error") {
+    return (
+      <Box flexDirection="column" flexGrow={1}>
+        <Text color="red">错误：{page.message}</Text>
+        <Text dimColor>按 Enter 或左方向键返回。</Text>
+      </Box>
+    );
+  }
+
+  return null;
+}
+
+function navigationPageFor(page: PageState): NavigationPage {
+  if (page.kind === "home" || page.kind === "conversation") {
+    return page;
+  }
+
+  return page.returnPage;
+}
+
+export function App({
+  initialSessions,
+  initialSessionId,
+  getConversation,
+  deleteSession,
+  resolveInteraction,
+  onExit,
+  guardWindowMs = 2000,
+  viewport,
+}: AppProps) {
   const { exit } = useApp();
-  const [input, setInput] = useState("");
-  const [turns, setTurns] = useState<ConversationTurn[]>(() => toConversationTurns(initialSession));
-  const [isRunning, setIsRunning] = useState(false);
+  const windowSize = useWindowSize();
+  const screenReader = useIsScreenReaderEnabled();
+  const columns = Math.max(20, viewport?.columns ?? windowSize.columns ?? 80);
+  const rows = Math.max(10, viewport?.rows ?? windowSize.rows ?? 24);
+  const compact = columns < 60;
+  const visibleTurnCount = Math.max(1, Math.floor((rows - 8) / 4));
+  const [state, dispatch] = useReducer(
+    appReducer,
+    createInitialAppState(initialSessions, initialSessionId),
+  );
   const activeRequest = useRef<AbortController | undefined>(undefined);
   const nextTurnId = useRef(0);
+  const inputActive =
+    !state.isRunning &&
+    ((state.page.kind === "home" && state.page.focus === "input") ||
+      (state.page.kind === "conversation" && state.page.focus === "input"));
 
   useEffect(
     () => () => {
@@ -79,134 +388,551 @@ export function App({ conversation, initialSession }: AppProps) {
     [],
   );
 
+  useEffect(() => {
+    if (!state.guard) {
+      return;
+    }
+
+    const guard = state.guard;
+    const timeout = setTimeout(
+      () => {
+        dispatch({
+          type: "guard.clear",
+          action: guard.action,
+          ...(guard.target === undefined ? {} : { target: guard.target }),
+        });
+      },
+      Math.max(0, guard.expiresAt - Date.now()),
+    );
+    return () => clearTimeout(timeout);
+  }, [state.guard]);
+
+  const activeConversationTurns =
+    state.page.kind === "conversation" ? (state.transcripts[state.page.sessionId] ?? []) : [];
+  const maximumScroll = Math.max(0, activeConversationTurns.length - visibleTurnCount);
+
+  useEffect(() => {
+    dispatch({ type: "scroll.clamp", maximum: maximumScroll });
+  }, [maximumScroll, rows]);
+
+  usePaste(
+    (text) => {
+      dispatch({ type: "input.set", input: insertInput(state.input, text) });
+    },
+    { isActive: inputActive },
+  );
+
+  function requestGuard(
+    action: "back" | "delete" | "exit",
+    target: string | undefined,
+    text: string,
+    onConfirmed: () => void,
+  ) {
+    const now = Date.now();
+
+    if (
+      state.guard?.action === action &&
+      state.guard.target === target &&
+      state.guard.expiresAt >= now
+    ) {
+      dispatch({ type: "guard.clear" });
+      onConfirmed();
+      return;
+    }
+
+    dispatch({
+      type: "guard.arm",
+      guard: { action, target, expiresAt: now + guardWindowMs },
+      notice: { tone: "warning", text },
+    });
+  }
+
+  function openSession(sessionId: string) {
+    const session = state.sessions.find((candidate) => candidate.id === sessionId);
+    if (!session) {
+      dispatch({
+        type: "notice.set",
+        notice: { tone: "error", text: "找不到所选会话。" },
+      });
+      return;
+    }
+
+    const conversationPage: ConversationPage = {
+      kind: "conversation",
+      sessionId,
+      focus: "input",
+      scrollOffset: 0,
+    };
+    dispatch({ type: "conversation.open", sessionId });
+
+    if (session.pendingInteraction) {
+      dispatch({
+        type: "page.set",
+        page: interactionToPage(sessionId, session.pendingInteraction, conversationPage),
+      });
+    }
+  }
+
   async function runConversation(
+    sessionId: string,
     turnId: string,
     submittedInput: string,
     controller: AbortController,
   ) {
     try {
-      for await (const event of conversation.run(submittedInput, {
+      for await (const event of getConversation(sessionId).run(submittedInput, {
         signal: controller.signal,
       })) {
         if (event.type === "message.delta") {
-          setTurns((currentTurns) =>
-            currentTurns.map((turn) =>
-              turn.id === turnId ? { ...turn, response: turn.response + event.text } : turn,
-            ),
-          );
+          dispatch({
+            type: "message.delta",
+            sessionId,
+            turnId,
+            text: event.text,
+          });
           continue;
         }
 
         if (event.type === "message.completed") {
-          setTurns((currentTurns) =>
-            currentTurns.map((turn) =>
-              turn.id === turnId ? { ...turn, response: event.text, status: "completed" } : turn,
-            ),
-          );
+          dispatch({
+            type: "message.completed",
+            sessionId,
+            turnId,
+            text: event.text,
+          });
           return;
         }
 
-        setTurns((currentTurns) =>
-          currentTurns.map((turn) =>
-            turn.id === turnId
-              ? controller.signal.aborted
-                ? { ...turn, status: "cancelled" }
-                : { ...turn, status: "error", error: event.error.message }
-              : turn,
-          ),
-        );
+        dispatch({
+          type: "message.failed",
+          sessionId,
+          turnId,
+          status: controller.signal.aborted ? "cancelled" : "error",
+          ...(controller.signal.aborted ? {} : { error: event.error.message }),
+        });
         return;
       }
     } catch (error) {
-      setTurns((currentTurns) =>
-        currentTurns.map((turn) =>
-          turn.id === turnId
-            ? controller.signal.aborted
-              ? { ...turn, status: "cancelled" }
-              : { ...turn, status: "error", error: getErrorMessage(error) }
-            : turn,
-        ),
-      );
+      dispatch({
+        type: "message.failed",
+        sessionId,
+        turnId,
+        status: controller.signal.aborted ? "cancelled" : "error",
+        ...(controller.signal.aborted ? {} : { error: getErrorMessage(error) }),
+      });
     } finally {
       if (activeRequest.current === controller) {
         activeRequest.current = undefined;
       }
-      setIsRunning(false);
+    }
+  }
+
+  function submitInput() {
+    if (state.isRunning) {
+      return;
+    }
+
+    const submittedInput = inputValue(state.input).trim();
+    if (!submittedInput) {
+      return;
+    }
+
+    const sessionId =
+      state.page.kind === "conversation"
+        ? state.page.sessionId
+        : state.page.kind === "home"
+          ? state.sessions[state.page.selectedIndex]?.id
+          : undefined;
+    const session = state.sessions.find((candidate) => candidate.id === sessionId);
+
+    if (!sessionId || !session) {
+      dispatch({
+        type: "notice.set",
+        notice: { tone: "error", text: "暂无可接收消息的会话。" },
+      });
+      return;
+    }
+
+    if (session.pendingInteraction) {
+      openSession(sessionId);
+      return;
+    }
+
+    const turnId = `runtime-${nextTurnId.current}`;
+    nextTurnId.current += 1;
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    dispatch({
+      type: "message.started",
+      sessionId,
+      turn: {
+        id: turnId,
+        input: submittedInput,
+        response: "",
+        status: "running",
+      },
+    });
+    void runConversation(sessionId, turnId, submittedInput, controller);
+  }
+
+  function returnFromPage() {
+    if (state.page.kind === "conversation") {
+      dispatch({ type: "home.open" });
+      return;
+    }
+
+    if (
+      state.page.kind === "confirm" ||
+      state.page.kind === "select" ||
+      state.page.kind === "multi-select" ||
+      state.page.kind === "loading" ||
+      state.page.kind === "error"
+    ) {
+      dispatch({ type: "page.set", page: state.page.returnPage });
+      return;
+    }
+
+    onExit?.();
+    exit();
+  }
+
+  function handleEscape() {
+    const target =
+      state.page.kind === "conversation"
+        ? state.page.sessionId
+        : state.page.kind === "home"
+          ? "home"
+          : "interaction" in state.page
+            ? state.page.interaction.id
+            : state.page.kind;
+    requestGuard(
+      state.page.kind === "home" ? "exit" : "back",
+      target,
+      state.page.kind === "home" ? "再次按 Esc 退出 daijob。" : "再次按 Esc 返回上一级。",
+      () => {
+        activeRequest.current?.abort();
+        returnFromPage();
+      },
+    );
+  }
+
+  function handleExit() {
+    requestGuard("exit", undefined, "再次按 Ctrl+C 退出 daijob。", () => {
+      activeRequest.current?.abort();
+      onExit?.();
+      exit();
+    });
+  }
+
+  function handleDelete() {
+    if (state.page.kind !== "home" || state.page.focus !== "sessions" || state.isRunning) {
+      return;
+    }
+
+    const session = state.sessions[state.page.selectedIndex];
+    if (!session) {
+      return;
+    }
+
+    requestGuard("delete", session.id, `再次按 Ctrl+X 删除会话「${session.title}」。`, () => {
+      const returnPage = state.page as NavigationPage;
+      dispatch({
+        type: "page.set",
+        page: { kind: "loading", message: "正在删除会话…", returnPage },
+      });
+      void deleteSession(session.id)
+        .then(() => dispatch({ type: "session.deleted", sessionId: session.id }))
+        .catch((error: unknown) =>
+          dispatch({
+            type: "page.set",
+            page: {
+              kind: "error",
+              message: getErrorMessage(error),
+              returnPage,
+            },
+          }),
+        );
+    });
+  }
+
+  function resolveCurrentInteraction(value: unknown) {
+    if (
+      state.page.kind !== "confirm" &&
+      state.page.kind !== "select" &&
+      state.page.kind !== "multi-select"
+    ) {
+      return;
+    }
+
+    const page = state.page;
+    dispatch({
+      type: "page.set",
+      page: { kind: "loading", message: "正在确认选择…", returnPage: page.returnPage },
+    });
+    void Promise.resolve(
+      resolveInteraction?.({
+        sessionId: page.sessionId,
+        interactionId: page.interaction.id,
+        value,
+      }),
+    )
+      .then(() =>
+        dispatch({
+          type: "interaction.resolved",
+          sessionId: page.sessionId,
+          interactionId: page.interaction.id,
+        }),
+      )
+      .catch((error: unknown) =>
+        dispatch({
+          type: "page.set",
+          page: {
+            kind: "error",
+            message: getErrorMessage(error),
+            returnPage: page.returnPage,
+          },
+        }),
+      );
+  }
+
+  function submitOverlay() {
+    if (state.page.kind === "confirm") {
+      resolveCurrentInteraction(state.page.selected === "confirm");
+      return;
+    }
+
+    if (state.page.kind === "select") {
+      resolveCurrentInteraction(state.page.interaction.options[state.page.selectedIndex]?.id);
+      return;
+    }
+
+    if (state.page.kind === "multi-select") {
+      const selectedCount = state.page.selectedIds.length;
+      const minimum = state.page.interaction.minimumSelections ?? 0;
+      const maximum = state.page.interaction.maximumSelections ?? Number.POSITIVE_INFINITY;
+
+      if (selectedCount < minimum || selectedCount > maximum) {
+        dispatch({
+          type: "notice.set",
+          notice: {
+            tone: "warning",
+            text: `请选择 ${minimum} 至 ${maximum} 项。`,
+          },
+        });
+        return;
+      }
+
+      resolveCurrentInteraction(state.page.selectedIds);
     }
   }
 
   useInput((character, key) => {
+    if (key.ctrl && character.toLowerCase() === "c") {
+      handleExit();
+      return;
+    }
+
+    if (key.ctrl && character.toLowerCase() === "x") {
+      handleDelete();
+      return;
+    }
+
     if (key.escape) {
-      if (isRunning) {
-        activeRequest.current?.abort();
-      } else {
-        exit();
+      handleEscape();
+      return;
+    }
+
+    if (state.page.kind === "loading") {
+      return;
+    }
+
+    if (state.page.kind === "error") {
+      if (key.return || key.leftArrow) {
+        dispatch({ type: "page.set", page: state.page.returnPage });
       }
       return;
     }
 
-    if (isRunning) {
+    if (
+      state.page.kind === "confirm" ||
+      state.page.kind === "select" ||
+      state.page.kind === "multi-select"
+    ) {
+      if (key.upArrow || key.downArrow) {
+        dispatch({ type: "overlay.move", delta: key.upArrow ? -1 : 1 });
+      } else if (state.page.kind === "multi-select" && character === " ") {
+        dispatch({ type: "multi-select.toggle" });
+      } else if (key.return || key.rightArrow) {
+        submitOverlay();
+      } else if (key.leftArrow) {
+        resolveCurrentInteraction(state.page.kind === "confirm" ? false : undefined);
+      }
+      return;
+    }
+
+    if (state.page.kind === "conversation" && (key.pageUp || key.pageDown)) {
+      dispatch({
+        type: "scroll.by",
+        delta: key.pageUp ? visibleTurnCount : -visibleTurnCount,
+        maximum: maximumScroll,
+      });
+      return;
+    }
+
+    if (key.tab) {
+      dispatch({ type: "focus.toggle" });
+      return;
+    }
+
+    if (state.isRunning) {
+      return;
+    }
+
+    if (state.page.kind === "home" && (key.upArrow || key.downArrow)) {
+      dispatch({ type: "home.move", delta: key.upArrow ? -1 : 1 });
+      return;
+    }
+
+    if (key.leftArrow) {
+      if (
+        (state.page.kind === "home" && state.page.focus === "input") ||
+        (state.page.kind === "conversation" && state.page.focus === "input")
+      ) {
+        dispatch({ type: "input.set", input: moveInputCursor(state.input, -1) });
+      } else if (state.page.kind === "conversation") {
+        dispatch({ type: "home.open" });
+      }
+      return;
+    }
+
+    if (key.rightArrow) {
+      if (
+        (state.page.kind === "home" && state.page.focus === "input") ||
+        (state.page.kind === "conversation" && state.page.focus === "input")
+      ) {
+        dispatch({ type: "input.set", input: moveInputCursor(state.input, 1) });
+      } else if (state.page.kind === "home") {
+        const session = state.sessions[state.page.selectedIndex];
+        if (session) {
+          openSession(session.id);
+        }
+      } else {
+        dispatch({ type: "focus.toggle" });
+      }
+      return;
+    }
+
+    if (key.home || key.end) {
+      if (inputActive) {
+        dispatch({
+          type: "input.set",
+          input: moveInputCursorTo(state.input, key.home ? "start" : "end"),
+        });
+      }
       return;
     }
 
     if (key.return) {
-      const submittedInput = input.trim();
-      if (!submittedInput) {
-        return;
+      if (state.page.kind === "home" && state.page.focus === "sessions") {
+        const session = state.sessions[state.page.selectedIndex];
+        if (session) {
+          openSession(session.id);
+        }
+      } else if (state.page.kind === "conversation" && state.page.focus === "transcript") {
+        dispatch({ type: "focus.toggle" });
+      } else {
+        submitInput();
       }
-
-      const turnId = `runtime-${nextTurnId.current}`;
-      const controller = new AbortController();
-      nextTurnId.current += 1;
-      activeRequest.current = controller;
-
-      setTurns((currentTurns) => [
-        ...currentTurns,
-        {
-          id: turnId,
-          input: submittedInput,
-          response: "",
-          status: "running",
-        },
-      ]);
-      setInput("");
-      setIsRunning(true);
-      void runConversation(turnId, submittedInput, controller);
       return;
     }
 
     if (key.backspace || key.delete) {
-      setInput((currentInput) => currentInput.slice(0, -1));
+      if (inputActive) {
+        dispatch({
+          type: "input.set",
+          input: key.backspace ? removeInputBackward(state.input) : removeInputForward(state.input),
+        });
+      }
       return;
     }
 
     if (character && !key.ctrl && !key.meta) {
-      setInput((currentInput) => currentInput + character);
+      if (
+        (state.page.kind === "home" && state.page.focus === "sessions") ||
+        (state.page.kind === "conversation" && state.page.focus === "transcript")
+      ) {
+        dispatch({ type: "focus.toggle" });
+      }
+      dispatch({ type: "input.set", input: insertInput(state.input, character) });
     }
   });
 
+  const currentSessionId =
+    state.page.kind === "conversation"
+      ? state.page.sessionId
+      : state.page.kind === "home"
+        ? state.sessions[state.page.selectedIndex]?.id
+        : navigationPageFor(state.page).kind === "conversation"
+          ? (navigationPageFor(state.page) as ConversationPage).sessionId
+          : undefined;
+  const currentSession = state.sessions.find((session) => session.id === currentSessionId);
+  const showInput = state.page.kind === "home" || state.page.kind === "conversation";
+  const helpText =
+    state.page.kind === "home"
+      ? compact
+        ? "↑↓ 选择 · Enter 打开 · Tab 输入"
+        : "↑↓ 选择 · Enter/→ 打开 · Tab 切换焦点 · Ctrl+X 删除"
+      : state.page.kind === "conversation"
+        ? compact
+          ? "PageUp/Down 滚动 · Esc 返回"
+          : "PageUp/PageDown 滚动 · Tab 切换焦点 · Esc 返回"
+        : state.page.kind === "multi-select"
+          ? "↑↓ 选择 · Space 勾选 · Enter/→ 确认 · ← 取消"
+          : state.page.kind === "select" || state.page.kind === "confirm"
+            ? "↑↓ 选择 · Enter/→ 确认 · ← 取消"
+            : "Esc 返回";
+
   return (
-    <Box flexDirection="column">
-      <Text>daijob</Text>
+    <Box flexDirection="column" width={columns} height={rows} paddingX={compact ? 0 : 1}>
+      <Box justifyContent="space-between" flexDirection={compact ? "column" : "row"}>
+        <Text bold color="cyan">
+          daijob
+        </Text>
+        <Text dimColor wrap="truncate-end">
+          {currentSession ? `当前：${currentSession.title}` : "未选择会话"}
+        </Text>
+      </Box>
       <Text> </Text>
 
-      {turns.map((turn) => (
-        <Box key={turn.id} flexDirection="column">
-          <Text>› {turn.input}</Text>
-          <Text> </Text>
-          {turn.response ? <Text>{turn.response}</Text> : null}
-          {turn.status === "cancelled" ? <Text color="yellow">已取消</Text> : null}
-          {turn.status === "interrupted" ? <Text color="yellow">已中断</Text> : null}
-          {turn.status === "error" ? <Text color="red">错误：{turn.error}</Text> : null}
-          <Text> </Text>
-        </Box>
-      ))}
+      {state.page.kind === "home" ? (
+        <HomeView
+          sessions={state.sessions}
+          selectedIndex={state.page.selectedIndex}
+          sessionsFocused={state.page.focus === "sessions"}
+          screenReader={screenReader}
+        />
+      ) : state.page.kind === "conversation" ? (
+        <ConversationView
+          session={currentSession}
+          turns={state.transcripts[state.page.sessionId] ?? []}
+          scrollOffset={state.page.scrollOffset}
+          visibleTurnCount={visibleTurnCount}
+        />
+      ) : (
+        <OverlayView page={state.page} />
+      )}
 
-      <Text>
-        › {input}
-        {isRunning ? "" : "_"}
-      </Text>
-      <Text dimColor>{isRunning ? "Esc 取消" : "Enter 发送 · Esc 退出"}</Text>
+      <Notice notice={state.notice} />
+      {showInput ? (
+        <InputField
+          editor={state.input}
+          active={inputActive}
+          disabled={state.isRunning}
+          width={columns}
+        />
+      ) : null}
+      <Text dimColor>{helpText}</Text>
+      <Text dimColor>Ctrl+C 两次退出</Text>
     </Box>
   );
 }

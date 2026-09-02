@@ -13,8 +13,10 @@ import {
 import { discoverDataRoots, LocalDataStore } from "./storage/index.js";
 
 export interface ApplicationRuntime {
-  conversation: SessionConversation;
-  initialSession: SessionRecord;
+  initialSessions: SessionRecord[];
+  initialSessionId: string;
+  getConversation(sessionId: string): SessionConversation;
+  deleteSession(sessionId: string): Promise<void>;
 }
 
 export interface CreateApplicationRuntimeOptions {
@@ -66,13 +68,32 @@ export async function createApplicationRuntime(
   const initialSession =
     (await sessions.getMostRecent()) ??
     (await sessions.create({ kind: "agent", title: "通用 Agent" }));
+  const agent = createApplicationAgent(config);
+  const conversations = new Map<string, SessionConversation>();
+
+  function getConversation(sessionId: string): SessionConversation {
+    const existingConversation = conversations.get(sessionId);
+
+    if (existingConversation) {
+      return existingConversation;
+    }
+
+    const conversation = createSessionConversation({
+      agent,
+      sessions,
+      sessionId,
+    });
+    conversations.set(sessionId, conversation);
+    return conversation;
+  }
 
   return {
-    initialSession,
-    conversation: createSessionConversation({
-      agent: createApplicationAgent(config),
-      sessions,
-      sessionId: initialSession.id,
-    }),
+    initialSessions: await sessions.list(),
+    initialSessionId: initialSession.id,
+    getConversation,
+    async deleteSession(sessionId) {
+      conversations.delete(sessionId);
+      await sessions.delete(sessionId);
+    },
   };
 }

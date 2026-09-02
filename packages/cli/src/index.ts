@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { defineCommand, runMain } from "citty";
-import { render } from "ink";
+import { render, renderToString } from "ink";
 import { createElement } from "react";
 import { createApplicationRuntime } from "./bootstrap.js";
 import { LlmConfigError, loadLlmConfig } from "./config.js";
@@ -18,7 +18,24 @@ const main = defineCommand({
   async run() {
     try {
       const runtime = await createApplicationRuntime(loadLlmConfig());
-      const { waitUntilExit } = render(createElement(App, runtime));
+      if (!process.stdin.isTTY || !process.stdout.isTTY) {
+        const output = renderToString(
+          createElement(App, {
+            ...runtime,
+            viewport: {
+              columns: process.stdout.columns ?? 80,
+              rows: process.stdout.rows ?? 24,
+            },
+          }),
+        );
+        process.stdout.write(`${output}\n`);
+        return;
+      }
+
+      const { waitUntilExit } = render(createElement(App, runtime), {
+        alternateScreen: true,
+        exitOnCtrlC: false,
+      });
       await waitUntilExit();
     } catch (error) {
       if (error instanceof LlmConfigError || error instanceof DataStoreError) {

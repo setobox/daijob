@@ -74,3 +74,24 @@ test("rejects unsafe session identifiers before resolving a file", async () => {
     });
   });
 });
+
+test("deletes only the session record and advances the recent-session pointer", async () => {
+  await withTemporaryStore(async (store) => {
+    const sessions = createSessionService(store, {
+      createId: sequence(["session-1", "session-2"]),
+      now: sequence([
+        new Date(firstTimestamp),
+        new Date(secondTimestamp),
+        new Date(secondTimestamp),
+      ]),
+    });
+    const first = await sessions.create({ kind: "agent", title: "First" });
+    const second = await sessions.create({ kind: "agent", title: "Second" });
+
+    await sessions.delete(second.id);
+
+    expect(await sessions.list()).toEqual([first]);
+    expect(await store.readManifest()).toMatchObject({ lastSessionId: first.id });
+    await expect(sessions.get(second.id)).rejects.toMatchObject({ code: "io-error" });
+  });
+});
