@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
-import { createEchoAgent } from "@daijob/agent";
 import { defineCommand, runMain } from "citty";
 import { render } from "ink";
 import { createElement } from "react";
+import { createApplicationAgent } from "./bootstrap.js";
+import { LlmConfigError, loadLlmConfig } from "./config.js";
 import { App } from "./tui/app.js";
 
 const main = defineCommand({
@@ -14,9 +15,19 @@ const main = defineCommand({
   },
 
   async run() {
-    const agent = createEchoAgent();
-    const { waitUntilExit } = render(createElement(App, { agent }));
-    await waitUntilExit();
+    try {
+      const agent = createApplicationAgent(loadLlmConfig());
+      const { waitUntilExit } = render(createElement(App, { agent }));
+      await waitUntilExit();
+    } catch (error) {
+      if (error instanceof LlmConfigError) {
+        console.error(`\n${error.message}\n`);
+        process.exitCode = 1;
+        return;
+      }
+
+      throw error;
+    }
   },
 });
 
