@@ -19,8 +19,10 @@
     "@daijob/model": "workspace:*",
     "citty": "catalog:",
     "ink": "catalog:",
+    "mammoth": "catalog:",
     "react": "catalog:",
     "string-width": "catalog:",
+    "unpdf": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

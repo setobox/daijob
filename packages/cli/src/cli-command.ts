@@ -1,7 +1,14 @@
 import { defineCommand, type SubCommandsDef } from "citty";
 
 type DaijobSubcommands = {
-  [Name in "tui" | "help" | "list" | "agent" | "delete"]: SubCommandsDef[string];
+  [Name in
+    | "tui"
+    | "help"
+    | "list"
+    | "agent"
+    | "add"
+    | "refresh"
+    | "delete"]: SubCommandsDef[string];
 };
 
 export function createRootCommand(subCommands: DaijobSubcommands) {

@@ -13,9 +13,11 @@ catalog:
   citty: ^0.2.2
   ink: ^7.1.1
   ink-testing-library: ^4.0.0
+  mammoth: ^1.12.2
   react: ^19.2.8
   string-width: ^8.2.2
   typescript: ^7.0.2
+  unpdf: ^1.8.1
   vite: npm:@voidzero-dev/vite-plus-core@0.2.8
   vite-plus: 0.2.8
   zod: ^4.5.4

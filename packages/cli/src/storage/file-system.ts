@@ -12,6 +12,7 @@ export interface DataFileSystem {
   writeText(path: string, content: string, options?: WriteTextOptions): Promise<void>;
   rename(source: string, destination: string): Promise<void>;
   remove(path: string): Promise<void>;
+  removeDirectory(path: string): Promise<void>;
 }
 
 export const nodeDataFileSystem: DataFileSystem = {
@@ -32,5 +33,8 @@ export const nodeDataFileSystem: DataFileSystem = {
   rename,
   async remove(path) {
     await rm(path, { force: true });
+  },
+  async removeDirectory(path) {
+    await rm(path, { force: true, recursive: true });
   },
 };

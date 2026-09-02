@@ -1,5 +1,5 @@
 import type { ZodType } from "zod";
-import type { PendingInteraction, SessionRecord } from "../domain/index.js";
+import type { PendingInteraction, ProfileRecord, SessionRecord } from "../domain/index.js";
 import type { SessionService } from "../sessions/index.js";
 
 export type ToolExecutionPolicy = "auto" | "confirm" | "interactive";
@@ -33,6 +33,20 @@ export type ToolPresentation =
       kind: "session-deleted";
       message: string;
       sessionId: string;
+    }
+  | {
+      kind: "profile-created";
+      message: string;
+      profile: ProfileRecord;
+      session: SessionRecord;
+      markdownPath: string;
+    }
+  | {
+      kind: "profile-refreshed";
+      message: string;
+      profile: ProfileRecord;
+      markdown: string;
+      markdownPath: string;
     };
 
 export interface ToolContext {
@@ -40,11 +54,16 @@ export interface ToolContext {
   sessionId: string;
   sessionSnapshot: SessionRecord[];
   sessions: SessionService;
+  signal?: AbortSignal;
 }
 
 export interface ToolInteractionDefinition<Input> {
-  create(context: ToolContext, input: Input, toolCallId: string): PendingInteraction;
-  resolve(input: Input, value: unknown): unknown;
+  create(
+    context: ToolContext,
+    input: Input,
+    toolCallId: string,
+  ): PendingInteraction | Promise<PendingInteraction>;
+  resolve(input: Input, value: unknown, interaction: PendingInteraction): unknown;
 }
 
 export interface ToolConfirmation {
@@ -79,6 +98,7 @@ export interface ExecuteToolRequest {
   sessionId: string;
   input: unknown;
   approved?: boolean;
+  signal?: AbortSignal;
 }
 
 export type ToolExecutionResult =
@@ -113,4 +133,5 @@ export interface ResolveToolInteractionRequest {
   sessionId: string;
   interactionId: string;
   value: unknown;
+  signal?: AbortSignal;
 }

@@ -64,17 +64,44 @@ interface InputFieldProps {
   active: boolean;
   disabled: boolean;
   width: number;
+  label?: string;
+  height?: number;
 }
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function InputField({ editor, active, disabled, width }: InputFieldProps) {
+function inputWindow(editor: InputEditorState, width: number, height: number): InputEditorState {
+  const capacity = Math.max(1, width * height);
+  let start = Math.max(0, editor.cursor - capacity + 1);
+  let lineBreaks = 0;
+  for (let index = editor.cursor - 1; index >= start; index -= 1) {
+    if (editor.graphemes[index] === "\n" && ++lineBreaks >= height) {
+      start = index + 1;
+      break;
+    }
+  }
+  const end = Math.min(editor.graphemes.length, Math.max(editor.cursor + 1, start + capacity));
+  return {
+    graphemes: editor.graphemes.slice(start, end),
+    cursor: editor.cursor - start,
+  };
+}
+
+function InputField({
+  editor,
+  active,
+  disabled,
+  width,
+  label = "消息输入框",
+  height,
+}: InputFieldProps) {
   const inputBox = useRef<DOMElement | null>(null);
   const { setCursorPosition } = useCursor();
   const value = inputValue(editor);
-  const { before, cursorCharacter, after } = splitInputAtCursor(editor);
+  const visibleEditor = height ? inputWindow(editor, Math.max(1, width - 2), height) : editor;
+  const { before, cursorCharacter, after } = splitInputAtCursor(visibleEditor);
 
   useEffect(() => {
     if (!active || disabled || !inputBox.current) {
@@ -83,19 +110,20 @@ function InputField({ editor, active, disabled, width }: InputFieldProps) {
     }
 
     const metrics = measureElement(inputBox.current);
-    const cursor = getCursorLayout(editor, Math.max(1, metrics.width), 2);
+    const cursor = getCursorLayout(visibleEditor, Math.max(1, metrics.width), 2);
     setCursorPosition({ x: metrics.x + cursor.column, y: metrics.y + cursor.row });
 
     return () => setCursorPosition(undefined);
-  }, [active, disabled, editor, setCursorPosition, width]);
+  }, [active, disabled, editor, height, setCursorPosition, width]);
 
   return (
     <Box
       ref={inputBox}
       width="100%"
       minHeight={1}
+      {...(height === undefined ? {} : { height, overflow: "hidden" as const })}
       aria-role="textbox"
-      aria-label="消息输入框"
+      aria-label={label}
       aria-state={{ disabled, multiline: true }}
     >
       <Text {...(active ? { color: "cyan" as const } : {})}>› </Text>
@@ -316,6 +344,31 @@ function MultiSelectView({ page }: { page: Extract<PageState, { kind: "multi-sel
   );
 }
 
+function FormView({ page }: { page: Extract<PageState, { kind: "form" }> }) {
+  const field = page.interaction.fields[page.selectedIndex];
+
+  return (
+    <Box flexDirection="column" flexGrow={1} overflow="hidden">
+      <Text bold>{page.interaction.title}</Text>
+      <Text>{page.interaction.message}</Text>
+      <Text> </Text>
+      {page.interaction.fields.map((candidate, index) => {
+        const selected = index === page.selectedIndex;
+        const value = selected ? "正在编辑" : page.values[candidate.id] ? "已填写" : "未填写";
+        return (
+          <Text key={candidate.id} {...(selected ? { color: "cyan" as const } : {})}>
+            {selected ? "› " : "  "}
+            {candidate.label}
+            {candidate.required ? " *" : ""} · {value}
+          </Text>
+        );
+      })}
+      <Text> </Text>
+      {field?.description ? <Text dimColor>{field.description}</Text> : null}
+    </Box>
+  );
+}
+
 function OverlayView({ page }: { page: PageState }) {
   if (page.kind === "confirm") {
     return <ConfirmView page={page} />;
@@ -327,6 +380,10 @@ function OverlayView({ page }: { page: PageState }) {
 
   if (page.kind === "multi-select") {
     return <MultiSelectView page={page} />;
+  }
+
+  if (page.kind === "form") {
+    return <FormView page={page} />;
   }
 
   if (page.kind === "loading") {
@@ -384,7 +441,8 @@ export function App({
   const inputActive =
     !state.isRunning &&
     ((state.page.kind === "home" && state.page.focus === "input") ||
-      (state.page.kind === "conversation" && state.page.focus === "input"));
+      (state.page.kind === "conversation" && state.page.focus === "input") ||
+      state.page.kind === "form");
 
   useEffect(
     () => () => {
@@ -565,14 +623,35 @@ export function App({
 
     if (submittedInput.startsWith("/")) {
       const returnPage = navigationPageFor(state.page);
+      const controller = new AbortController();
+      activeRequest.current = controller;
       dispatch({ type: "input.set", input: createInputEditor() });
       dispatch({
         type: "page.set",
-        page: { kind: "loading", message: "正在执行命令…", returnPage },
+        page: {
+          kind: "loading",
+          message: submittedInput.startsWith("/add") ? "正在分析简历…" : "正在执行命令…",
+          returnPage,
+        },
       });
-      void executeSlashCommand({ command: submittedInput, sessionId })
+      void executeSlashCommand({ command: submittedInput, sessionId, signal: controller.signal })
         .then((result) => applyToolResult(result, returnPage, sessionId))
-        .catch((error: unknown) => showToolError(error, returnPage));
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) {
+            dispatch({ type: "page.set", page: returnPage });
+            dispatch({
+              type: "notice.set",
+              notice: { tone: "warning", text: "请求已取消。" },
+            });
+            return;
+          }
+          showToolError(error, returnPage);
+        })
+        .finally(() => {
+          if (activeRequest.current === controller) {
+            activeRequest.current = undefined;
+          }
+        });
       return;
     }
 
@@ -603,6 +682,7 @@ export function App({
       state.page.kind === "confirm" ||
       state.page.kind === "select" ||
       state.page.kind === "multi-select" ||
+      state.page.kind === "form" ||
       state.page.kind === "loading" ||
       state.page.kind === "error"
     ) {
@@ -725,6 +805,30 @@ export function App({
         return;
       }
 
+      if (presentation.kind === "profile-created") {
+        dispatch({ type: "session.added", session: presentation.session });
+        dispatch({
+          type: "notice.set",
+          notice: {
+            tone: "success",
+            text: `个人信息已保存至 ${presentation.markdownPath}`,
+          },
+        });
+        return;
+      }
+
+      if (presentation.kind === "profile-refreshed") {
+        dispatch({ type: "page.set", page: returnPage });
+        dispatch({
+          type: "notice.set",
+          notice: {
+            tone: "success",
+            text: `个人信息已刷新：${presentation.markdownPath}`,
+          },
+        });
+        return;
+      }
+
       dispatch({ type: "page.set", page: returnPage });
       dispatch({
         type: "notice.set",
@@ -759,7 +863,8 @@ export function App({
     if (
       state.page.kind !== "confirm" &&
       state.page.kind !== "select" &&
-      state.page.kind !== "multi-select"
+      state.page.kind !== "multi-select" &&
+      state.page.kind !== "form"
     ) {
       return;
     }
@@ -813,6 +918,26 @@ export function App({
       }
 
       resolveCurrentInteraction(state.page.selectedIds);
+      return;
+    }
+
+    if (state.page.kind === "form") {
+      const currentField = state.page.interaction.fields[state.page.selectedIndex];
+      const values = currentField
+        ? { ...state.page.values, [currentField.id]: inputValue(state.input) }
+        : state.page.values;
+      const missingField = state.page.interaction.fields.find(
+        (field) => field.required && !(values[field.id] ?? "").trim(),
+      );
+      if (missingField) {
+        dispatch({
+          type: "notice.set",
+          notice: { tone: "warning", text: `请填写「${missingField.label}」。` },
+        });
+        return;
+      }
+
+      resolveCurrentInteraction(values);
     }
   }
 
@@ -839,6 +964,32 @@ export function App({
     if (state.page.kind === "error") {
       if (key.return || key.leftArrow) {
         dispatch({ type: "page.set", page: state.page.returnPage });
+      }
+      return;
+    }
+
+    if (state.page.kind === "form") {
+      if (key.upArrow || key.downArrow) {
+        dispatch({ type: "form.move", delta: key.upArrow ? -1 : 1 });
+      } else if (key.return) {
+        submitOverlay();
+      } else if (key.leftArrow || key.rightArrow) {
+        dispatch({
+          type: "input.set",
+          input: moveInputCursor(state.input, key.leftArrow ? -1 : 1),
+        });
+      } else if (key.home || key.end) {
+        dispatch({
+          type: "input.set",
+          input: moveInputCursorTo(state.input, key.home ? "start" : "end"),
+        });
+      } else if (key.backspace || key.delete) {
+        dispatch({
+          type: "input.set",
+          input: key.backspace ? removeInputBackward(state.input) : removeInputForward(state.input),
+        });
+      } else if (character && !key.ctrl && !key.meta) {
+        dispatch({ type: "input.set", input: insertInput(state.input, character) });
       }
       return;
     }
@@ -966,7 +1117,8 @@ export function App({
           ? (navigationPageFor(state.page) as ConversationPage).sessionId
           : undefined;
   const currentSession = state.sessions.find((session) => session.id === currentSessionId);
-  const showInput = state.page.kind === "home" || state.page.kind === "conversation";
+  const showInput =
+    state.page.kind === "home" || state.page.kind === "conversation" || state.page.kind === "form";
   const helpText =
     state.page.kind === "home"
       ? compact
@@ -978,9 +1130,11 @@ export function App({
           : "PageUp/PageDown 滚动 · Tab 切换焦点 · Esc 返回"
         : state.page.kind === "multi-select"
           ? "↑↓ 选择 · Space 勾选 · Enter/→ 确认 · ← 取消"
-          : state.page.kind === "select" || state.page.kind === "confirm"
-            ? "↑↓ 选择 · Enter/→ 确认 · ← 取消"
-            : "Esc 返回";
+          : state.page.kind === "form"
+            ? "↑↓ 切换字段 · Enter 确认 · Esc 返回"
+            : state.page.kind === "select" || state.page.kind === "confirm"
+              ? "↑↓ 选择 · Enter/→ 确认 · ← 取消"
+              : "Esc 返回";
 
   return (
     <Box flexDirection="column" width={columns} height={rows} paddingX={compact ? 0 : 1}>
@@ -1019,6 +1173,12 @@ export function App({
           active={inputActive}
           disabled={state.isRunning}
           width={columns}
+          {...(state.page.kind === "form" ? { height: compact ? 3 : 5 } : {})}
+          label={
+            state.page.kind === "form"
+              ? `${state.page.interaction.fields[state.page.selectedIndex]?.label ?? "表单"}输入框`
+              : "消息输入框"
+          }
         />
       ) : null}
       <Text dimColor>{helpText}</Text>

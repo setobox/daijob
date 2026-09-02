@@ -16,6 +16,8 @@ test("runs only the selected subcommand and reserves TUI for the default path", 
     help: command("help"),
     list: command("list"),
     agent: command("agent"),
+    add: command("add"),
+    refresh: command("refresh"),
     delete: command("delete"),
   });
 

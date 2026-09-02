@@ -6,7 +6,7 @@ import type {
   SessionRecord,
   ToolInvocationRecord,
 } from "../domain/index.js";
-import { sessionRecordSchema } from "../domain/index.js";
+import { profileRecordSchema, sessionRecordSchema } from "../domain/index.js";
 import type { SessionService } from "../sessions/index.js";
 import { ToolRegistry } from "./registry.js";
 import type {
@@ -38,6 +38,20 @@ const persistedResultSchema = z.strictObject({
       message: z.string(),
       sessionId: z.string(),
     }),
+    z.strictObject({
+      kind: z.literal("profile-created"),
+      message: z.string(),
+      profile: profileRecordSchema,
+      session: sessionRecordSchema,
+      markdownPath: z.string(),
+    }),
+    z.strictObject({
+      kind: z.literal("profile-refreshed"),
+      message: z.string(),
+      profile: profileRecordSchema,
+      markdown: z.string(),
+      markdownPath: z.string(),
+    }),
   ]) satisfies z.ZodType<ToolPresentation>,
 });
 
@@ -55,7 +69,10 @@ interface RunValidatedInput {
 }
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  return typeof error === "object" && error !== null && "suggestion" in error
+    ? `${message}\n${String((error as { suggestion?: unknown }).suggestion)}`
+    : message;
 }
 
 function setInvocation(
@@ -170,12 +187,13 @@ export class ToolExecutor {
     this.#createId = options.createId ?? randomUUID;
   }
 
-  async #context(entryPoint: ToolContext["entryPoint"], sessionId: string) {
+  async #context(entryPoint: ToolContext["entryPoint"], sessionId: string, signal?: AbortSignal) {
     return {
       entryPoint,
       sessionId,
       sessionSnapshot: await this.#sessions.list(),
       sessions: this.#sessions,
+      ...(signal === undefined ? {} : { signal }),
     } satisfies ToolContext;
   }
 
@@ -260,9 +278,10 @@ export class ToolExecutor {
       };
     } catch (error) {
       const message = getErrorMessage(error);
+      const status = context.signal?.aborted ? "cancelled" : "failed";
       const failedInvocation: ToolInvocationRecord = {
         ...runningInvocation,
-        status: "failed",
+        status,
         error: message,
         updatedAt: this.#now().toISOString(),
       };
@@ -273,7 +292,7 @@ export class ToolExecutor {
         // Preserve the original tool failure when its owner is no longer available.
       }
       return {
-        status: "failed",
+        status,
         toolCallId: invocation.toolCallId,
         message,
         reused: false,
@@ -313,17 +332,21 @@ export class ToolExecutor {
           sessionId: request.sessionId,
           interactionId: owner.pendingInteraction.id,
           value: true,
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
         });
       }
 
       if (
         owner.pendingInteraction?.kind === "form" &&
-        definition.inputSchema.safeParse(request.input).success
+        ((!definition.inputSchema.safeParse(existing.input).success &&
+          definition.inputSchema.safeParse(request.input).success) ||
+          (definition.interaction !== undefined && request.approved === true))
       ) {
         return this.resolveInteraction({
           sessionId: request.sessionId,
           interactionId: owner.pendingInteraction.id,
           value: request.input,
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
         });
       }
 
@@ -391,7 +414,7 @@ export class ToolExecutor {
       };
     }
 
-    const context = await this.#context(request.entryPoint, request.sessionId);
+    const context = await this.#context(request.entryPoint, request.sessionId, request.signal);
     const availability = definition.checkAvailability(context, parsedInput.data);
     if (!availability.available) {
       return this.#unavailable(owner, invocation, availability);
@@ -427,11 +450,30 @@ export class ToolExecutor {
         });
       }
 
-      const interaction = definition.interaction.create(
-        context,
-        parsedInput.data,
-        request.toolCallId,
-      );
+      let interaction: PendingInteraction;
+      try {
+        interaction = await definition.interaction.create(
+          context,
+          parsedInput.data,
+          request.toolCallId,
+        );
+      } catch (error) {
+        const status = request.signal?.aborted ? "cancelled" : "failed";
+        const message = getErrorMessage(error);
+        await this.#save(owner, {
+          ...invocation,
+          input: parsedInput.data,
+          status,
+          error: message,
+          updatedAt: this.#now().toISOString(),
+        });
+        return {
+          status,
+          toolCallId: request.toolCallId,
+          message,
+          reused: false,
+        };
+      }
       invocation = { ...invocation, input: parsedInput.data, status: "awaiting-interaction" };
       await this.#save(owner, invocation, interaction);
       return {
@@ -497,11 +539,13 @@ export class ToolExecutor {
       };
     }
 
+    const originalInputIsValid = definition.inputSchema.safeParse(invocation.input).success;
+    const isValidationInteraction = interaction.kind === "form" && !originalInputIsValid;
     const rawInput =
-      interaction.kind === "form"
-        ? mergeFormValue(invocation.input, request.value)
-        : definition.interaction && interaction.kind !== "confirm"
-          ? definition.interaction.resolve(invocation.input, request.value)
+      definition.interaction && !isValidationInteraction && interaction.kind !== "confirm"
+        ? definition.interaction.resolve(invocation.input, request.value, interaction)
+        : interaction.kind === "form"
+          ? mergeFormValue(invocation.input, request.value)
           : invocation.input;
     const parsedInput = definition.inputSchema.safeParse(rawInput);
     if (!parsedInput.success) {
@@ -525,13 +569,13 @@ export class ToolExecutor {
       };
     }
 
-    const context = await this.#context("tui", request.sessionId);
+    const context = await this.#context("tui", request.sessionId, request.signal);
     const availability = definition.checkAvailability(context, parsedInput.data);
     if (!availability.available) {
       return this.#unavailable(owner, invocation, availability);
     }
 
-    if (interaction.kind === "form" && definition.executionPolicy === "confirm") {
+    if (isValidationInteraction && definition.executionPolicy === "confirm") {
       const createdAt = this.#now().toISOString();
       const confirmationDetails = definition.confirmation?.(context, parsedInput.data);
       const confirmation: PendingInteraction = {
@@ -562,14 +606,14 @@ export class ToolExecutor {
       };
     }
 
-    if (interaction.kind === "form" && definition.executionPolicy === "interactive") {
+    if (isValidationInteraction && definition.executionPolicy === "interactive") {
       if (!definition.interaction) {
         return this.#unavailable(owner, invocation, {
           available: false,
           reason: `工具 ${definition.id} 未配置交互请求。`,
         });
       }
-      const nextInteraction = definition.interaction.create(
+      const nextInteraction = await definition.interaction.create(
         context,
         parsedInput.data,
         invocation.toolCallId,
