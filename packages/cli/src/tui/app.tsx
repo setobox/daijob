@@ -13,7 +13,14 @@ import {
 import { useEffect, useReducer, useRef } from "react";
 import type { SessionRecord } from "../domain/index.js";
 import type { SessionConversation } from "../sessions/index.js";
+import type {
+  ExecuteCommandInput,
+  ExecuteSlashCommandInput,
+  ResolveToolInteractionRequest,
+  ToolExecutionResult,
+} from "../tools/index.js";
 import {
+  createInputEditor,
   getCursorLayout,
   inputValue,
   insertInput,
@@ -35,18 +42,15 @@ import {
   type PageState,
 } from "./state.js";
 
-export interface ResolveInteractionInput {
-  sessionId: string;
-  interactionId: string;
-  value: unknown;
-}
+export type ResolveInteractionInput = ResolveToolInteractionRequest;
 
 export interface AppProps {
   initialSessions: SessionRecord[];
   initialSessionId: string;
   getConversation(this: void, sessionId: string): SessionConversation;
-  deleteSession(this: void, sessionId: string): Promise<void>;
-  resolveInteraction?(this: void, input: ResolveInteractionInput): Promise<void> | void;
+  executeCommand(this: void, input: ExecuteCommandInput): Promise<ToolExecutionResult>;
+  executeSlashCommand(this: void, input: ExecuteSlashCommandInput): Promise<ToolExecutionResult>;
+  resolveInteraction(this: void, input: ResolveInteractionInput): Promise<ToolExecutionResult>;
   onExit?(this: void): void;
   guardWindowMs?: number;
   viewport?: {
@@ -357,7 +361,8 @@ export function App({
   initialSessions,
   initialSessionId,
   getConversation,
-  deleteSession,
+  executeCommand,
+  executeSlashCommand,
   resolveInteraction,
   onExit,
   guardWindowMs = 2000,
@@ -558,6 +563,19 @@ export function App({
       return;
     }
 
+    if (submittedInput.startsWith("/")) {
+      const returnPage = navigationPageFor(state.page);
+      dispatch({ type: "input.set", input: createInputEditor() });
+      dispatch({
+        type: "page.set",
+        page: { kind: "loading", message: "正在执行命令…", returnPage },
+      });
+      void executeSlashCommand({ command: submittedInput, sessionId })
+        .then((result) => applyToolResult(result, returnPage, sessionId))
+        .catch((error: unknown) => showToolError(error, returnPage));
+      return;
+    }
+
     const turnId = `runtime-${nextTurnId.current}`;
     nextTurnId.current += 1;
     const controller = new AbortController();
@@ -625,33 +643,115 @@ export function App({
   }
 
   function handleDelete() {
-    if (state.page.kind !== "home" || state.page.focus !== "sessions" || state.isRunning) {
+    if (state.page.kind === "confirm") {
+      requestGuard("delete", state.page.sessionId, "再次按 Ctrl+X 确认删除该会话。", () =>
+        resolveCurrentInteraction(true),
+      );
       return;
     }
 
+    if (state.page.kind !== "home" || state.page.focus !== "sessions" || state.isRunning) {
+      return;
+    }
     const session = state.sessions[state.page.selectedIndex];
     if (!session) {
       return;
     }
 
-    requestGuard("delete", session.id, `再次按 Ctrl+X 删除会话「${session.title}」。`, () => {
-      const returnPage = state.page as NavigationPage;
+    if (state.guard?.action === "delete" && state.guard.target === session.id) {
+      return;
+    }
+
+    const returnPage = state.page as NavigationPage;
+    dispatch({
+      type: "guard.arm",
+      guard: {
+        action: "delete",
+        target: session.id,
+        expiresAt: Date.now() + guardWindowMs,
+      },
+      notice: { tone: "warning", text: `再次按 Ctrl+X 删除会话「${session.title}」。` },
+    });
+    void executeCommand({
+      entryPoint: "tui",
+      sessionId: session.id,
+      toolId: "session.delete",
+      input: { sessionId: session.id },
+    })
+      .then((result) => applyToolResult(result, returnPage, session.id))
+      .catch((error: unknown) => showToolError(error, returnPage));
+  }
+
+  function showToolError(error: unknown, returnPage: NavigationPage) {
+    dispatch({
+      type: "page.set",
+      page: {
+        kind: "error",
+        message: getErrorMessage(error),
+        returnPage,
+      },
+    });
+  }
+
+  function applyToolResult(
+    result: ToolExecutionResult,
+    returnPage: NavigationPage,
+    ownerSessionId: string,
+  ) {
+    if (result.status === "interaction-required") {
       dispatch({
-        type: "page.set",
-        page: { kind: "loading", message: "正在删除会话…", returnPage },
+        type: "interaction.requested",
+        sessionId: ownerSessionId,
+        interaction: result.interaction,
+        returnPage,
       });
-      void deleteSession(session.id)
-        .then(() => dispatch({ type: "session.deleted", sessionId: session.id }))
-        .catch((error: unknown) =>
-          dispatch({
-            type: "page.set",
-            page: {
-              kind: "error",
-              message: getErrorMessage(error),
-              returnPage,
-            },
-          }),
-        );
+      return;
+    }
+
+    if (result.status === "completed") {
+      const presentation = result.presentation;
+      if (presentation.kind === "session-list") {
+        dispatch({ type: "sessions.replaced", sessions: presentation.sessions });
+        return;
+      }
+
+      if (presentation.kind === "session-opened") {
+        dispatch({ type: "session.added", session: presentation.session });
+        return;
+      }
+
+      if (presentation.kind === "session-deleted") {
+        dispatch({ type: "session.deleted", sessionId: presentation.sessionId });
+        return;
+      }
+
+      dispatch({ type: "page.set", page: returnPage });
+      dispatch({
+        type: "notice.set",
+        notice: { tone: "success", text: presentation.message },
+      });
+      return;
+    }
+
+    if (result.status === "rejected" || result.status === "cancelled") {
+      dispatch({ type: "page.set", page: returnPage });
+      dispatch({
+        type: "notice.set",
+        notice: {
+          tone: "warning",
+          text: result.status === "rejected" ? "已拒绝执行。" : "已取消执行。",
+        },
+      });
+      return;
+    }
+
+    const message =
+      result.status === "unavailable"
+        ? [result.reason, result.suggestion].filter(Boolean).join("\n")
+        : result.message;
+    dispatch({
+      type: "page.set",
+      page: { kind: "error", message, returnPage },
     });
   }
 
@@ -669,30 +769,20 @@ export function App({
       type: "page.set",
       page: { kind: "loading", message: "正在确认选择…", returnPage: page.returnPage },
     });
-    void Promise.resolve(
-      resolveInteraction?.({
-        sessionId: page.sessionId,
-        interactionId: page.interaction.id,
-        value,
-      }),
-    )
-      .then(() =>
+    void resolveInteraction({
+      sessionId: page.sessionId,
+      interactionId: page.interaction.id,
+      value,
+    })
+      .then((result) => {
         dispatch({
           type: "interaction.resolved",
           sessionId: page.sessionId,
           interactionId: page.interaction.id,
-        }),
-      )
-      .catch((error: unknown) =>
-        dispatch({
-          type: "page.set",
-          page: {
-            kind: "error",
-            message: getErrorMessage(error),
-            returnPage: page.returnPage,
-          },
-        }),
-      );
+        });
+        applyToolResult(result, page.returnPage, page.sessionId);
+      })
+      .catch((error: unknown) => showToolError(error, page.returnPage));
   }
 
   function submitOverlay() {

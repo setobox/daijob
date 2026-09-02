@@ -1,0 +1,114 @@
+import { randomUUID } from "node:crypto";
+import { ToolExecutor } from "./executor.js";
+import type {
+  ExecuteToolRequest,
+  ResolveToolInteractionRequest,
+  ToolEntryPoint,
+  ToolExecutionResult,
+} from "./types.js";
+
+export interface ExecuteCommandInput {
+  entryPoint: Extract<ToolEntryPoint, "shell" | "slash" | "tui">;
+  sessionId: string;
+  toolId: string;
+  input: unknown;
+  toolCallId?: string;
+  approved?: boolean;
+}
+
+export interface ExecuteSlashCommandInput {
+  command: string;
+  sessionId: string;
+}
+
+export interface CommandServiceOptions {
+  createId?: () => string;
+}
+
+function parseSlashArguments(command: string): string[] {
+  const arguments_: string[] = [];
+  const matcher = /"([^"]*)"|'([^']*)'|(\S+)/gu;
+  let match: RegExpExecArray | null;
+  while ((match = matcher.exec(command)) !== null) {
+    arguments_.push(match[1] ?? match[2] ?? match[3] ?? "");
+  }
+  return arguments_;
+}
+
+export class CommandService {
+  readonly #executor: ToolExecutor;
+  readonly #createId: () => string;
+
+  constructor(executor: ToolExecutor, options: CommandServiceOptions = {}) {
+    this.#executor = executor;
+    this.#createId = options.createId ?? randomUUID;
+  }
+
+  execute(input: ExecuteCommandInput): Promise<ToolExecutionResult> {
+    const request: ExecuteToolRequest = {
+      toolId: input.toolId,
+      toolCallId: input.toolCallId ?? this.#createId(),
+      entryPoint: input.entryPoint,
+      sessionId: input.sessionId,
+      input: input.input,
+      ...(input.approved === undefined ? {} : { approved: input.approved }),
+    };
+    return this.#executor.execute(request);
+  }
+
+  executeSlash(input: ExecuteSlashCommandInput): Promise<ToolExecutionResult> {
+    const [commandName = "", ...arguments_] = parseSlashArguments(input.command.trim());
+    const normalizedName = commandName.toLowerCase();
+
+    if (normalizedName === "/help") {
+      return this.execute({
+        entryPoint: "slash",
+        sessionId: input.sessionId,
+        toolId: "help",
+        input: {},
+        approved: true,
+      });
+    }
+
+    if (normalizedName === "/list") {
+      return this.execute({
+        entryPoint: "slash",
+        sessionId: input.sessionId,
+        toolId: "session.list",
+        input: {},
+        approved: true,
+      });
+    }
+
+    if (normalizedName === "/agent") {
+      return this.execute({
+        entryPoint: "slash",
+        sessionId: input.sessionId,
+        toolId: "agent.start",
+        input: { title: arguments_.join(" ") || undefined },
+        approved: true,
+      });
+    }
+
+    if (normalizedName === "/delete") {
+      return this.execute({
+        entryPoint: "slash",
+        sessionId: input.sessionId,
+        toolId: "session.delete",
+        input: { sessionId: arguments_[0] ?? input.sessionId },
+      });
+    }
+
+    return Promise.resolve({
+      status: "unavailable",
+      toolCallId: this.#createId(),
+      reason: `未知命令：${commandName || input.command}`,
+      suggestion: "请执行 /help 查看当前可用命令。",
+      reused: false,
+    });
+  }
+
+  resolveInteraction(input: ResolveToolInteractionRequest): Promise<ToolExecutionResult> {
+    return this.#executor.resolveInteraction(input);
+  }
+}

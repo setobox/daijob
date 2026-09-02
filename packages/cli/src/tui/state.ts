@@ -121,6 +121,14 @@ export type AppAction =
   | { type: "guard.arm"; guard: GuardState; notice: NoticeState }
   | { type: "guard.clear"; action?: GuardState["action"]; target?: string }
   | { type: "session.deleted"; sessionId: string }
+  | { type: "sessions.replaced"; sessions: SessionRecord[] }
+  | { type: "session.added"; session: SessionRecord }
+  | {
+      type: "interaction.requested";
+      sessionId: string;
+      interaction: PendingInteraction;
+      returnPage: NavigationPage;
+    }
   | { type: "interaction.resolved"; sessionId: string; interactionId: string }
   | { type: "notice.set"; notice: NoticeState | undefined };
 
@@ -510,6 +518,72 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         },
         guard: undefined,
         notice: { tone: "success", text: "会话已删除，已导出的文件保持不变。" },
+      };
+    }
+
+    case "sessions.replaced": {
+      const selectedSessionId =
+        state.page.kind === "conversation"
+          ? state.page.sessionId
+          : state.page.kind === "home"
+            ? state.sessions[state.page.selectedIndex]?.id
+            : undefined;
+      const selectedIndex = Math.max(
+        0,
+        action.sessions.findIndex((session) => session.id === selectedSessionId),
+      );
+      return {
+        ...state,
+        sessions: action.sessions,
+        transcripts: Object.fromEntries(
+          action.sessions.map((session) => [session.id, sessionToConversationTurns(session)]),
+        ),
+        page: {
+          kind: "home",
+          focus: action.sessions.length === 0 ? "input" : "sessions",
+          selectedIndex,
+        },
+        input: createInputEditor(),
+        notice: { tone: "success", text: "会话列表已刷新。" },
+      };
+    }
+
+    case "session.added": {
+      const sessions = [
+        action.session,
+        ...state.sessions.filter((session) => session.id !== action.session.id),
+      ];
+      return {
+        ...state,
+        sessions,
+        transcripts: {
+          ...state.transcripts,
+          [action.session.id]: sessionToConversationTurns(action.session),
+        },
+        page: {
+          kind: "conversation",
+          sessionId: action.session.id,
+          focus: "input",
+          scrollOffset: 0,
+        },
+        input: createInputEditor(),
+        guard: undefined,
+        notice: { tone: "success", text: `已创建会话：${action.session.title}` },
+      };
+    }
+
+    case "interaction.requested": {
+      const sessions = state.sessions.map((session) =>
+        session.id === action.sessionId
+          ? { ...session, pendingInteraction: action.interaction }
+          : session,
+      );
+      return {
+        ...state,
+        sessions,
+        page: interactionToPage(action.sessionId, action.interaction, action.returnPage),
+        input: createInputEditor(),
+        notice: state.notice,
       };
     }
 

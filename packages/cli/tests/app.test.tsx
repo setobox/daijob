@@ -4,6 +4,11 @@ import { render } from "ink-testing-library";
 import { expect, test } from "vite-plus/test";
 import type { PendingInteraction, SessionRecord, TurnRecord } from "../src/domain/index.js";
 import type { SessionConversation } from "../src/sessions/index.js";
+import type {
+  ExecuteCommandInput,
+  ExecuteSlashCommandInput,
+  ToolExecutionResult,
+} from "../src/tools/index.js";
 import { App, type AppProps, type ResolveInteractionInput } from "../src/tui/app.js";
 
 const timestamp = "2026-09-02T00:00:00.000Z";
@@ -67,6 +72,8 @@ interface RenderAppOptions {
   guardWindowMs?: number;
   onDelete?: (sessionId: string) => Promise<void>;
   onResolve?: (input: ResolveInteractionInput) => Promise<void> | void;
+  onExecute?: (input: ExecuteCommandInput) => Promise<ToolExecutionResult>;
+  onSlash?: (input: ExecuteSlashCommandInput) => Promise<ToolExecutionResult>;
   onExit?: () => void;
   viewport?: AppProps["viewport"];
 }
@@ -78,18 +85,74 @@ function renderApp({
   guardWindowMs,
   onDelete = async () => {},
   onResolve,
+  onExecute,
+  onSlash,
   onExit,
   viewport,
 }: RenderAppOptions = {}) {
   const calls: string[] = [];
+  let pendingDeleteTarget: string | undefined;
+  const completedMessage = (toolCallId: string): ToolExecutionResult => ({
+    status: "completed",
+    toolCallId,
+    output: {},
+    presentation: { kind: "message", message: "命令已完成。" },
+    reused: false,
+  });
   const props: AppProps = {
     initialSessions: sessions,
     initialSessionId,
     getConversation(sessionId) {
       return conversations.get(sessionId) ?? createImmediateConversation(sessionId, calls);
     },
-    deleteSession: onDelete,
-    ...(onResolve === undefined ? {} : { resolveInteraction: onResolve }),
+    async executeCommand(input) {
+      if (onExecute) {
+        return onExecute(input);
+      }
+
+      if (input.toolId === "session.delete") {
+        pendingDeleteTarget = (input.input as { sessionId?: string }).sessionId;
+        return {
+          status: "interaction-required",
+          toolCallId: input.toolCallId ?? "delete-call",
+          interaction: {
+            id: "delete-confirm",
+            toolCallId: input.toolCallId ?? "delete-call",
+            kind: "confirm",
+            title: "删除会话",
+            message: "确认删除该会话吗？",
+            createdAt: timestamp,
+          },
+          reused: false,
+        };
+      }
+
+      return completedMessage(input.toolCallId ?? "tool-call");
+    },
+    executeSlashCommand(input) {
+      return onSlash?.(input) ?? Promise.resolve(completedMessage("slash-call"));
+    },
+    async resolveInteraction(input) {
+      await onResolve?.(input);
+      if (pendingDeleteTarget && input.value === true) {
+        const sessionId = pendingDeleteTarget;
+        pendingDeleteTarget = undefined;
+        await onDelete(sessionId);
+        return {
+          status: "completed",
+          toolCallId: "delete-call",
+          output: { sessionId },
+          presentation: {
+            kind: "session-deleted",
+            message: "会话已删除，已导出的文件保持不变。",
+            sessionId,
+          },
+          reused: false,
+        };
+      }
+
+      return completedMessage("interaction-call");
+    },
     ...(onExit === undefined ? {} : { onExit }),
     ...(guardWindowMs === undefined ? {} : { guardWindowMs }),
     ...(viewport === undefined ? {} : { viewport }),
@@ -181,6 +244,41 @@ test("accepts multiline bracketed paste as one input value", async () => {
 
     await waitFor(() => calls.length === 1);
     expect(calls).toEqual(["第一行\n技术栈：TypeScript"]);
+  } finally {
+    dispose(view);
+  }
+});
+
+test("routes slash commands through the command callback instead of the Agent", async () => {
+  const slashInputs: ExecuteSlashCommandInput[] = [];
+  const first = createSession("session-1", "First");
+  const second = createSession("session-2", "Second");
+  const { view, calls } = renderApp({
+    sessions: [first],
+    async onSlash(input) {
+      slashInputs.push(input);
+      return {
+        status: "completed",
+        toolCallId: "slash-list",
+        output: { sessions: [second, first] },
+        presentation: {
+          kind: "session-list",
+          message: "2 sessions",
+          sessions: [second, first],
+        },
+        reused: false,
+      };
+    },
+  });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "/list", () => frame(view).includes("/list"));
+    view.stdin.write(keys.enter);
+    await waitFor(() => frame(view).includes("选择已有会话继续") && frame(view).includes("Second"));
+
+    expect(slashInputs).toEqual([{ command: "/list", sessionId: first.id }]);
+    expect(calls).toEqual([]);
   } finally {
     dispose(view);
   }
@@ -278,6 +376,7 @@ test("requires two Ctrl+X presses for the same session target", async () => {
     await writeAndWait(view, keys.ctrlX, () =>
       frame(view).includes("再次按 Ctrl+X 删除会话「First」"),
     );
+    await writeAndWait(view, keys.left, () => frame(view).includes("选择已有会话继续"));
     await writeAndWait(view, keys.down, () => frame(view).includes("› [Agent] Second"));
     await writeAndWait(view, keys.ctrlX, () =>
       frame(view).includes("再次按 Ctrl+X 删除会话「Second」"),
@@ -421,7 +520,24 @@ test("renders useful compact output without an interactive terminal", () => {
     initialSessions: [session],
     initialSessionId: session.id,
     getConversation: () => createImmediateConversation(session.id, []),
-    deleteSession: async () => {},
+    executeCommand: async () => ({
+      status: "failed",
+      toolCallId: "unused",
+      message: "unused",
+      reused: false,
+    }),
+    executeSlashCommand: async () => ({
+      status: "failed",
+      toolCallId: "unused",
+      message: "unused",
+      reused: false,
+    }),
+    resolveInteraction: async () => ({
+      status: "failed",
+      toolCallId: "unused",
+      message: "unused",
+      reused: false,
+    }),
     viewport: { columns: 40, rows: 20 },
   };
 
