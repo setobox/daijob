@@ -2,6 +2,7 @@ import { sessionRecordSchema, type SessionRecord } from "../domain/index.js";
 import { DataStoreError, type LocalDataStore } from "../storage/index.js";
 
 export interface SessionRepository {
+  delete(sessionId: string): Promise<void>;
   get(sessionId: string): Promise<SessionRecord>;
   list(): Promise<SessionRecord[]>;
   save(session: SessionRecord): Promise<void>;
@@ -25,6 +26,11 @@ export class LocalSessionRepository implements SessionRepository {
 
   constructor(store: LocalDataStore) {
     this.#store = store;
+  }
+
+  async delete(sessionId: string): Promise<void> {
+    assertSessionId(sessionId);
+    await this.#store.removeFile(`sessions/${sessionId}.json`);
   }
 
   async get(sessionId: string): Promise<SessionRecord> {

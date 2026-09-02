@@ -1,0 +1,452 @@
+import type { AgentEvent, AgentRunOptions } from "@daijob/agent";
+import { renderToString } from "ink";
+import { render } from "ink-testing-library";
+import { expect, test } from "vite-plus/test";
+import type { PendingInteraction, SessionRecord, TurnRecord } from "../src/domain/index.js";
+import type { SessionConversation } from "../src/sessions/index.js";
+import { App, type AppProps, type ResolveInteractionInput } from "../src/tui/app.js";
+
+const timestamp = "2026-09-02T00:00:00.000Z";
+const keys = {
+  up: "\u001B[A",
+  down: "\u001B[B",
+  right: "\u001B[C",
+  left: "\u001B[D",
+  pageUp: "\u001B[5~",
+  pageDown: "\u001B[6~",
+  escape: "\u001B",
+  enter: "\r",
+  tab: "\t",
+  backspace: "\u007F",
+  ctrlC: "\u0003",
+  ctrlX: "\u0018",
+} as const;
+
+function createSession(
+  id: string,
+  title: string,
+  options: {
+    turns?: TurnRecord[];
+    pendingInteraction?: PendingInteraction;
+  } = {},
+): SessionRecord {
+  return {
+    id,
+    kind: "agent",
+    title,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    turns: options.turns ?? [],
+    contents: [],
+    toolInvocations: [],
+    ...(options.pendingInteraction === undefined
+      ? {}
+      : { pendingInteraction: options.pendingInteraction }),
+  };
+}
+
+function createImmediateConversation(
+  sessionId: string,
+  calls: string[],
+  answer = "已完成",
+): SessionConversation {
+  return {
+    sessionId,
+    async *run(input): AsyncIterable<AgentEvent> {
+      calls.push(input);
+      yield { type: "message.delta", text: answer };
+      yield { type: "message.completed", text: answer };
+    },
+  };
+}
+
+interface RenderAppOptions {
+  sessions?: SessionRecord[];
+  initialSessionId?: string;
+  conversations?: Map<string, SessionConversation>;
+  guardWindowMs?: number;
+  onDelete?: (sessionId: string) => Promise<void>;
+  onResolve?: (input: ResolveInteractionInput) => Promise<void> | void;
+  onExit?: () => void;
+  viewport?: AppProps["viewport"];
+}
+
+function renderApp({
+  sessions = [createSession("session-1", "First")],
+  initialSessionId = sessions[0]?.id ?? "session-1",
+  conversations = new Map(),
+  guardWindowMs,
+  onDelete = async () => {},
+  onResolve,
+  onExit,
+  viewport,
+}: RenderAppOptions = {}) {
+  const calls: string[] = [];
+  const props: AppProps = {
+    initialSessions: sessions,
+    initialSessionId,
+    getConversation(sessionId) {
+      return conversations.get(sessionId) ?? createImmediateConversation(sessionId, calls);
+    },
+    deleteSession: onDelete,
+    ...(onResolve === undefined ? {} : { resolveInteraction: onResolve }),
+    ...(onExit === undefined ? {} : { onExit }),
+    ...(guardWindowMs === undefined ? {} : { guardWindowMs }),
+    ...(viewport === undefined ? {} : { viewport }),
+  };
+  return { view: render(<App {...props} />), calls, props };
+}
+
+function frame(view: ReturnType<typeof render>): string {
+  return view.lastFrame() ?? "";
+}
+
+async function waitFor(assertion: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (assertion()) {
+      return;
+    }
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+
+  throw new Error("Timed out waiting for the Ink frame to update.");
+}
+
+async function writeAndWait(
+  view: ReturnType<typeof render>,
+  input: string,
+  assertion: () => boolean,
+): Promise<void> {
+  const previousFrameCount = view.frames.length;
+  view.stdin.write(input);
+  await waitFor(() => view.frames.length > previousFrameCount && assertion());
+}
+
+function dispose(view: ReturnType<typeof render>): void {
+  view.unmount();
+  view.cleanup();
+}
+
+test("selects sessions, opens a conversation, and returns with left from transcript focus", async () => {
+  const first = createSession("session-1", "First");
+  const second = createSession("session-2", "Second");
+  const { view } = renderApp({ sessions: [first, second], initialSessionId: first.id });
+
+  try {
+    expect(frame(view)).toContain("› [Agent] First");
+    await writeAndWait(view, keys.down, () => frame(view).includes("› [Agent] Second"));
+    await writeAndWait(view, keys.enter, () => frame(view).includes("当前：Second"));
+    expect(frame(view)).toContain("还没有对话");
+    await writeAndWait(view, keys.tab, () => frame(view).includes("PageUp/PageDown 滚动"));
+    await writeAndWait(view, keys.left, () => frame(view).includes("选择已有会话继续"));
+    expect(frame(view)).toContain("› [Agent] Second");
+  } finally {
+    dispose(view);
+  }
+});
+
+test("edits and submits Chinese text with a joined Emoji cursor boundary", async () => {
+  const { view, calls } = renderApp();
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "你👨‍💻好", () => frame(view).includes("👨‍💻"));
+    await writeAndWait(view, keys.left, () => view.frames.length > 3);
+    await writeAndWait(view, keys.backspace, () => !frame(view).includes("👨‍💻"));
+
+    expect(frame(view)).toContain("你");
+    expect(frame(view)).toContain("好");
+    expect(frame(view)).not.toContain("👨‍💻");
+
+    view.stdin.write(keys.enter);
+    await waitFor(() => calls.length === 1 && frame(view).includes("已完成"));
+    expect(calls).toEqual(["你好"]);
+  } finally {
+    dispose(view);
+  }
+});
+
+test("accepts multiline bracketed paste as one input value", async () => {
+  const { view, calls } = renderApp();
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "\u001B[200~第一行\n技术栈：TypeScript\u001B[201~", () =>
+      frame(view).includes("技术栈：TypeScript"),
+    );
+    expect(frame(view)).toContain("第一行");
+    expect(frame(view)).toContain("技术栈：TypeScript");
+    view.stdin.write(keys.enter);
+
+    await waitFor(() => calls.length === 1);
+    expect(calls).toEqual(["第一行\n技术栈：TypeScript"]);
+  } finally {
+    dispose(view);
+  }
+});
+
+test("resolves confirm, select, and multi-select pages with keyboard controls", async () => {
+  const interactions: PendingInteraction[] = [
+    {
+      id: "confirm-1",
+      toolCallId: "tool-1",
+      kind: "confirm",
+      title: "确认保存",
+      message: "需要保存吗？",
+      createdAt: timestamp,
+    },
+    {
+      id: "select-1",
+      toolCallId: "tool-2",
+      kind: "select",
+      title: "选择 Profile",
+      message: "请选择。",
+      createdAt: timestamp,
+      options: [
+        { id: "profile-1", label: "Profile One" },
+        { id: "profile-2", label: "Profile Two" },
+      ],
+    },
+    {
+      id: "multi-1",
+      toolCallId: "tool-3",
+      kind: "multi-select",
+      title: "选择导出内容",
+      message: "请选择。",
+      createdAt: timestamp,
+      options: [
+        { id: "jd", label: "JD" },
+        { id: "introduction", label: "自我介绍" },
+      ],
+      initialOptionIds: ["jd"],
+    },
+  ];
+
+  for (const interaction of interactions) {
+    const resolved: ResolveInteractionInput[] = [];
+    const session = createSession("session-1", "Interactive", {
+      pendingInteraction: interaction,
+    });
+    const { view } = renderApp({
+      sessions: [session],
+      onResolve(input) {
+        resolved.push(input);
+      },
+    });
+
+    try {
+      await writeAndWait(view, keys.enter, () => frame(view).includes(interaction.title));
+
+      if (interaction.kind === "select") {
+        await writeAndWait(view, keys.down, () => frame(view).includes("› Profile Two"));
+      }
+
+      if (interaction.kind === "multi-select") {
+        await writeAndWait(view, keys.down, () => frame(view).includes("› [ ] 自我介绍"));
+        await writeAndWait(view, " ", () => frame(view).includes("› [x] 自我介绍"));
+      }
+
+      view.stdin.write(keys.right);
+      await waitFor(() => resolved.length === 1);
+
+      expect(resolved[0]?.interactionId).toBe(interaction.id);
+      if (interaction.kind === "confirm") {
+        expect(resolved[0]?.value).toBe(true);
+      } else if (interaction.kind === "select") {
+        expect(resolved[0]?.value).toBe("profile-2");
+      } else {
+        expect(resolved[0]?.value).toEqual(["jd", "introduction"]);
+      }
+    } finally {
+      dispose(view);
+    }
+  }
+});
+
+test("requires two Ctrl+X presses for the same session target", async () => {
+  const deleted: string[] = [];
+  const sessions = [createSession("session-1", "First"), createSession("session-2", "Second")];
+  const { view } = renderApp({
+    sessions,
+    onDelete: async (sessionId) => {
+      deleted.push(sessionId);
+    },
+  });
+
+  try {
+    await writeAndWait(view, keys.ctrlX, () =>
+      frame(view).includes("再次按 Ctrl+X 删除会话「First」"),
+    );
+    await writeAndWait(view, keys.down, () => frame(view).includes("› [Agent] Second"));
+    await writeAndWait(view, keys.ctrlX, () =>
+      frame(view).includes("再次按 Ctrl+X 删除会话「Second」"),
+    );
+    expect(deleted).toEqual([]);
+    view.stdin.write(keys.ctrlX);
+
+    await waitFor(() => deleted.length === 1 && !frame(view).includes("[Agent] Second"));
+    expect(deleted).toEqual(["session-2"]);
+    expect(frame(view)).toContain("会话已删除");
+  } finally {
+    dispose(view);
+  }
+});
+
+test("expires a pending destructive confirmation", async () => {
+  const deleted: string[] = [];
+  const { view } = renderApp({
+    guardWindowMs: 10,
+    onDelete: async (sessionId) => {
+      deleted.push(sessionId);
+    },
+  });
+
+  try {
+    await writeAndWait(view, keys.ctrlX, () => frame(view).includes("再次按 Ctrl+X"));
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    await writeAndWait(view, keys.ctrlX, () => frame(view).includes("再次按 Ctrl+X"));
+    expect(deleted).toEqual([]);
+    expect(frame(view)).toContain("再次按 Ctrl+X");
+  } finally {
+    dispose(view);
+  }
+});
+
+test("requires two Esc presses to return and two Ctrl+C presses to exit", async () => {
+  let exits = 0;
+  const { view } = renderApp({ onExit: () => (exits += 1) });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, keys.escape, () => frame(view).includes("再次按 Esc 返回上一级"));
+    await writeAndWait(view, keys.escape, () => frame(view).includes("选择已有会话继续"));
+
+    await writeAndWait(view, keys.ctrlC, () => frame(view).includes("再次按 Ctrl+C 退出 daijob"));
+    expect(exits).toBe(0);
+    view.stdin.write(keys.ctrlC);
+    await waitFor(() => exits === 1);
+  } finally {
+    dispose(view);
+  }
+});
+
+test("blocks duplicate submission while running and cancels on confirmed back", async () => {
+  const calls: string[] = [];
+  let markStarted: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let aborted = false;
+  const conversation: SessionConversation = {
+    sessionId: "session-1",
+    async *run(input: string, options?: AgentRunOptions): AsyncIterable<AgentEvent> {
+      calls.push(input);
+      markStarted?.();
+      yield { type: "message.delta", text: "等待中" };
+      await new Promise<void>((_resolve, reject) => {
+        options?.signal?.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+            reject(options.signal?.reason);
+          },
+          { once: true },
+        );
+      });
+    },
+  };
+  const { view } = renderApp({
+    conversations: new Map([["session-1", conversation]]),
+  });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "first", () => frame(view).includes("first"));
+    view.stdin.write(keys.enter);
+    await started;
+    view.stdin.write("second");
+    view.stdin.write(keys.enter);
+    expect(calls).toEqual(["first"]);
+
+    await writeAndWait(view, keys.escape, () => frame(view).includes("再次按 Esc 返回上一级"));
+    expect(aborted).toBe(false);
+    view.stdin.write(keys.escape);
+    await waitFor(() => aborted && frame(view).includes("会话"));
+    expect(calls).toEqual(["first"]);
+  } finally {
+    dispose(view);
+  }
+});
+
+test("scrolls a long conversation with PageUp and PageDown", async () => {
+  const turns: TurnRecord[] = [];
+
+  for (let index = 1; index <= 8; index += 1) {
+    turns.push(
+      {
+        id: `user-${index}`,
+        role: "user",
+        content: `question-${index}`,
+        status: "completed",
+        createdAt: timestamp,
+      },
+      {
+        id: `assistant-${index}`,
+        role: "assistant",
+        content: `answer-${index}`,
+        status: "completed",
+        createdAt: timestamp,
+      },
+    );
+  }
+
+  const session = createSession("session-1", "Long", { turns });
+  const { view } = renderApp({ sessions: [session] });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("question-8"));
+    expect(frame(view)).not.toContain("question-1");
+    await writeAndWait(view, keys.pageUp, () => frame(view).includes("question-1"));
+    expect(frame(view)).not.toContain("question-8");
+    await writeAndWait(view, keys.pageDown, () => frame(view).includes("question-8"));
+  } finally {
+    dispose(view);
+  }
+});
+
+test("renders useful compact output without an interactive terminal", () => {
+  const session = createSession("session-1", "窄终端会话");
+  const props: AppProps = {
+    initialSessions: [session],
+    initialSessionId: session.id,
+    getConversation: () => createImmediateConversation(session.id, []),
+    deleteSession: async () => {},
+    viewport: { columns: 40, rows: 20 },
+  };
+
+  const output = renderToString(<App {...props} />, { columns: 40 });
+
+  expect(output).toContain("daijob");
+  expect(output).toContain("窄终端会话");
+  expect(output).toContain("↑↓ 选择 · Enter 打开 · Tab 输入");
+  expect(output).toContain("Ctrl+C 两次退出");
+});
+
+test("uses textual selection labels in screen reader mode", () => {
+  const previousValue = process.env.INK_SCREEN_READER;
+  process.env.INK_SCREEN_READER = "true";
+  const { view } = renderApp();
+
+  try {
+    expect(frame(view)).toContain("list: 会话列表，当前选择：First");
+    expect(frame(view)).toContain("textbox: (multiline) 消息输入框");
+  } finally {
+    if (previousValue === undefined) {
+      delete process.env.INK_SCREEN_READER;
+    } else {
+      process.env.INK_SCREEN_READER = previousValue;
+    }
+    dispose(view);
+  }
+});

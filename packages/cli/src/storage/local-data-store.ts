@@ -153,6 +153,21 @@ export class LocalDataStore {
     );
   }
 
+  async removeFile(relativePath: string): Promise<void> {
+    const absolutePath = this.resolvePath(relativePath);
+
+    try {
+      await this.#fileSystem.remove(absolutePath);
+    } catch (error) {
+      throw new DataStoreError({
+        code: "io-error",
+        message: `无法删除数据文件：${absolutePath}`,
+        path: absolutePath,
+        cause: error,
+      });
+    }
+  }
+
   async writeVersionedMarkdown(
     directoryPath: string,
     fileStem: string,

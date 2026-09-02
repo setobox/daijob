@@ -16,9 +16,12 @@ test("reopens the most recent session from the configured data root", async () =
     const firstRuntime = await createApplicationRuntime(config, { dataRootPath });
     const restartedRuntime = await createApplicationRuntime(config, { dataRootPath });
 
-    expect(firstRuntime.initialSession.kind).toBe("agent");
-    expect(restartedRuntime.initialSession.id).toBe(firstRuntime.initialSession.id);
-    expect(restartedRuntime.conversation.sessionId).toBe(firstRuntime.initialSession.id);
+    expect(firstRuntime.initialSessions[0]?.kind).toBe("agent");
+    expect(restartedRuntime.initialSessionId).toBe(firstRuntime.initialSessionId);
+    expect(restartedRuntime.initialSessions[0]?.id).toBe(firstRuntime.initialSessionId);
+    expect(restartedRuntime.getConversation(firstRuntime.initialSessionId).sessionId).toBe(
+      firstRuntime.initialSessionId,
+    );
   } finally {
     await rm(temporaryPath, { force: true, recursive: true });
   }

@@ -18,6 +18,7 @@ export interface SessionServiceOptions {
 
 export interface SessionService {
   create(input: CreateSessionInput): Promise<SessionRecord>;
+  delete(sessionId: string): Promise<void>;
   get(sessionId: string): Promise<SessionRecord>;
   list(): Promise<SessionRecord[]>;
   getMostRecent(): Promise<SessionRecord | undefined>;
@@ -69,6 +70,18 @@ export function createSessionService(
       };
       await save(session);
       return session;
+    },
+    async delete(sessionId) {
+      await repository.get(sessionId);
+      await repository.delete(sessionId);
+      const manifest = await store.readManifest();
+      const { lastSessionId: _lastSessionId, ...manifestWithoutLastSession } = manifest;
+      const mostRecentSession = (await list())[0];
+      await store.writeManifest({
+        ...manifestWithoutLastSession,
+        updatedAt: now().toISOString(),
+        ...(mostRecentSession === undefined ? {} : { lastSessionId: mostRecentSession.id }),
+      });
     },
     get(sessionId) {
       return repository.get(sessionId);
