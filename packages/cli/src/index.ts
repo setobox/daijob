@@ -3,8 +3,9 @@
 import { defineCommand, runMain } from "citty";
 import { render } from "ink";
 import { createElement } from "react";
-import { createApplicationAgent } from "./bootstrap.js";
+import { createApplicationRuntime } from "./bootstrap.js";
 import { LlmConfigError, loadLlmConfig } from "./config.js";
+import { DataStoreError } from "./storage/index.js";
 import { App } from "./tui/app.js";
 
 const main = defineCommand({
@@ -16,11 +17,11 @@ const main = defineCommand({
 
   async run() {
     try {
-      const agent = createApplicationAgent(loadLlmConfig());
-      const { waitUntilExit } = render(createElement(App, { agent }));
+      const runtime = await createApplicationRuntime(loadLlmConfig());
+      const { waitUntilExit } = render(createElement(App, runtime));
       await waitUntilExit();
     } catch (error) {
-      if (error instanceof LlmConfigError) {
+      if (error instanceof LlmConfigError || error instanceof DataStoreError) {
         console.error(`\n${error.message}\n`);
         process.exitCode = 1;
         return;

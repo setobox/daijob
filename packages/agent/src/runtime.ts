@@ -1,12 +1,21 @@
 import type { Model, ModelMessage } from "@daijob/model";
 import type { AgentEvent } from "./events.js";
 
+export interface AgentRunRequest {
+  input: string;
+  history: ModelMessage[];
+  profileMarkdown: string | undefined;
+  jobContext: string | undefined;
+  availableTools: readonly unknown[];
+}
+
 export interface AgentRunOptions {
   signal?: AbortSignal;
+  requestInteraction?: (request: unknown) => Promise<unknown>;
 }
 
 export interface Agent {
-  run(input: string, options?: AgentRunOptions): AsyncIterable<AgentEvent>;
+  run(request: AgentRunRequest, options?: AgentRunOptions): AsyncIterable<AgentEvent>;
 }
 
 export interface CreateAgentOptions {
@@ -19,12 +28,11 @@ function toError(error: unknown): Error {
 }
 
 export function createAgent({ model, systemPrompt }: CreateAgentOptions): Agent {
-  const history: ModelMessage[] = [];
   let isRunning = false;
 
   return {
-    async *run(input, options) {
-      const submittedInput = input.trim();
+    async *run(request, options) {
+      const submittedInput = request.input.trim();
 
       if (!submittedInput) {
         yield {
@@ -53,7 +61,7 @@ export function createAgent({ model, systemPrompt }: CreateAgentOptions): Agent 
         options?.signal?.throwIfAborted();
 
         const response = model.stream({
-          messages: [...history, userMessage],
+          messages: [...request.history, userMessage],
           ...(systemPrompt === undefined ? {} : { system: systemPrompt }),
           ...(options?.signal === undefined ? {} : { signal: options.signal }),
         });
@@ -68,13 +76,9 @@ export function createAgent({ model, systemPrompt }: CreateAgentOptions): Agent 
         options?.signal?.throwIfAborted();
         const assistantText = await response.text;
         options?.signal?.throwIfAborted();
-        history.push(userMessage, {
-          role: "assistant",
-          content: assistantText,
-        });
-
         yield {
           type: "message.completed",
+          text: assistantText,
         };
       } catch (error) {
         yield {

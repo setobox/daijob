@@ -1,27 +1,73 @@
-import type { Agent } from "@daijob/agent";
 import { Box, Text, useApp, useInput } from "ink";
 import { useEffect, useRef, useState } from "react";
+import type { SessionRecord, TurnRecord } from "../domain/index.js";
+import type { SessionConversation } from "../sessions/index.js";
 
 interface ConversationTurn {
-  id: number;
+  id: string;
   input: string;
   response: string;
-  status: "running" | "completed" | "cancelled" | "error";
+  status: "running" | "completed" | "cancelled" | "interrupted" | "error";
   error?: string;
 }
 
 interface AppProps {
-  agent: Agent;
+  conversation: SessionConversation;
+  initialSession: SessionRecord;
 }
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function App({ agent }: AppProps) {
+function toConversationStatus(turn: TurnRecord): ConversationTurn["status"] {
+  if (turn.status === "failed") {
+    return "error";
+  }
+
+  return turn.status;
+}
+
+function toConversationTurns(session: SessionRecord): ConversationTurn[] {
+  const conversationTurns: ConversationTurn[] = [];
+  let pendingUserTurn: TurnRecord | undefined;
+
+  for (const turn of session.turns) {
+    if (turn.role === "user") {
+      pendingUserTurn = turn;
+      continue;
+    }
+
+    if (turn.role !== "assistant" || !pendingUserTurn) {
+      continue;
+    }
+
+    conversationTurns.push({
+      id: `${pendingUserTurn.id}:${turn.id}`,
+      input: pendingUserTurn.content,
+      response: turn.content,
+      status: toConversationStatus(turn),
+      ...(turn.error === undefined ? {} : { error: turn.error }),
+    });
+    pendingUserTurn = undefined;
+  }
+
+  if (pendingUserTurn) {
+    conversationTurns.push({
+      id: pendingUserTurn.id,
+      input: pendingUserTurn.content,
+      response: "",
+      status: "interrupted",
+    });
+  }
+
+  return conversationTurns;
+}
+
+export function App({ conversation, initialSession }: AppProps) {
   const { exit } = useApp();
   const [input, setInput] = useState("");
-  const [turns, setTurns] = useState<ConversationTurn[]>([]);
+  const [turns, setTurns] = useState<ConversationTurn[]>(() => toConversationTurns(initialSession));
   const [isRunning, setIsRunning] = useState(false);
   const activeRequest = useRef<AbortController | undefined>(undefined);
   const nextTurnId = useRef(0);
@@ -33,9 +79,15 @@ export function App({ agent }: AppProps) {
     [],
   );
 
-  async function runAgent(turnId: number, submittedInput: string, controller: AbortController) {
+  async function runConversation(
+    turnId: string,
+    submittedInput: string,
+    controller: AbortController,
+  ) {
     try {
-      for await (const event of agent.run(submittedInput, { signal: controller.signal })) {
+      for await (const event of conversation.run(submittedInput, {
+        signal: controller.signal,
+      })) {
         if (event.type === "message.delta") {
           setTurns((currentTurns) =>
             currentTurns.map((turn) =>
@@ -48,7 +100,7 @@ export function App({ agent }: AppProps) {
         if (event.type === "message.completed") {
           setTurns((currentTurns) =>
             currentTurns.map((turn) =>
-              turn.id === turnId ? { ...turn, status: "completed" } : turn,
+              turn.id === turnId ? { ...turn, response: event.text, status: "completed" } : turn,
             ),
           );
           return;
@@ -103,7 +155,7 @@ export function App({ agent }: AppProps) {
         return;
       }
 
-      const turnId = nextTurnId.current;
+      const turnId = `runtime-${nextTurnId.current}`;
       const controller = new AbortController();
       nextTurnId.current += 1;
       activeRequest.current = controller;
@@ -119,7 +171,7 @@ export function App({ agent }: AppProps) {
       ]);
       setInput("");
       setIsRunning(true);
-      void runAgent(turnId, submittedInput, controller);
+      void runConversation(turnId, submittedInput, controller);
       return;
     }
 
@@ -144,6 +196,7 @@ export function App({ agent }: AppProps) {
           <Text> </Text>
           {turn.response ? <Text>{turn.response}</Text> : null}
           {turn.status === "cancelled" ? <Text color="yellow">已取消</Text> : null}
+          {turn.status === "interrupted" ? <Text color="yellow">已中断</Text> : null}
           {turn.status === "error" ? <Text color="red">错误：{turn.error}</Text> : null}
           <Text> </Text>
         </Box>

@@ -1,6 +1,12 @@
-import type { Model, ModelRequest, ModelResponse } from "@daijob/model";
+import type { Model, ModelMessage, ModelRequest, ModelResponse } from "@daijob/model";
 import { expect, test } from "vite-plus/test";
-import { createAgent, type Agent, type AgentEvent, type AgentRunOptions } from "../src/index.js";
+import {
+  createAgent,
+  type Agent,
+  type AgentEvent,
+  type AgentRunOptions,
+  type AgentRunRequest,
+} from "../src/index.js";
 
 interface FakeResponse {
   chunks: string[];
@@ -45,17 +51,25 @@ async function collectEvents(
   agent: Agent,
   input: string,
   options?: AgentRunOptions,
+  history: ModelMessage[] = [],
 ): Promise<AgentEvent[]> {
   const events: AgentEvent[] = [];
+  const request: AgentRunRequest = {
+    input,
+    history,
+    profileMarkdown: undefined,
+    jobContext: undefined,
+    availableTools: [],
+  };
 
-  for await (const event of agent.run(input, options)) {
+  for await (const event of agent.run(request, options)) {
     events.push(event);
   }
 
   return events;
 }
 
-test("streams text and includes successful history in the next turn", async () => {
+test("streams text and uses the explicit history supplied for the next turn", async () => {
   const { model, requests } = createFakeModel([
     { chunks: ["hel", "lo"], text: "hello" },
     { chunks: ["world"], text: "world" },
@@ -63,12 +77,15 @@ test("streams text and includes successful history in the next turn", async () =
   const agent = createAgent({ model, systemPrompt: "You help with job searches." });
 
   const firstEvents = await collectEvents(agent, "first");
-  await collectEvents(agent, "second");
+  await collectEvents(agent, "second", undefined, [
+    { role: "user", content: "first" },
+    { role: "assistant", content: "hello" },
+  ]);
 
   expect(firstEvents).toEqual([
     { type: "message.delta", text: "hel" },
     { type: "message.delta", text: "lo" },
-    { type: "message.completed" },
+    { type: "message.completed", text: "hello" },
   ]);
   expect(requests[1]).toMatchObject({
     system: "You help with job searches.",
@@ -78,6 +95,19 @@ test("streams text and includes successful history in the next turn", async () =
       { role: "user", content: "second" },
     ],
   });
+});
+
+test("does not retain successful history inside the agent instance", async () => {
+  const { model, requests } = createFakeModel([
+    { chunks: ["first answer"], text: "first answer" },
+    { chunks: ["second answer"], text: "second answer" },
+  ]);
+  const agent = createAgent({ model });
+
+  await collectEvents(agent, "first");
+  await collectEvents(agent, "second");
+
+  expect(requests[1]?.messages).toEqual([{ role: "user", content: "second" }]);
 });
 
 test("does not commit a failed turn to history", async () => {
@@ -151,7 +181,7 @@ test("rejects a concurrent turn while the current turn is streaming", async () =
   ]);
   expect(firstEvents).toEqual([
     { type: "message.delta", text: "done" },
-    { type: "message.completed" },
+    { type: "message.completed", text: "done" },
   ]);
 });
 
@@ -206,6 +236,6 @@ test("can run another turn after the active turn is aborted", async () => {
   });
   expect(recoveredEvents).toEqual([
     { type: "message.delta", text: "recovered" },
-    { type: "message.completed" },
+    { type: "message.completed", text: "recovered" },
   ]);
 });

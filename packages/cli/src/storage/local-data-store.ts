@@ -127,6 +127,32 @@ export class LocalDataStore {
     await this.#writeTextAtomically(relativePath, content);
   }
 
+  async listJson<Schema extends z.ZodType>(
+    relativeDirectoryPath: string,
+    schema: Schema,
+  ): Promise<z.output<Schema>[]> {
+    const absoluteDirectoryPath = this.resolvePath(relativeDirectoryPath);
+    let fileNames: string[];
+
+    try {
+      fileNames = await this.#fileSystem.readDirectory(absoluteDirectoryPath);
+    } catch (error) {
+      throw new DataStoreError({
+        code: "io-error",
+        message: `无法读取数据目录：${absoluteDirectoryPath}`,
+        path: absoluteDirectoryPath,
+        cause: error,
+      });
+    }
+
+    const jsonFileNames = fileNames.filter((fileName) => fileName.endsWith(".json")).sort();
+    return Promise.all(
+      jsonFileNames.map((fileName) =>
+        this.readJson(`${relativeDirectoryPath}/${fileName}`, schema),
+      ),
+    );
+  }
+
   async writeVersionedMarkdown(
     directoryPath: string,
     fileStem: string,
