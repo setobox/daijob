@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { SessionRecord } from "../domain/index.js";
 import { ToolRegistry } from "./registry.js";
 import type { ToolDefinition } from "./types.js";
+import { createProfileTools, type ProfileToolDependencies } from "./profile-tools.js";
 
 const emptyInputSchema = z.strictObject({});
 const agentStartInputSchema = z.strictObject({
@@ -25,6 +26,8 @@ const helpTool: ToolDefinition<z.infer<typeof emptyInputSchema>, { message: stri
         "/help — 查看帮助",
         "/list — 返回会话列表",
         "/agent [标题] — 新建通用 Agent 会话",
+        "/add <简历路径> — 导入并确认个人信息",
+        "/refresh [Profile ID] — 刷新个人信息 Markdown",
         "/delete [会话 ID] — 删除会话（必须确认）",
       ].join("\n"),
     };
@@ -123,10 +126,17 @@ const sessionDeleteTool: ToolDefinition<
   },
 };
 
-export function createBuiltinToolRegistry(): ToolRegistry {
-  return new ToolRegistry()
+export function createBuiltinToolRegistry(
+  profileDependencies?: ProfileToolDependencies,
+): ToolRegistry {
+  const registry = new ToolRegistry()
     .register(helpTool)
     .register(sessionListTool)
     .register(agentStartTool)
     .register(sessionDeleteTool);
+  if (profileDependencies) {
+    const [addProfile, refreshProfile] = createProfileTools(profileDependencies);
+    registry.register(addProfile).register(refreshProfile);
+  }
+  return registry;
 }

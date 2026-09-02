@@ -19,10 +19,27 @@ function printToolResult(result: ToolExecutionResult): void {
   if (result.status === "interaction-required") {
     const nextStep =
       result.interaction.kind === "form"
-        ? "补充缺少的参数后重新执行命令，并附加上面的 --tool-call-id。"
+        ? result.interaction.title === "确认个人信息"
+          ? "检查或修改后重新执行 add --confirm，并附加上面的 --tool-call-id；修改时可使用 --name、--role 和 --markdown。"
+          : "补充缺少的参数后重新执行命令，并附加上面的 --tool-call-id。"
         : "确认后请重新执行命令，并附加 --confirm 与上面的 --tool-call-id。";
+    const formDetails =
+      result.interaction.kind === "form"
+        ? result.interaction.fields.flatMap((field) => [
+            "",
+            `${field.label}：`,
+            field.initialValue ?? "",
+          ])
+        : [];
     process.stdout.write(
-      [result.interaction.message, `toolCallId: ${result.toolCallId}`, nextStep, ""].join("\n"),
+      [
+        result.interaction.message,
+        ...formDetails,
+        "",
+        `toolCallId: ${result.toolCallId}`,
+        nextStep,
+        "",
+      ].join("\n"),
     );
     return;
   }
@@ -40,9 +57,10 @@ async function executeShellTool(input: {
   toolInput: unknown;
   approved?: boolean;
   toolCallId?: string;
+  requiresLlm?: boolean;
 }): Promise<void> {
   try {
-    const runtime = await createApplicationRuntime();
+    const runtime = await createApplicationRuntime(input.requiresLlm ? loadLlmConfig() : undefined);
     const result = await runtime.executeCommand({
       entryPoint: "shell",
       sessionId: runtime.initialSessionId,
@@ -85,6 +103,61 @@ const agentCommand = defineCommand({
     executeShellTool({
       toolId: "agent.start",
       toolInput: { title: args.title },
+      approved: true,
+    }),
+});
+
+const addCommand = defineCommand({
+  meta: { name: "add", description: "导入简历并创建个人信息" },
+  args: {
+    resumePath: {
+      type: "positional",
+      description: "本地 MD、TXT、PDF 或 DOCX 简历路径",
+      required: false,
+    },
+    confirm: {
+      type: "boolean",
+      description: "确认使用整理后的个人信息",
+      default: false,
+    },
+    name: { type: "string", description: "修改姓名" },
+    role: { type: "string", description: "修改目标岗位" },
+    markdown: { type: "string", description: "修改完整个人信息 Markdown" },
+    "tool-call-id": {
+      type: "string",
+      description: "首次整理返回的 toolCallId",
+    },
+  },
+  run: ({ args }) =>
+    executeShellTool({
+      toolId: "profile.add",
+      toolInput: {
+        resumePath: args.resumePath,
+        formValues: {
+          name: args.name,
+          targetRole: args.role,
+          markdown: args.markdown,
+        },
+      },
+      approved: args.confirm,
+      requiresLlm: !args.confirm && Boolean(args.resumePath),
+      ...(args["tool-call-id"] === undefined ? {} : { toolCallId: args["tool-call-id"] }),
+    }),
+});
+
+const refreshCommand = defineCommand({
+  meta: { name: "refresh", description: "重新读取个人信息 Markdown" },
+  args: {
+    profileId: {
+      type: "positional",
+      description: "Profile ID；省略时使用当前选择",
+      required: false,
+    },
+  },
+  run: ({ args }) =>
+    executeShellTool({
+      toolId: "profile.refresh",
+      toolInput: { profileId: args.profileId },
       approved: true,
     }),
 });
@@ -161,6 +234,8 @@ const main = createRootCommand({
   help: helpCommand,
   list: listCommand,
   agent: agentCommand,
+  add: addCommand,
+  refresh: refreshCommand,
   delete: deleteCommand,
 });
 

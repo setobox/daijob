@@ -71,7 +71,9 @@ interface RenderAppOptions {
   conversations?: Map<string, SessionConversation>;
   guardWindowMs?: number;
   onDelete?: (sessionId: string) => Promise<void>;
-  onResolve?: (input: ResolveInteractionInput) => Promise<void> | void;
+  onResolve?: (
+    input: ResolveInteractionInput,
+  ) => Promise<ToolExecutionResult | void> | ToolExecutionResult | void;
   onExecute?: (input: ExecuteCommandInput) => Promise<ToolExecutionResult>;
   onSlash?: (input: ExecuteSlashCommandInput) => Promise<ToolExecutionResult>;
   onExit?: () => void;
@@ -133,7 +135,10 @@ function renderApp({
       return onSlash?.(input) ?? Promise.resolve(completedMessage("slash-call"));
     },
     async resolveInteraction(input) {
-      await onResolve?.(input);
+      const customResult = await onResolve?.(input);
+      if (customResult) {
+        return customResult;
+      }
       if (pendingDeleteTarget && input.value === true) {
         const sessionId = pendingDeleteTarget;
         pendingDeleteTarget = undefined;
@@ -277,7 +282,10 @@ test("routes slash commands through the command callback instead of the Agent", 
     view.stdin.write(keys.enter);
     await waitFor(() => frame(view).includes("选择已有会话继续") && frame(view).includes("Second"));
 
-    expect(slashInputs).toEqual([{ command: "/list", sessionId: first.id }]);
+    expect(slashInputs).toEqual([
+      expect.objectContaining({ command: "/list", sessionId: first.id }),
+    ]);
+    expect(slashInputs[0]?.signal).toBeInstanceOf(AbortSignal);
     expect(calls).toEqual([]);
   } finally {
     dispose(view);
@@ -359,6 +367,113 @@ test("resolves confirm, select, and multi-select pages with keyboard controls", 
     } finally {
       dispose(view);
     }
+  }
+});
+
+test("edits a persisted profile form and opens the created profile session", async () => {
+  const form: PendingInteraction = {
+    id: "profile-form",
+    toolCallId: "profile-add",
+    kind: "form",
+    title: "确认个人信息",
+    message: "请检查整理结果。",
+    createdAt: timestamp,
+    fields: [
+      { id: "name", label: "姓名", type: "text", required: true, initialValue: "张三" },
+      {
+        id: "targetRole",
+        label: "目标岗位",
+        type: "text",
+        required: true,
+        initialValue: "TypeScript 工程师",
+      },
+      {
+        id: "markdown",
+        label: "个人信息 Markdown",
+        type: "textarea",
+        required: true,
+        initialValue: "# 张三\n\n## 基本信息",
+      },
+    ],
+  };
+  const profileSession: SessionRecord = {
+    ...createSession("profile-session", "张三同学 / TypeScript 工程师"),
+    kind: "profile",
+    profileId: "profile-1",
+  };
+  const resolved: ResolveInteractionInput[] = [];
+  const { view } = renderApp({
+    sessions: [createSession("session-1", "Owner", { pendingInteraction: form })],
+    onResolve(input) {
+      resolved.push(input);
+      return {
+        status: "completed",
+        toolCallId: "profile-add",
+        output: {},
+        presentation: {
+          kind: "profile-created",
+          message: "个人信息已保存",
+          profile: {
+            id: "profile-1",
+            name: "张三同学",
+            targetRole: "TypeScript 工程师",
+            markdownPath: "profiles/profile-1/张三同学-TypeScript 工程师(1).md",
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          },
+          session: profileSession,
+          markdownPath: "D:\\data\\profiles\\profile-1\\张三同学-TypeScript 工程师(1).md",
+        },
+        reused: false,
+      };
+    },
+  });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("确认个人信息"));
+    expect(frame(view)).toContain("张三");
+    await writeAndWait(view, "同学", () => frame(view).includes("张三同学"));
+    await writeAndWait(view, keys.down, () => frame(view).includes("› 目标岗位"));
+    view.stdin.write(keys.enter);
+    await waitFor(() => resolved.length === 1 && frame(view).includes("当前：张三同学"));
+
+    expect(resolved[0]?.value).toEqual({
+      name: "张三同学",
+      targetRole: "TypeScript 工程师",
+      markdown: "# 张三\n\n## 基本信息",
+    });
+    expect(frame(view)).toContain("个人信息已保存至 D:\\data\\profiles");
+  } finally {
+    dispose(view);
+  }
+});
+
+test("cancels an in-progress slash profile analysis on confirmed back", async () => {
+  let aborted = false;
+  const { view } = renderApp({
+    onSlash(input) {
+      return new Promise<ToolExecutionResult>((_resolve, reject) => {
+        input.signal?.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+            reject(new Error("aborted"));
+          },
+          { once: true },
+        );
+      });
+    },
+  });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "/add resume.md", () => frame(view).includes("/add resume.md"));
+    await writeAndWait(view, keys.enter, () => frame(view).includes("正在分析简历"));
+    await writeAndWait(view, keys.escape, () => frame(view).includes("再次按 Esc 返回上一级"));
+    view.stdin.write(keys.escape);
+    await waitFor(() => aborted && frame(view).includes("请求已取消"));
+  } finally {
+    dispose(view);
   }
 });
 

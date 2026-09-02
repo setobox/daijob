@@ -14,11 +14,13 @@ export interface ExecuteCommandInput {
   input: unknown;
   toolCallId?: string;
   approved?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface ExecuteSlashCommandInput {
   command: string;
   sessionId: string;
+  signal?: AbortSignal;
 }
 
 export interface CommandServiceOptions {
@@ -52,6 +54,7 @@ export class CommandService {
       sessionId: input.sessionId,
       input: input.input,
       ...(input.approved === undefined ? {} : { approved: input.approved }),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
     };
     return this.#executor.execute(request);
   }
@@ -67,6 +70,7 @@ export class CommandService {
         toolId: "help",
         input: {},
         approved: true,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
       });
     }
 
@@ -77,6 +81,7 @@ export class CommandService {
         toolId: "session.list",
         input: {},
         approved: true,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
       });
     }
 
@@ -87,6 +92,28 @@ export class CommandService {
         toolId: "agent.start",
         input: { title: arguments_.join(" ") || undefined },
         approved: true,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+    }
+
+    if (normalizedName === "/add") {
+      return this.execute({
+        entryPoint: "slash",
+        sessionId: input.sessionId,
+        toolId: "profile.add",
+        input: { resumePath: arguments_.join(" ") },
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+    }
+
+    if (normalizedName === "/refresh") {
+      return this.execute({
+        entryPoint: "slash",
+        sessionId: input.sessionId,
+        toolId: "profile.refresh",
+        input: { profileId: arguments_[0] },
+        approved: true,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
       });
     }
 
@@ -96,6 +123,7 @@ export class CommandService {
         sessionId: input.sessionId,
         toolId: "session.delete",
         input: { sessionId: arguments_[0] ?? input.sessionId },
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
       });
     }
 

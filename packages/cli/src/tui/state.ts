@@ -1,5 +1,6 @@
 import type {
   ConfirmInteraction,
+  FormInteraction,
   MultiSelectInteraction,
   PendingInteraction,
   SelectInteraction,
@@ -56,6 +57,15 @@ export interface MultiSelectPage {
   returnPage: NavigationPage;
 }
 
+export interface FormPage {
+  kind: "form";
+  sessionId: string;
+  interaction: FormInteraction;
+  selectedIndex: number;
+  values: Record<string, string>;
+  returnPage: NavigationPage;
+}
+
 export interface LoadingPage {
   kind: "loading";
   message: string;
@@ -73,6 +83,7 @@ export type PageState =
   | ConfirmPage
   | SelectPage
   | MultiSelectPage
+  | FormPage
   | LoadingPage
   | ErrorPage;
 
@@ -104,6 +115,7 @@ export type AppAction =
   | { type: "home.open" }
   | { type: "page.set"; page: PageState }
   | { type: "overlay.move"; delta: -1 | 1 }
+  | { type: "form.move"; delta: -1 | 1 }
   | { type: "multi-select.toggle" }
   | { type: "input.set"; input: InputEditorState }
   | { type: "message.started"; sessionId: string; turn: ConversationTurn }
@@ -238,10 +250,24 @@ export function interactionToPage(
   }
 
   return {
-    kind: "error",
-    message: "当前版本暂不支持该表单交互。",
+    kind: "form",
+    sessionId,
+    interaction,
+    selectedIndex: 0,
+    values: Object.fromEntries(
+      interaction.fields.map((field) => [field.id, field.initialValue ?? ""]),
+    ),
     returnPage,
   };
+}
+
+function editorForPage(page: PageState): InputEditorState {
+  if (page.kind !== "form") {
+    return createInputEditor();
+  }
+
+  const field = page.interaction.fields[page.selectedIndex];
+  return createInputEditor(field ? (page.values[field.id] ?? "") : "");
 }
 
 function moveIndex(current: number, delta: number, length: number): number {
@@ -356,7 +382,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
 
     case "page.set":
-      return { ...state, page: action.page, guard: undefined, notice: undefined };
+      return {
+        ...state,
+        page: action.page,
+        input: editorForPage(action.page),
+        guard: undefined,
+        notice: undefined,
+      };
 
     case "overlay.move": {
       if (state.page.kind === "confirm") {
@@ -400,6 +432,29 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ? state.page.selectedIds.filter((id) => id !== option.id)
         : [...state.page.selectedIds, option.id];
       return { ...state, page: { ...state.page, selectedIds } };
+    }
+
+    case "form.move": {
+      if (state.page.kind !== "form") {
+        return state;
+      }
+
+      const currentField = state.page.interaction.fields[state.page.selectedIndex];
+      const selectedIndex = moveIndex(
+        state.page.selectedIndex,
+        action.delta,
+        state.page.interaction.fields.length,
+      );
+      const values = currentField
+        ? { ...state.page.values, [currentField.id]: state.input.graphemes.join("") }
+        : state.page.values;
+      const nextField = state.page.interaction.fields[selectedIndex];
+      return {
+        ...state,
+        page: { ...state.page, selectedIndex, values },
+        input: createInputEditor(nextField ? (values[nextField.id] ?? "") : ""),
+        notice: undefined,
+      };
     }
 
     case "input.set":
@@ -578,11 +633,12 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           ? { ...session, pendingInteraction: action.interaction }
           : session,
       );
+      const page = interactionToPage(action.sessionId, action.interaction, action.returnPage);
       return {
         ...state,
         sessions,
-        page: interactionToPage(action.sessionId, action.interaction, action.returnPage),
-        input: createInputEditor(),
+        page,
+        input: editorForPage(page),
         notice: state.notice,
       };
     }
@@ -603,6 +659,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         state.page.kind === "confirm" ||
         state.page.kind === "select" ||
         state.page.kind === "multi-select" ||
+        state.page.kind === "form" ||
         state.page.kind === "loading" ||
         state.page.kind === "error"
           ? state.page.returnPage

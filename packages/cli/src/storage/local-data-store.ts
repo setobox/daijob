@@ -153,6 +153,34 @@ export class LocalDataStore {
     );
   }
 
+  async listEntries(relativeDirectoryPath: string): Promise<string[]> {
+    const absoluteDirectoryPath = this.resolvePath(relativeDirectoryPath);
+    try {
+      return await this.#fileSystem.readDirectory(absoluteDirectoryPath);
+    } catch (error) {
+      throw new DataStoreError({
+        code: "io-error",
+        message: `无法读取数据目录：${absoluteDirectoryPath}`,
+        path: absoluteDirectoryPath,
+        cause: error,
+      });
+    }
+  }
+
+  async readText(relativePath: string): Promise<string> {
+    const absolutePath = this.resolvePath(relativePath);
+    try {
+      return await this.#fileSystem.readText(absolutePath);
+    } catch (error) {
+      throw new DataStoreError({
+        code: "io-error",
+        message: `无法读取数据文件：${absolutePath}`,
+        path: absolutePath,
+        cause: error,
+      });
+    }
+  }
+
   async removeFile(relativePath: string): Promise<void> {
     const absolutePath = this.resolvePath(relativePath);
 
@@ -162,6 +190,20 @@ export class LocalDataStore {
       throw new DataStoreError({
         code: "io-error",
         message: `无法删除数据文件：${absolutePath}`,
+        path: absolutePath,
+        cause: error,
+      });
+    }
+  }
+
+  async removeDirectory(relativePath: string): Promise<void> {
+    const absolutePath = this.resolvePath(relativePath);
+    try {
+      await this.#fileSystem.removeDirectory(absolutePath);
+    } catch (error) {
+      throw new DataStoreError({
+        code: "io-error",
+        message: `无法删除数据目录：${absolutePath}`,
         path: absolutePath,
         cause: error,
       });
