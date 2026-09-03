@@ -273,6 +273,9 @@ importers:
       '@daijob/model':
         specifier: workspace:*
         version: link:../model
+      zod:
+        specifier: 'catalog:'
+        version: 4.5.4
 
   packages/cli:
     dependencies:

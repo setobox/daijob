@@ -8,6 +8,7 @@ import { createProfileService, type ProfileDraft } from "../src/profiles/index.j
 import { LocalDataStore } from "../src/storage/index.js";
 import {
   CommandService,
+  createAgentTools,
   createBuiltinToolRegistry,
   ToolExecutor,
   ToolRegistry,
@@ -64,6 +65,20 @@ test("filters registered tools by entry point and preserves execution policies",
   expect(registry.get("help")?.executionPolicy ?? "auto").toBe("auto");
   expect(registry.get("session.delete")?.executionPolicy).toBe("confirm");
   expect(registry.getForEntryPoint("session.delete", "agent")).toBeUndefined();
+});
+
+test("adapts only agent-exposed registry tools to model-safe names", async () => {
+  await withToolFixture(async ({ ownerId, sessions }) => {
+    const registry = createBuiltinToolRegistry();
+    const tools = createAgentTools(registry, new ToolExecutor(registry, sessions), ownerId);
+
+    expect(tools.map((tool) => [tool.id, tool.modelName, tool.slashCommand])).toEqual([
+      ["help", "help", "/help"],
+      ["session.list", "session__list", "/list"],
+      ["agent.start", "agent__start", "/agent"],
+    ]);
+    expect(tools.some((tool) => tool.id === "session.delete")).toBe(false);
+  });
 });
 
 test("revalidates input, persists missing-input interaction, and resumes without duplication", async () => {

@@ -1,4 +1,4 @@
-import type { Agent, AgentEvent, AgentRunOptions } from "@daijob/agent";
+import type { Agent, AgentEvent, AgentRunOptions, AgentTool } from "@daijob/agent";
 import type { ModelMessage } from "@daijob/model";
 import { randomUUID } from "node:crypto";
 import type { SessionRecord, TurnRecord } from "../domain/index.js";
@@ -17,6 +17,7 @@ export interface CreateSessionConversationOptions {
   sessionId: string;
   profiles?: ProfileService;
   jobs?: JobService;
+  availableTools?: () => readonly AgentTool[];
   now?: () => Date;
   createId?: () => string;
 }
@@ -28,6 +29,8 @@ function toError(error: unknown): Error {
 export function sessionToModelHistory(session: SessionRecord): ModelMessage[] {
   const messages: ModelMessage[] = [];
   let pendingUserMessage: ModelMessage | undefined;
+  let pendingToolResults: string[] = [];
+  const representedToolCallIds = new Set<string>();
 
   for (const turn of session.turns) {
     if (turn.role === "user") {
@@ -38,6 +41,17 @@ export function sessionToModelHistory(session: SessionRecord): ModelMessage[] {
               content: turn.content,
             }
           : undefined;
+      pendingToolResults = [];
+      continue;
+    }
+
+    if (turn.role === "tool") {
+      if (pendingUserMessage && turn.status === "completed") {
+        pendingToolResults.push(turn.content);
+        if (turn.toolCallId) {
+          representedToolCallIds.add(turn.toolCallId);
+        }
+      }
       continue;
     }
 
@@ -45,12 +59,41 @@ export function sessionToModelHistory(session: SessionRecord): ModelMessage[] {
       if (pendingUserMessage && turn.status === "completed") {
         messages.push(pendingUserMessage, {
           role: "assistant",
-          content: turn.content,
+          content: [
+            ...(pendingToolResults.length === 0
+              ? []
+              : [`[已完成的本地操作]\n${pendingToolResults.join("\n")}`]),
+            turn.content,
+          ].join("\n\n"),
         });
       }
 
       pendingUserMessage = undefined;
+      pendingToolResults = [];
     }
+  }
+
+  const recoveredToolResults = session.toolInvocations.flatMap((invocation) => {
+    if (invocation.status !== "completed" || representedToolCallIds.has(invocation.toolCallId)) {
+      return [];
+    }
+    const output = invocation.output;
+    if (typeof output !== "object" || output === null || !("presentation" in output)) {
+      return [];
+    }
+    const presentation = output.presentation;
+    return typeof presentation === "object" &&
+      presentation !== null &&
+      "message" in presentation &&
+      typeof presentation.message === "string"
+      ? [presentation.message]
+      : [];
+  });
+  if (recoveredToolResults.length > 0) {
+    messages.push({
+      role: "system",
+      content: `[已恢复的本地操作结果]\n${recoveredToolResults.join("\n")}`,
+    });
   }
 
   return messages;
@@ -69,12 +112,42 @@ function replaceTurn(
   };
 }
 
+function recordCompletedToolResult(
+  session: SessionRecord,
+  assistantTurnId: string,
+  toolCallId: string,
+  content: string,
+  createdAt: string,
+  createId: () => string,
+): SessionRecord {
+  const existingIndex = session.turns.findIndex(
+    (turn) => turn.role === "tool" && turn.toolCallId === toolCallId,
+  );
+  const toolTurn: TurnRecord = {
+    id: existingIndex === -1 ? createId() : session.turns[existingIndex]!.id,
+    role: "tool",
+    content,
+    status: "completed",
+    createdAt,
+    toolCallId,
+  };
+  const turns = [...session.turns];
+  if (existingIndex === -1) {
+    const assistantIndex = turns.findIndex((turn) => turn.id === assistantTurnId);
+    turns.splice(assistantIndex === -1 ? turns.length : assistantIndex, 0, toolTurn);
+  } else {
+    turns[existingIndex] = toolTurn;
+  }
+  return { ...session, updatedAt: createdAt, turns };
+}
+
 export function createSessionConversation({
   agent,
   sessions,
   sessionId,
   profiles,
   jobs,
+  availableTools = () => [],
   now = () => new Date(),
   createId = randomUUID,
 }: CreateSessionConversationOptions): SessionConversation {
@@ -103,6 +176,15 @@ export function createSessionConversation({
       let assistantTurnId: string | undefined;
       let streamedText = "";
       let reachedTerminalEvent = false;
+
+      async function saveConversationState(session: SessionRecord): Promise<void> {
+        const latest = await sessions.get(session.id);
+        await sessions.save({
+          ...latest,
+          updatedAt: session.updatedAt,
+          turns: session.turns,
+        });
+      }
 
       try {
         const session = await sessions.get(sessionId);
@@ -141,12 +223,28 @@ export function createSessionConversation({
             history,
             profileMarkdown,
             jobContext,
-            availableTools: [],
+            availableTools: availableTools(),
           },
           options,
         )) {
           if (event.type === "message.delta") {
             streamedText += event.text;
+            yield event;
+            continue;
+          }
+
+          if (event.type !== "message.completed" && event.type !== "error") {
+            if (event.type === "tool.status" && event.status === "completed") {
+              workingSession = recordCompletedToolResult(
+                workingSession,
+                assistantTurnId,
+                event.toolCallId,
+                event.message,
+                now().toISOString(),
+                createId,
+              );
+              await saveConversationState(workingSession);
+            }
             yield event;
             continue;
           }
@@ -164,7 +262,7 @@ export function createSessionConversation({
               }),
               updatedAt,
             );
-            await sessions.save(workingSession);
+            await saveConversationState(workingSession);
             reachedTerminalEvent = true;
             yield event;
             return;
@@ -181,7 +279,7 @@ export function createSessionConversation({
             }),
             updatedAt,
           );
-          await sessions.save(workingSession);
+          await saveConversationState(workingSession);
           reachedTerminalEvent = true;
           yield event;
           return;
@@ -200,7 +298,7 @@ export function createSessionConversation({
             }),
             now().toISOString(),
           );
-          await sessions.save(workingSession);
+          await saveConversationState(workingSession);
           yield { type: "error", error };
         }
       } catch (error) {
@@ -219,7 +317,7 @@ export function createSessionConversation({
               }),
               now().toISOString(),
             );
-            await sessions.save(workingSession);
+            await saveConversationState(workingSession);
           } catch {
             // Preserve the original failure; the preflight interrupted turn remains recoverable.
           }

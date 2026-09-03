@@ -135,6 +135,7 @@ export type AppAction =
   | { type: "session.deleted"; sessionId: string }
   | { type: "sessions.replaced"; sessions: SessionRecord[] }
   | { type: "session.added"; session: SessionRecord }
+  | { type: "session.registered"; session: SessionRecord }
   | {
       type: "interaction.requested";
       sessionId: string;
@@ -624,6 +625,20 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         input: createInputEditor(),
         guard: undefined,
         notice: { tone: "success", text: `已创建会话：${action.session.title}` },
+      };
+    }
+
+    case "session.registered": {
+      return {
+        ...state,
+        sessions: [
+          action.session,
+          ...state.sessions.filter((session) => session.id !== action.session.id),
+        ],
+        transcripts: {
+          ...state.transcripts,
+          [action.session.id]: sessionToConversationTurns(action.session),
+        },
       };
     }
 
