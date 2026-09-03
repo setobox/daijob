@@ -6,9 +6,10 @@ import { createElement } from "react";
 import { createApplicationRuntime } from "./bootstrap.js";
 import { createRootCommand } from "./cli-command.js";
 import { LlmConfigError, loadLlmConfig } from "./config.js";
-import { DataStoreError } from "./storage/index.js";
+import { DataStoreError, dataStoreErrorToUserMessage, discoverDataRoots } from "./storage/index.js";
 import type { ToolExecutionResult } from "./tools/index.js";
 import { App } from "./tui/app.js";
+import { DataRootChoiceSummary, StartupApp } from "./tui/startup-app.js";
 
 function printToolResult(result: ToolExecutionResult): void {
   if (result.status === "completed") {
@@ -85,7 +86,7 @@ async function executeShellTool(input: {
     printToolResult(result);
   } catch (error) {
     if (error instanceof DataStoreError) {
-      process.stderr.write(`${error.message}\n`);
+      process.stderr.write(`${dataStoreErrorToUserMessage(error)}\n`);
       process.exitCode = 1;
       return;
     }
@@ -111,11 +112,15 @@ const agentCommand = defineCommand({
       description: "会话标题",
       required: false,
     },
+    profile: {
+      type: "string",
+      description: "使用指定的 Profile ID",
+    },
   },
   run: ({ args }) =>
     executeShellTool({
       toolId: "agent.start",
-      toolInput: { title: args.title },
+      toolInput: { title: args.title, profileId: args.profile },
       approved: true,
     }),
 });
@@ -316,7 +321,32 @@ const tuiCommand = defineCommand({
   },
   async run() {
     try {
-      const runtime = await createApplicationRuntime(loadLlmConfig());
+      const selection = await discoverDataRoots();
+      if (selection.kind !== "automatic") {
+        if (!process.stdin.isTTY || !process.stdout.isTTY) {
+          process.stdout.write(
+            `${renderToString(createElement(DataRootChoiceSummary, { selection }), {
+              columns: process.stdout.columns ?? 80,
+            })}\n`,
+          );
+          process.exitCode = 1;
+          return;
+        }
+        const { waitUntilExit } = render(
+          createElement(StartupApp, {
+            selection,
+            loadRuntime: (candidate) =>
+              createApplicationRuntime(loadLlmConfig(), { dataRootPath: candidate.path }),
+          }),
+          { alternateScreen: true, exitOnCtrlC: false },
+        );
+        await waitUntilExit();
+        return;
+      }
+
+      const runtime = await createApplicationRuntime(loadLlmConfig(), {
+        dataRootPath: selection.candidate.path,
+      });
       if (!process.stdin.isTTY || !process.stdout.isTTY) {
         const output = renderToString(
           createElement(App, {
@@ -338,7 +368,9 @@ const tuiCommand = defineCommand({
       await waitUntilExit();
     } catch (error) {
       if (error instanceof LlmConfigError || error instanceof DataStoreError) {
-        console.error(`\n${error.message}\n`);
+        console.error(
+          `\n${error instanceof DataStoreError ? dataStoreErrorToUserMessage(error) : error.message}\n`,
+        );
         process.exitCode = 1;
         return;
       }

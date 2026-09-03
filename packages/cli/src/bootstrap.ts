@@ -122,7 +122,11 @@ export async function createApplicationRuntime(
   const exports = createContentExportService(store);
   const initialSession =
     (await sessions.getMostRecent()) ??
-    (await sessions.create({ kind: "agent", title: "通用 Agent" }));
+    (await sessions.create({
+      kind: "agent",
+      title: "通用 Agent",
+      ...(profiles.currentProfileId === undefined ? {} : { profileId: profiles.currentProfileId }),
+    }));
   const model = config ? createApplicationModel(config) : undefined;
   const agent = model ? createAgent({ model, systemPrompt: jobSearchSystemPrompt }) : undefined;
   const profileOrganizer =

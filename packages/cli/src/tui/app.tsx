@@ -36,16 +36,17 @@ import {
   splitInputAtCursor,
   type InputEditorState,
 } from "./input-editor.js";
+import { createConversationLines, type ConversationLine } from "./conversation-layout.js";
 import {
   appReducer,
   createInitialAppState,
   interactionToPage,
   type ConversationPage,
-  type ConversationTurn,
   type NavigationPage,
   type NoticeState,
   type PageState,
 } from "./state.js";
+import { completeSlashCommand } from "./slash-completion.js";
 
 export type ResolveInteractionInput = ResolveToolInteractionRequest;
 
@@ -82,6 +83,13 @@ interface InputFieldProps {
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function getConversationErrorMessage(error: unknown): string {
+  return [
+    getErrorMessage(error),
+    "请检查模型服务地址、鉴权和网络连接后重试；也可输入 /help 查看可用操作。",
+  ].join("\n");
 }
 
 function inputWindow(editor: InputEditorState, width: number, height: number): InputEditorState {
@@ -229,45 +237,46 @@ function HomeView({ sessions, selectedIndex, sessionsFocused, screenReader }: Ho
   );
 }
 
-function TurnView({ turn }: { turn: ConversationTurn }) {
-  return (
-    <Box flexDirection="column" marginBottom={1}>
-      <Text color="cyan">你：{turn.input}</Text>
-      {turn.response ? <Text>daijob：{turn.response}</Text> : null}
-      {turn.status === "running" ? <Text color="cyan">正在生成回复…</Text> : null}
-      {turn.status === "cancelled" ? <Text color="yellow">请求已取消。</Text> : null}
-      {turn.status === "interrupted" ? <Text color="yellow">上次回复已中断。</Text> : null}
-      {turn.status === "error" ? <Text color="red">请求失败：{turn.error}</Text> : null}
-    </Box>
-  );
-}
-
 interface ConversationViewProps {
   session: SessionRecord | undefined;
-  turns: ConversationTurn[];
+  lines: ConversationLine[];
   scrollOffset: number;
-  visibleTurnCount: number;
+  visibleLineCount: number;
 }
 
 function ConversationView({
   session,
-  turns,
+  lines,
   scrollOffset,
-  visibleTurnCount,
+  visibleLineCount,
 }: ConversationViewProps) {
-  const endIndex = Math.max(0, turns.length - scrollOffset);
-  const startIndex = Math.max(0, endIndex - visibleTurnCount);
-  const visibleTurns = turns.slice(startIndex, endIndex);
+  const endIndex = Math.max(0, lines.length - scrollOffset);
+  const startIndex = Math.max(0, endIndex - visibleLineCount);
+  const visibleLines = lines.slice(startIndex, endIndex);
 
   return (
     <Box flexDirection="column" flexGrow={1} overflow="hidden">
       <Text bold>{session?.title ?? "会话"}</Text>
       {startIndex > 0 ? <Text dimColor>PageUp 查看更早内容</Text> : null}
       <Text> </Text>
-      {visibleTurns.length === 0 ? (
+      {visibleLines.length === 0 ? (
         <Text dimColor>还没有对话，直接输入即可开始。</Text>
       ) : (
-        visibleTurns.map((turn) => <TurnView key={turn.id} turn={turn} />)
+        visibleLines.map((line, index) => {
+          const color =
+            line.tone === "user" || line.tone === "info"
+              ? "cyan"
+              : line.tone === "warning"
+                ? "yellow"
+                : line.tone === "error"
+                  ? "red"
+                  : undefined;
+          return (
+            <Text key={`${startIndex + index}:${line.text}`} {...(color ? { color } : {})}>
+              {line.text || " "}
+            </Text>
+          );
+        })
       )}
       {scrollOffset > 0 ? <Text dimColor>PageDown 返回较新内容</Text> : null}
     </Box>
@@ -443,7 +452,7 @@ export function App({
   const columns = Math.max(20, viewport?.columns ?? windowSize.columns ?? 80);
   const rows = Math.max(10, viewport?.rows ?? windowSize.rows ?? 24);
   const compact = columns < 60;
-  const visibleTurnCount = Math.max(1, Math.floor((rows - 8) / 4));
+  const visibleLineCount = Math.max(2, rows - 8);
   const [state, dispatch] = useReducer(
     appReducer,
     createInitialAppState(initialSessions, initialSessionId),
@@ -489,7 +498,11 @@ export function App({
 
   const activeConversationTurns =
     state.page.kind === "conversation" ? (state.transcripts[state.page.sessionId] ?? []) : [];
-  const maximumScroll = Math.max(0, activeConversationTurns.length - visibleTurnCount);
+  const activeConversationLines = createConversationLines(
+    activeConversationTurns,
+    Math.max(1, columns - (compact ? 0 : 2)),
+  );
+  const maximumScroll = Math.max(0, activeConversationLines.length - visibleLineCount);
 
   useEffect(() => {
     dispatch({ type: "scroll.clamp", maximum: maximumScroll });
@@ -667,7 +680,7 @@ export function App({
           sessionId,
           turnId,
           status: controller.signal.aborted ? "cancelled" : "error",
-          ...(controller.signal.aborted ? {} : { error: event.error.message }),
+          ...(controller.signal.aborted ? {} : { error: getConversationErrorMessage(event.error) }),
         });
         return;
       }
@@ -684,7 +697,7 @@ export function App({
         sessionId,
         turnId,
         status: controller.signal.aborted ? "cancelled" : "error",
-        ...(controller.signal.aborted ? {} : { error: getErrorMessage(error) }),
+        ...(controller.signal.aborted ? {} : { error: getConversationErrorMessage(error) }),
       });
     } finally {
       if (activeRequest.current === controller) {
@@ -843,6 +856,9 @@ export function App({
 
   function handleDelete() {
     if (state.page.kind === "confirm") {
+      if (state.page.interaction.title !== "删除会话") {
+        return;
+      }
       requestGuard("delete", state.page.sessionId, "再次按 Ctrl+X 确认删除该会话。", () =>
         resolveCurrentInteraction(true),
       );
@@ -916,6 +932,10 @@ export function App({
 
       if (presentation.kind === "session-opened") {
         dispatch({ type: "session.added", session: presentation.session });
+        dispatch({
+          type: "notice.set",
+          notice: { tone: "success", text: presentation.message },
+        });
         return;
       }
 
@@ -1194,13 +1214,30 @@ export function App({
     if (state.page.kind === "conversation" && (key.pageUp || key.pageDown)) {
       dispatch({
         type: "scroll.by",
-        delta: key.pageUp ? visibleTurnCount : -visibleTurnCount,
+        delta: key.pageUp ? visibleLineCount : -visibleLineCount,
         maximum: maximumScroll,
       });
       return;
     }
 
     if (key.tab) {
+      if (inputActive) {
+        const completion = completeSlashCommand(inputValue(state.input));
+        if (completion) {
+          dispatch({ type: "input.set", input: createInputEditor(completion.value) });
+          dispatch({
+            type: "notice.set",
+            notice: {
+              tone: completion.candidates.length === 0 ? "warning" : "info",
+              text:
+                completion.candidates.length === 0
+                  ? "没有匹配的斜杠命令；输入 /help 查看帮助。"
+                  : completion.candidates.join("  "),
+            },
+          });
+          return;
+        }
+      }
       dispatch({ type: "focus.toggle" });
       return;
     }
@@ -1297,6 +1334,14 @@ export function App({
           ? (navigationPageFor(state.page) as ConversationPage).sessionId
           : undefined;
   const currentSession = state.sessions.find((session) => session.id === currentSessionId);
+  const currentProfileSession = state.sessions.find(
+    (session) =>
+      session.kind === "profile" &&
+      session.profileId !== undefined &&
+      session.profileId === currentSession?.profileId,
+  );
+  const currentProfileLabel =
+    currentProfileSession?.title ?? currentSession?.profileId ?? "未选择 Profile";
   const showInput =
     state.page.kind === "home" || state.page.kind === "conversation" || state.page.kind === "form";
   const helpText =
@@ -1322,9 +1367,14 @@ export function App({
         <Text bold color="cyan">
           daijob
         </Text>
-        <Text dimColor wrap="truncate-end">
-          {currentSession ? `当前：${currentSession.title}` : "未选择会话"}
-        </Text>
+        <Box flexDirection={compact ? "column" : "row"} gap={compact ? 0 : 2}>
+          <Text dimColor wrap="truncate-end">
+            Profile：{currentProfileLabel}
+          </Text>
+          <Text dimColor wrap="truncate-end">
+            {currentSession ? `当前：${currentSession.title}` : "未选择会话"}
+          </Text>
+        </Box>
       </Box>
       <Text> </Text>
 
@@ -1338,9 +1388,12 @@ export function App({
       ) : state.page.kind === "conversation" ? (
         <ConversationView
           session={currentSession}
-          turns={state.transcripts[state.page.sessionId] ?? []}
+          lines={createConversationLines(
+            state.transcripts[state.page.sessionId] ?? [],
+            Math.max(1, columns - (compact ? 0 : 2)),
+          )}
           scrollOffset={state.page.scrollOffset}
-          visibleTurnCount={visibleTurnCount}
+          visibleLineCount={visibleLineCount}
         />
       ) : (
         <OverlayView page={state.page} />
