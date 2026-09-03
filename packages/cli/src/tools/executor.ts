@@ -60,6 +60,13 @@ const persistedResultSchema = z.strictObject({
       summary: z.string(),
       jdPath: z.string(),
     }),
+    z.strictObject({
+      kind: z.literal("resume-created"),
+      message: z.string(),
+      markdownPath: z.string(),
+      markdown: z.string(),
+      title: z.string(),
+    }),
   ]) satisfies z.ZodType<ToolPresentation>,
 });
 
@@ -638,23 +645,13 @@ export class ToolExecutor {
       };
     }
 
-    if (isValidationInteraction && definition.executionPolicy === "interactive") {
-      if (!definition.interaction) {
-        return this.#unavailable(owner, invocation, {
-          available: false,
-          reason: `工具 ${definition.id} 未配置交互请求。`,
-        });
-      }
-      if (definition.interaction.isRequired?.(context, parsedInput.data) === false) {
-        owner = await this.#sessions.get(request.sessionId);
-        return this.#runValidated({
-          context,
-          definition,
-          invocation: { ...invocation, input: parsedInput.data, status: "pending" },
-          input: parsedInput.data,
-          owner,
-        });
-      }
+    const needsNextInteractiveRequest =
+      definition.executionPolicy === "interactive" &&
+      definition.interaction &&
+      (isValidationInteraction
+        ? definition.interaction.isRequired?.(context, parsedInput.data) !== false
+        : definition.interaction.isRequired?.(context, parsedInput.data) === true);
+    if (needsNextInteractiveRequest && definition.interaction) {
       const nextInteraction = await definition.interaction.create(
         context,
         parsedInput.data,

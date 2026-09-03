@@ -116,6 +116,233 @@ test("recovers a completed interaction result that was saved after its Agent tur
   ]);
 });
 
+test("asks for missing Profile or JD before a targeted content request", async () => {
+  await withTemporaryStore(async (store) => {
+    const sessions = createSessionService(store, {
+      createId: () => "session-1",
+      now: () => new Date(timestamp),
+    });
+    const session = await sessions.create({ kind: "agent", title: "Agent" });
+    let modelCalls = 0;
+    const model: Model = {
+      stream() {
+        modelCalls += 1;
+        throw new Error("Model should not run without required context.");
+      },
+    };
+    const conversation = createSessionConversation({
+      agent: createAgent({ model }),
+      sessions,
+      sessionId: session.id,
+      now: () => new Date(timestamp),
+      createId: (() => {
+        let index = 0;
+        return () => `turn-${++index}`;
+      })(),
+    });
+
+    expect(await collectEvents(conversation, "围绕这个简历和 JD 生成一分钟自我介绍")).toEqual([
+      {
+        type: "message.delta",
+        text: "还没有可用的个人信息。请先执行 /add 导入简历并确认；可以使用脱敏版本。",
+      },
+      {
+        type: "message.completed",
+        text: "还没有可用的个人信息。请先执行 /add 导入简历并确认；可以使用脱敏版本。",
+      },
+    ]);
+    expect(modelCalls).toBe(0);
+    expect((await sessions.get(session.id)).contents).toEqual([]);
+  });
+});
+
+test("asks for a Job when Profile exists but a targeted request has no JD", async () => {
+  await withTemporaryStore(async (store) => {
+    const profiles = createProfileService(store, {
+      manifest: await store.readManifest(),
+      createId: () => "profile-only",
+      now: () => new Date(timestamp),
+    });
+    await profiles.create({
+      name: "张三",
+      targetRole: "前端工程师",
+      markdown: `# 张三
+
+## 基本信息
+张三
+## 求职目标
+前端工程师
+## 核心优势
+TypeScript
+## 工作经历
+无
+## 项目经历
+CLI
+## 技能
+TypeScript
+## 教育经历
+本科
+## 求职偏好
+上海
+## 补充信息
+无`,
+    });
+    const sessions = createSessionService(store, { createId: () => "session-profile-only" });
+    const session = await sessions.create({ kind: "agent", title: "Agent" });
+    let modelCalls = 0;
+    const conversation = createSessionConversation({
+      agent: createAgent({
+        model: {
+          stream() {
+            modelCalls += 1;
+            throw new Error("Model should not run without JD.");
+          },
+        },
+      }),
+      sessions,
+      profiles,
+      sessionId: session.id,
+    });
+
+    const events = await collectEvents(conversation, "生成一分钟自我介绍");
+
+    expect(events.at(-1)).toEqual({
+      type: "message.completed",
+      text: "还没有当前 JD。请先执行 /job 并提供职位描述，再继续这项定向任务。",
+    });
+    expect(modelCalls).toBe(0);
+  });
+});
+
+test("persists only completed job-search deliverables as lightweight content", async () => {
+  await withTemporaryStore(async (store) => {
+    const manifest = await store.readManifest();
+    const profiles = createProfileService(store, {
+      manifest,
+      createId: () => "profile-content",
+      now: () => new Date(timestamp),
+    });
+    await profiles.create({
+      name: "张三",
+      targetRole: "前端工程师",
+      markdown: `# 张三
+
+## 基本信息
+张三
+## 求职目标
+前端工程师
+## 核心优势
+TypeScript
+## 工作经历
+无
+## 项目经历
+CLI
+## 技能
+TypeScript
+## 教育经历
+本科
+## 求职偏好
+上海
+## 补充信息
+无`,
+    });
+    const jobs = createJobService(store, {
+      createId: () => "job-content",
+      now: () => new Date(timestamp),
+    });
+    await jobs.create({
+      profileId: "profile-content",
+      jdMarkdown: "# JD\n需要 TypeScript 与 CLI 经验",
+      analysis: {
+        company: "示例科技",
+        role: "前端工程师",
+        techStack: ["TypeScript"],
+        responsibilities: ["开发 CLI"],
+        requirements: ["具备 CLI 项目经验"],
+      },
+    });
+    const sessions = createSessionService(store, {
+      createId: () => "session-content",
+      now: () => new Date(timestamp),
+    });
+    const session = await sessions.create({
+      kind: "job",
+      title: "示例科技 / 前端工程师",
+      profileId: "profile-content",
+      jobId: "job-content",
+    });
+    const answers = [
+      "可直接发送：您好，我对贵司前端岗位很感兴趣。我做过 TypeScript CLI 项目，期待进一步沟通。\n\n匹配依据：CLI 项目与岗位职责直接相关。",
+      "可直接发送：您好，感谢联系，我目前愿意了解新的工作机会。我的 TypeScript CLI 项目与岗位方向相关，方便进一步介绍岗位职责吗？",
+      `您好，我是张三，目标是前端工程师。${"我参与过 TypeScript CLI 项目，能够围绕明确需求完成开发与交付。".repeat(6)}`,
+      "准备重点：TypeScript 基础、CLI 项目设计与交付过程。可能问题：如何拆分命令与状态。回答时应说明真实职责、取舍和结果，不进入模拟面试。",
+      "您好，我做过 TypeScript CLI 项目，对贵司岗位感兴趣，期待沟通。",
+      "简历建议：突出 TypeScript CLI 项目，把与岗位无关的描述适当压缩，并确认项目中的真实职责。",
+    ];
+    const { model, requests } = createFakeModel(
+      answers.map((answer) => ({ chunks: [answer], text: answer })),
+    );
+    let id = 0;
+    const conversation = createSessionConversation({
+      agent: createAgent({ model }),
+      sessions,
+      profiles,
+      jobs,
+      sessionId: session.id,
+      now: () => new Date(timestamp),
+      createId: () => `content-turn-${++id}`,
+    });
+
+    await collectEvents(conversation, "怎么发起沟通");
+    await collectEvents(conversation, "HR：最近考虑新机会吗？我该怎么回复");
+    const beforeIntroduction = await sessions.get(session.id);
+    await sessions.save({
+      ...beforeIntroduction,
+      contents: [
+        ...beforeIntroduction.contents,
+        {
+          id: "current-resume",
+          kind: "resume",
+          title: "当前定向简历",
+          markdown: "# 张三定向简历\n\n重点项目：TypeScript CLI",
+          createdAt: timestamp,
+        },
+      ],
+    });
+    await collectEvents(conversation, "生成一分钟自我介绍");
+    await collectEvents(conversation, "整理面试准备和可能问题");
+    await collectEvents(conversation, "把刚才的话术再短一点");
+    await collectEvents(conversation, "适配这家 JD，简历该怎么改");
+
+    const saved = await sessions.get(session.id);
+    expect(saved.contents.map((content) => content.kind)).toEqual([
+      "greeting",
+      "recruiter-reply",
+      "resume",
+      "introduction",
+      "interview-preparation",
+    ]);
+    expect(requests[2]?.system).toContain("当前会话最近生成或修改的简历");
+    expect(requests[2]?.system).toContain("张三定向简历");
+    expect(requests[1]?.system).toContain("需要 TypeScript 与 CLI 经验");
+    expect(requests[1]?.system).toContain("## 项目经历\nCLI");
+    expect(requests[1]?.messages.at(-1)).toMatchObject({
+      role: "user",
+      content: expect.stringContaining("HR：最近考虑新机会吗"),
+    });
+    expect(
+      new Set(
+        saved.contents
+          .filter((content) => content.kind !== "resume")
+          .map((content) => content.sourceTurnId),
+      ).size,
+    ).toBe(4);
+    expect(
+      saved.contents.find((content) => content.kind === "introduction")?.markdown.length,
+    ).toBeGreaterThan(180);
+  });
+});
+
 function sequence<T>(values: T[]): () => T {
   let index = 0;
   return () => {

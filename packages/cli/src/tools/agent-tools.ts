@@ -9,6 +9,8 @@ const slashCommands: Readonly<Record<string, string>> = {
   "profile.add": "/add",
   "profile.refresh": "/refresh",
   "job.create": "/job",
+  "resume.generate": "/resume generate",
+  "resume.edit": "/resume edit",
 };
 
 function toModelToolName(toolId: string): string {

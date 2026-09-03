@@ -257,10 +257,12 @@ test("turns a natural-language JD request into job.create and continues the answ
           eventStream: (async function* answer() {
             yield {
               type: "text.delta" as const,
-              text: "已创建 Job。你可以这样向 HR 发起沟通。",
+              text: "可直接发送：您好，我关注到贵司前端岗位。我做过 TypeScript CLI 项目，与岗位方向相关，期待进一步沟通。",
             };
           })(),
-          text: Promise.resolve("已创建 Job。你可以这样向 HR 发起沟通。"),
+          text: Promise.resolve(
+            "可直接发送：您好，我关注到贵司前端岗位。我做过 TypeScript CLI 项目，与岗位方向相关，期待进一步沟通。",
+          ),
         };
       },
     };
@@ -286,15 +288,23 @@ test("turns a natural-language JD request into job.create and continues the answ
     expect(await jobs.list()).toHaveLength(1);
     expect(events).toContainEqual({
       type: "message.completed",
-      text: "已创建 Job。你可以这样向 HR 发起沟通。",
+      text: "可直接发送：您好，我关注到贵司前端岗位。我做过 TypeScript CLI 项目，与岗位方向相关，期待进一步沟通。",
     });
     expect(modelRequests).toHaveLength(2);
     expect(modelRequests[1]?.messages.at(-1)).toMatchObject({
       role: "tool",
       content: [expect.objectContaining({ toolCallId: "natural-job-call" })],
     });
-    expect((await sessions.get(owner.id)).toolInvocations).toMatchObject([
+    const savedOwner = await sessions.get(owner.id);
+    expect(savedOwner.toolInvocations).toMatchObject([
       { toolCallId: "natural-job-call", toolId: "job.create", status: "completed" },
+    ]);
+    expect(savedOwner.contents).toMatchObject([
+      {
+        kind: "greeting",
+        markdown:
+          "可直接发送：您好，我关注到贵司前端岗位。我做过 TypeScript CLI 项目，与岗位方向相关，期待进一步沟通。\n",
+      },
     ]);
   } finally {
     await rm(directory, { recursive: true, force: true });

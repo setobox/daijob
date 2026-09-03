@@ -712,7 +712,9 @@ export function App({
             ? "正在分析简历…"
             : submittedInput.startsWith("/job")
               ? "正在分析 JD…"
-              : "正在执行命令…",
+              : submittedInput.startsWith("/resume")
+                ? "正在准备简历…"
+                : "正在执行命令…",
           returnPage,
         },
       });
@@ -926,6 +928,18 @@ export function App({
           notice: {
             tone: "success",
             text: `Job 已创建，JD 保存至 ${presentation.jdPath}`,
+          },
+        });
+        return;
+      }
+
+      if (presentation.kind === "resume-created") {
+        dispatch({ type: "page.set", page: returnPage });
+        dispatch({
+          type: "notice.set",
+          notice: {
+            tone: "success",
+            text: `简历已生成：${presentation.markdownPath}`,
           },
         });
         return;

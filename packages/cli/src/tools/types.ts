@@ -60,6 +60,13 @@ export type ToolPresentation =
       session: SessionRecord;
       summary: string;
       jdPath: string;
+    }
+  | {
+      kind: "resume-created";
+      message: string;
+      markdownPath: string;
+      markdown: string;
+      title: string;
     };
 
 export interface ToolContext {

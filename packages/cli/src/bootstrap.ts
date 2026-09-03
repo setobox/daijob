@@ -22,6 +22,13 @@ import {
   type ProfileService,
   type ResumeDocumentExtractor,
 } from "./profiles/index.js";
+import { jobSearchSystemPrompt } from "./prompts/index.js";
+import {
+  createResumeGenerator,
+  createResumeService,
+  type ResumeGenerator,
+  type ResumeService,
+} from "./resumes/index.js";
 import {
   createSessionConversation,
   createSessionService,
@@ -59,6 +66,8 @@ export interface CreateApplicationRuntimeOptions {
   jobAnalyzer?: JobAnalyzer;
   jobSourceReader?: JobSourceReader;
   readProfileTemplate?: () => Promise<string>;
+  resumes?: ResumeService;
+  resumeGenerator?: ResumeGenerator;
 }
 
 export function createApplicationModel(config: LlmConfig): Model {
@@ -74,7 +83,10 @@ export function createApplicationModel(config: LlmConfig): Model {
 }
 
 export function createApplicationAgent(config: LlmConfig): Agent {
-  return createAgent({ model: createApplicationModel(config) });
+  return createAgent({
+    model: createApplicationModel(config),
+    systemPrompt: jobSearchSystemPrompt,
+  });
 }
 
 async function resolveStartupDataRoot({
@@ -105,14 +117,17 @@ export async function createApplicationRuntime(
   const sessions = createSessionService(store);
   const profiles = options.profiles ?? createProfileService(store, { manifest });
   const jobs = options.jobs ?? createJobService(store);
+  const resumes = options.resumes ?? createResumeService(store);
   const initialSession =
     (await sessions.getMostRecent()) ??
     (await sessions.create({ kind: "agent", title: "通用 Agent" }));
   const model = config ? createApplicationModel(config) : undefined;
-  const agent = model ? createAgent({ model }) : undefined;
+  const agent = model ? createAgent({ model, systemPrompt: jobSearchSystemPrompt }) : undefined;
   const profileOrganizer =
     options.profileOrganizer ?? (model ? createProfileOrganizer(model) : undefined);
   const jobAnalyzer = options.jobAnalyzer ?? (model ? createJobAnalyzer(model) : undefined);
+  const resumeGenerator =
+    options.resumeGenerator ?? (model ? createResumeGenerator(model) : undefined);
   const resumeDocumentExtractor =
     options.resumeDocumentExtractor ??
     createResumeDocumentExtractor(options.currentDirectory ?? process.cwd());
@@ -132,6 +147,12 @@ export async function createApplicationRuntime(
       jobs,
       sourceReader: jobSourceReader,
       ...(jobAnalyzer === undefined ? {} : { analyzer: jobAnalyzer }),
+    },
+    {
+      profiles,
+      jobs,
+      resumes,
+      ...(resumeGenerator === undefined ? {} : { generator: resumeGenerator }),
     },
   );
   const executor = new ToolExecutor(registry, sessions);
