@@ -37,6 +37,12 @@ export function formatJobSummary(job: JobRecord): string {
   return [
     `${job.company} / ${job.role}`,
     `技术栈要求：${listOrFallback(job.techStack)}`,
+    `核心职责：${listOrFallback(job.responsibilities)}`,
+    `明显风险/待确认：${
+      job.requirements.length > 0
+        ? `需结合个人信息逐项确认 ${job.requirements.join("、")}`
+        : "JD 未明确硬性要求，建议向招聘方确认"
+    }`,
     "请问您需要沟通话术、简历适配、自我介绍，还是面试准备？",
   ].join("\n");
 }

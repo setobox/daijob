@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { FormInteraction, SessionRecord } from "../domain/index.js";
+import type { FormInteraction, SelectInteraction, SessionRecord } from "../domain/index.js";
 import {
   ProfileError,
   profileDraftSchema,
@@ -195,14 +195,39 @@ export function createProfileTools(
     description: "重新读取用户手工修改后的个人信息 Markdown。",
     inputSchema: profileRefreshInputSchema,
     expose: { shell: true, slash: true, agent: true },
-    checkAvailability(context, input) {
-      return resolveProfileId(context, input.profileId, dependencies.profiles)
+    executionPolicy: "interactive",
+    async checkAvailability(context, input) {
+      return resolveProfileId(context, input.profileId, dependencies.profiles) ||
+        (await dependencies.profiles.list()).length > 0
         ? { available: true }
         : {
-            available: false,
-            reason: "尚未选择个人信息。",
-            suggestion: "请先执行 /add，或从会话列表选择一个个人信息会话。",
+            available: false as const,
+            reason: "尚未创建个人信息。",
+            suggestion: "请先执行 /add 导入简历并确认个人信息。",
           };
+    },
+    interaction: {
+      isRequired(context, input) {
+        return resolveProfileId(context, input.profileId, dependencies.profiles) === undefined;
+      },
+      async create(_context, _input, toolCallId) {
+        const profiles = await dependencies.profiles.list();
+        return {
+          id: `${toolCallId}-profile`,
+          toolCallId,
+          kind: "select",
+          title: "选择个人信息",
+          message: "请选择需要重新读取的个人信息。",
+          createdAt: new Date().toISOString(),
+          options: profiles.map((profile) => ({
+            id: profile.id,
+            label: `${profile.name} / ${profile.targetRole}`,
+          })),
+        } satisfies SelectInteraction;
+      },
+      resolve(input, value) {
+        return typeof value === "string" ? { ...input, profileId: value } : input;
+      },
     },
     async execute(context, input) {
       const profileId = resolveProfileId(context, input.profileId, dependencies.profiles);

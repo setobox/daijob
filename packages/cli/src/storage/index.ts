@@ -5,7 +5,7 @@ export {
   type DataRootSelection,
   type DiscoverDataRootsOptions,
 } from "./data-root.js";
-export { DataStoreError, type DataStoreErrorCode } from "./errors.js";
+export { DataStoreError, dataStoreErrorToUserMessage, type DataStoreErrorCode } from "./errors.js";
 export { nodeDataFileSystem, type DataFileSystem, type WriteTextOptions } from "./file-system.js";
 export {
   LocalDataStore,

@@ -160,6 +160,15 @@ export function sessionToConversationTurns(session: SessionRecord): Conversation
     }
 
     if (turn.role !== "assistant" || !pendingUserTurn) {
+      if (turn.role === "assistant" && !pendingUserTurn) {
+        conversationTurns.push({
+          id: turn.id,
+          input: "",
+          response: turn.content,
+          status: toConversationStatus(turn),
+          ...(turn.error === undefined ? {} : { error: turn.error }),
+        });
+      }
       continue;
     }
 

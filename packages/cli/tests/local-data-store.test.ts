@@ -5,6 +5,7 @@ import { expect, test } from "vite-plus/test";
 import { profileRecordSchema, type ProfileRecord } from "../src/domain/index.js";
 import {
   DataStoreError,
+  dataStoreErrorToUserMessage,
   LocalDataStore,
   nodeDataFileSystem,
   type DataFileSystem,
@@ -110,6 +111,11 @@ test("rejects unsupported manifest versions instead of replacing them", async ()
   await withTemporaryStore(async (store) => {
     await store.initialize();
     const absolutePath = store.resolvePath("manifest.json");
+    await writeFile(absolutePath, "{damaged", "utf8");
+    await expect(store.initialize()).rejects.toMatchObject({
+      code: "invalid-data",
+      message: expect.stringContaining("manifest.json"),
+    });
     const unsupportedManifest = {
       schemaVersion: 2,
       createdAt: timestamp,
@@ -123,6 +129,28 @@ test("rejects unsupported manifest versions instead of replacing them", async ()
     });
     expect(JSON.parse(await readFile(absolutePath, "utf8"))).toEqual(unsupportedManifest);
   });
+});
+
+test("reports a recoverable message when the data root is not writable", async () => {
+  const store = new LocalDataStore("C:\\read-only\\.daijob", {
+    fileSystem: {
+      ...nodeDataFileSystem,
+      async createDirectory() {
+        throw Object.assign(new Error("access denied"), { code: "EACCES" });
+      },
+    },
+  });
+
+  try {
+    await store.initialize();
+    throw new Error("Expected initialization to fail.");
+  } catch (error) {
+    expect(error).toMatchObject({ code: "io-error", message: expect.stringContaining("无法创建") });
+    if (!(error instanceof DataStoreError)) {
+      throw error;
+    }
+    expect(dataStoreErrorToUserMessage(error)).toContain("读写权限");
+  }
 });
 
 test("keeps the previous JSON and removes its temporary file when rename fails", async () => {
