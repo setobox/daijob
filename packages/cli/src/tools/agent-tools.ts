@@ -11,6 +11,7 @@ const slashCommands: Readonly<Record<string, string>> = {
   "job.create": "/job",
   "resume.generate": "/resume generate",
   "resume.edit": "/resume edit",
+  "content.export": "/export",
 };
 
 function toModelToolName(toolId: string): string {

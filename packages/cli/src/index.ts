@@ -24,7 +24,9 @@ function printToolResult(result: ToolExecutionResult): void {
           : "补充缺少的参数后重新执行命令，并附加上面的 --tool-call-id。"
         : result.interaction.kind === "select"
           ? "请在 TUI 中选择，或根据上面的 ID 使用相应 --profile、--job 或 --file 参数重新执行命令。"
-          : "确认后请重新执行命令，并附加 --confirm 与上面的 --tool-call-id。";
+          : result.interaction.kind === "multi-select"
+            ? "选择后请重新执行 export --content <逗号分隔的内容 ID>，并附加上面的 --tool-call-id。"
+            : "确认后请重新执行命令，并附加 --confirm 与上面的 --tool-call-id。";
     const formDetails =
       result.interaction.kind === "form"
         ? result.interaction.fields.flatMap((field) => [
@@ -34,7 +36,7 @@ function printToolResult(result: ToolExecutionResult): void {
           ])
         : [];
     const selectionDetails =
-      result.interaction.kind === "select"
+      result.interaction.kind === "select" || result.interaction.kind === "multi-select"
         ? result.interaction.options.flatMap((option) => [
             "",
             `${option.label}：${option.id}`,
@@ -249,6 +251,36 @@ const resumeCommand = defineCommand({
   },
 });
 
+const exportCommand = defineCommand({
+  meta: { name: "export", description: "选择并导出当前会话完成内容" },
+  args: {
+    fileName: {
+      type: "positional",
+      description: "可选的 Markdown 文件名；文件仍保存到 .daijob/exports",
+      required: false,
+    },
+    content: {
+      type: "string",
+      description: "逗号分隔的内容 ID；省略时进入选择",
+    },
+    "tool-call-id": { type: "string", description: "待处理多选返回的 toolCallId" },
+  },
+  run: ({ args }) =>
+    executeShellTool({
+      toolId: "content.export",
+      toolInput: {
+        mode: "selection",
+        fileName: args.fileName,
+        contentIds: args.content
+          ?.split(",")
+          .map((value) => value.trim())
+          .filter(Boolean),
+      },
+      approved: Boolean(args["tool-call-id"] && args.content),
+      ...(args["tool-call-id"] === undefined ? {} : { toolCallId: args["tool-call-id"] }),
+    }),
+});
+
 const deleteCommand = defineCommand({
   meta: { name: "delete", description: "删除一条会话（必须确认）" },
   args: {
@@ -325,6 +357,7 @@ const main = createRootCommand({
   refresh: refreshCommand,
   job: jobCommand,
   resume: resumeCommand,
+  export: exportCommand,
   delete: deleteCommand,
 });
 

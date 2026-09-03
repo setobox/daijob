@@ -296,10 +296,15 @@ test("turns a natural-language JD request into job.create and continues the answ
       content: [expect.objectContaining({ toolCallId: "natural-job-call" })],
     });
     const savedOwner = await sessions.get(owner.id);
+    expect(savedOwner).toMatchObject({ profileId: "profile-1", jobId: "job-1" });
     expect(savedOwner.toolInvocations).toMatchObject([
       { toolCallId: "natural-job-call", toolId: "job.create", status: "completed" },
     ]);
     expect(savedOwner.contents).toMatchObject([
+      {
+        kind: "jd",
+        markdown: "示例科技招聘 TypeScript 工程师\n",
+      },
       {
         kind: "greeting",
         markdown:

@@ -67,6 +67,12 @@ export type ToolPresentation =
       markdownPath: string;
       markdown: string;
       title: string;
+    }
+  | {
+      kind: "content-exported";
+      message: string;
+      markdownPath: string;
+      contentCount: number;
     };
 
 export interface ToolContext {
@@ -74,6 +80,7 @@ export interface ToolContext {
   sessionId: string;
   sessionSnapshot: SessionRecord[];
   sessions: SessionService;
+  interactionResolved?: boolean;
   signal?: AbortSignal;
 }
 

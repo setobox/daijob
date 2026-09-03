@@ -343,6 +343,122 @@ TypeScript
   });
 });
 
+test("prompts once after a completed deliverable and never prompts for ordinary discussion", async () => {
+  await withTemporaryStore(async (store) => {
+    const profiles = createProfileService(store, {
+      manifest: await store.readManifest(),
+      createId: () => "profile-save",
+      now: () => new Date(timestamp),
+    });
+    await profiles.create({
+      name: "张三",
+      targetRole: "前端工程师",
+      markdown: `# 张三
+
+## 基本信息
+张三
+## 求职目标
+前端工程师
+## 核心优势
+TypeScript
+## 工作经历
+无
+## 项目经历
+CLI
+## 技能
+TypeScript
+## 教育经历
+本科
+## 求职偏好
+上海
+## 补充信息
+无`,
+    });
+    const jobs = createJobService(store, {
+      createId: () => "job-save",
+      now: () => new Date(timestamp),
+    });
+    await jobs.create({
+      profileId: "profile-save",
+      jdMarkdown: "# JD\n需要 TypeScript CLI 经验",
+      analysis: {
+        company: "示例科技",
+        role: "前端工程师",
+        techStack: ["TypeScript"],
+        responsibilities: ["开发 CLI"],
+        requirements: [],
+      },
+    });
+    const sessions = createSessionService(store, {
+      createId: () => "session-save",
+      now: () => new Date(timestamp),
+    });
+    const session = await sessions.create({
+      kind: "job",
+      title: "示例科技 / 前端工程师",
+      profileId: "profile-save",
+      jobId: "job-save",
+    });
+    const answer =
+      "可直接发送：您好，我对贵司前端岗位很感兴趣。我做过 TypeScript CLI 项目，期待进一步沟通。匹配依据：项目方向与岗位要求相关。";
+    const { model } = createFakeModel([
+      { chunks: [answer], text: answer },
+      { chunks: ["我们可以继续聊岗位细节。"], text: "我们可以继续聊岗位细节。" },
+    ]);
+    const promptCalls: { sessionId: string; contentId: string }[] = [];
+    let id = 0;
+    const conversation = createSessionConversation({
+      agent: createAgent({ model }),
+      sessions,
+      profiles,
+      jobs,
+      sessionId: session.id,
+      now: () => new Date(timestamp),
+      createId: () => `save-turn-${++id}`,
+      async promptSave(input) {
+        promptCalls.push({ sessionId: input.sessionId, contentId: input.contentId });
+        return {
+          status: "interaction-required",
+          toolCallId: `save-${input.contentId}`,
+          interaction: {
+            id: `confirm-${input.contentId}`,
+            toolCallId: `save-${input.contentId}`,
+            kind: "confirm",
+            title: "保存沟通话术",
+            message: "需要保存吗？",
+            createdAt: timestamp,
+          },
+        };
+      },
+    });
+    let approvals = 0;
+    const events = await collectEvents(conversation, "怎么发起沟通", {
+      async requestInteraction() {
+        approvals += 1;
+        return {
+          status: "completed",
+          output: {},
+          presentation: { message: "已保存至 D:\\data\\exports\\话术(1).md" },
+        };
+      },
+    });
+
+    expect(promptCalls).toHaveLength(1);
+    expect(approvals).toBe(1);
+    expect(events.filter((event) => event.type === "interaction.requested")).toHaveLength(1);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "tool.status",
+        status: "completed",
+        message: expect.stringContaining("已保存至"),
+      }),
+    );
+
+    await collectEvents(conversation, "再聊聊这个岗位");
+    expect(promptCalls).toHaveLength(1);
+  });
+});
+
 function sequence<T>(values: T[]): () => T {
   let index = 0;
   return () => {

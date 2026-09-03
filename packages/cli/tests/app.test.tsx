@@ -292,6 +292,69 @@ test("routes slash commands through the command callback instead of the Agent", 
   }
 });
 
+test("uses Space and Enter to export selected current-session content", async () => {
+  const resolved: ResolveInteractionInput[] = [];
+  const { view, calls } = renderApp({
+    async onSlash() {
+      return {
+        status: "interaction-required",
+        toolCallId: "export-call",
+        interaction: {
+          id: "export-selection",
+          toolCallId: "export-call",
+          kind: "multi-select",
+          title: "选择导出内容",
+          message: "请选择要保存的内容。",
+          createdAt: timestamp,
+          options: [
+            { id: "jd-1", label: "JD" },
+            { id: "greeting-1", label: "沟通话术" },
+          ],
+          initialOptionIds: [],
+          minimumSelections: 1,
+        },
+        reused: false,
+      };
+    },
+    onResolve(input) {
+      resolved.push(input);
+      return {
+        status: "completed",
+        toolCallId: "export-call",
+        output: {},
+        presentation: {
+          kind: "content-exported",
+          message: "已保存",
+          markdownPath: "D:\\data\\exports\\会话资料(1).md",
+          contentCount: 2,
+        },
+        reused: false,
+      };
+    },
+  });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "/export", () => frame(view).includes("/export"));
+    await writeAndWait(view, keys.enter, () => frame(view).includes("选择导出内容"));
+    await writeAndWait(view, " ", () => frame(view).includes("› [x] JD"));
+    await writeAndWait(view, keys.down, () => frame(view).includes("› [ ] 沟通话术"));
+    await writeAndWait(view, " ", () => frame(view).includes("› [x] 沟通话术"));
+    view.stdin.write(keys.enter);
+    await waitFor(() => frame(view).includes("已保存至 D:\\data\\exports"));
+
+    expect(resolved).toEqual([
+      expect.objectContaining({
+        interactionId: "export-selection",
+        value: ["jd-1", "greeting-1"],
+      }),
+    ]);
+    expect(calls).toEqual([]);
+  } finally {
+    dispose(view);
+  }
+});
+
 test("shows JD analysis status and opens the created Job conversation", async () => {
   const slashInputs: ExecuteSlashCommandInput[] = [];
   let completeJob: ((result: ToolExecutionResult) => void) | undefined;
@@ -743,6 +806,69 @@ test("shows and resolves an Agent tool interaction before conversation completio
         value: true,
       }),
     ]);
+  } finally {
+    dispose(view);
+  }
+});
+
+test("keeps consuming events when save confirmation follows a completed answer", async () => {
+  const interaction: PendingInteraction = {
+    id: "save-after-answer",
+    toolCallId: "save-content-1",
+    kind: "confirm",
+    title: "保存沟通话术",
+    message: "已为您生成沟通话术，需要保存吗？",
+    createdAt: timestamp,
+    confirmLabel: "保存",
+    cancelLabel: "暂不保存",
+  };
+  const conversation: SessionConversation = {
+    sessionId: "session-1",
+    async *run(_input, options): AsyncIterable<AgentEvent> {
+      yield { type: "message.delta", text: "可直接发送：您好，期待沟通。" };
+      yield { type: "message.completed", text: "可直接发送：您好，期待沟通。" };
+      yield { type: "interaction.requested", toolCallId: "save-content-1", interaction };
+      const result = await options?.requestInteraction?.({
+        toolCallId: "save-content-1",
+        interaction,
+      });
+      if (result?.status === "completed") {
+        yield {
+          type: "tool.status",
+          toolCallId: "save-content-1",
+          status: "completed",
+          message: result.presentation.message,
+          presentation: result.presentation,
+        };
+      }
+    },
+  };
+  const { view } = renderApp({
+    conversations: new Map([["session-1", conversation]]),
+    onResolve() {
+      return {
+        status: "completed",
+        toolCallId: "save-content-1",
+        output: {},
+        presentation: {
+          kind: "content-exported",
+          message: "已保存至 D:\\data\\exports\\沟通话术(1).md",
+          markdownPath: "D:\\data\\exports\\沟通话术(1).md",
+          contentCount: 1,
+        },
+        reused: false,
+      };
+    },
+  });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "生成话术", () => frame(view).includes("生成话术"));
+    view.stdin.write(keys.enter);
+    await waitFor(() => frame(view).includes("已为您生成沟通话术，需要保存吗"));
+    view.stdin.write(keys.enter);
+    await waitFor(() => frame(view).includes("已保存至 D:\\data\\exports"));
+    expect(frame(view)).toContain("可直接发送：您好，期待沟通。");
   } finally {
     dispose(view);
   }
