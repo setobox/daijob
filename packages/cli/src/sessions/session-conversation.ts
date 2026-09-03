@@ -1,10 +1,11 @@
 import type { Agent, AgentEvent, AgentRunOptions, AgentTool } from "@daijob/agent";
 import type { ModelMessage } from "@daijob/model";
 import { randomUUID } from "node:crypto";
-import type { SessionRecord, TurnRecord } from "../domain/index.js";
+import type { SessionContentKind, SessionRecord, TurnRecord } from "../domain/index.js";
 import type { JobService } from "../jobs/index.js";
 import type { ProfileService } from "../profiles/index.js";
 import type { SessionService } from "./session-service.js";
+import { contentTitle, detectJobSearchIntent, isCompletedContentResult } from "./content-intent.js";
 
 export interface SessionConversation {
   readonly sessionId: string;
@@ -141,6 +142,48 @@ function recordCompletedToolResult(
   return { ...session, updatedAt: createdAt, turns };
 }
 
+function recordCompletedContent(
+  session: SessionRecord,
+  assistantTurnId: string,
+  kind: SessionContentKind,
+  markdown: string,
+  createdAt: string,
+  createId: () => string,
+): SessionRecord {
+  if (session.contents.some((content) => content.sourceTurnId === assistantTurnId)) {
+    return session;
+  }
+  return {
+    ...session,
+    updatedAt: createdAt,
+    contents: [
+      ...session.contents,
+      {
+        id: createId(),
+        kind,
+        title: contentTitle(kind),
+        markdown: `${markdown.trim()}\n`,
+        createdAt,
+        sourceTurnId: assistantTurnId,
+      },
+    ],
+  };
+}
+
+function missingContextMessage(
+  hasProfile: boolean,
+  hasJob: boolean,
+  hasInlineJd: boolean,
+): string | undefined {
+  if (!hasProfile) {
+    return "还没有可用的个人信息。请先执行 /add 导入简历并确认；可以使用脱敏版本。";
+  }
+  if (!hasJob && !hasInlineJd) {
+    return "还没有当前 JD。请先执行 /job 并提供职位描述，再继续这项定向任务。";
+  }
+  return undefined;
+}
+
 export function createSessionConversation({
   agent,
   sessions,
@@ -179,10 +222,15 @@ export function createSessionConversation({
 
       async function saveConversationState(session: SessionRecord): Promise<void> {
         const latest = await sessions.get(session.id);
+        const latestContentIds = new Set(latest.contents.map((content) => content.id));
         await sessions.save({
           ...latest,
           updatedAt: session.updatedAt,
           turns: session.turns,
+          contents: [
+            ...latest.contents,
+            ...session.contents.filter((content) => !latestContentIds.has(content.id)),
+          ],
         });
       }
 
@@ -192,6 +240,25 @@ export function createSessionConversation({
         const profileId = session.profileId ?? profiles?.currentProfileId;
         const profileMarkdown = profileId ? await profiles?.readMarkdown(profileId) : undefined;
         const jobContext = session.jobId ? await jobs?.readContext(session.jobId) : undefined;
+        const currentResume = session.contents.findLast((content) => content.kind === "resume");
+        const effectiveProfileMarkdown = currentResume
+          ? [profileMarkdown, "当前会话最近生成或修改的简历：", currentResume.markdown]
+              .filter(Boolean)
+              .join("\n\n")
+          : profileMarkdown;
+        const intent = detectJobSearchIntent(submittedInput);
+        let hasEffectiveJob = Boolean(jobContext);
+        const contextError = intent?.requiresProfile
+          ? missingContextMessage(Boolean(profileMarkdown), hasEffectiveJob, intent.hasInlineJd)
+          : undefined;
+        const directResponse =
+          intent?.kind === "mock-interview"
+            ? "MVP 暂不提供模拟面试。我可以改为整理该岗位的关注点、可能问题、项目准备重点和回答建议。"
+            : intent?.requiresJob
+              ? contextError
+              : !profileMarkdown && intent?.requiresProfile
+                ? contextError
+                : undefined;
         const createdAt = now().toISOString();
         assistantTurnId = createId();
         workingSession = {
@@ -217,11 +284,25 @@ export function createSessionConversation({
         };
         await sessions.save(workingSession);
 
+        if (directResponse) {
+          yield { type: "message.delta", text: directResponse };
+          workingSession = replaceTurn(
+            workingSession,
+            assistantTurnId,
+            (turn) => ({ ...turn, content: directResponse, status: "completed" }),
+            now().toISOString(),
+          );
+          await saveConversationState(workingSession);
+          reachedTerminalEvent = true;
+          yield { type: "message.completed", text: directResponse };
+          return;
+        }
+
         for await (const event of agent.run(
           {
             input: submittedInput,
             history,
-            profileMarkdown,
+            profileMarkdown: effectiveProfileMarkdown,
             jobContext,
             availableTools: availableTools(),
           },
@@ -235,6 +316,14 @@ export function createSessionConversation({
 
           if (event.type !== "message.completed" && event.type !== "error") {
             if (event.type === "tool.status" && event.status === "completed") {
+              if (
+                typeof event.presentation === "object" &&
+                event.presentation !== null &&
+                "kind" in event.presentation &&
+                event.presentation.kind === "job-created"
+              ) {
+                hasEffectiveJob = true;
+              }
               workingSession = recordCompletedToolResult(
                 workingSession,
                 assistantTurnId,
@@ -262,6 +351,21 @@ export function createSessionConversation({
               }),
               updatedAt,
             );
+            if (
+              intent?.contentKind &&
+              Boolean(profileMarkdown) &&
+              hasEffectiveJob &&
+              isCompletedContentResult(event.text)
+            ) {
+              workingSession = recordCompletedContent(
+                workingSession,
+                assistantTurnId,
+                intent.contentKind,
+                event.text,
+                updatedAt,
+                createId,
+              );
+            }
             await saveConversationState(workingSession);
             reachedTerminalEvent = true;
             yield event;

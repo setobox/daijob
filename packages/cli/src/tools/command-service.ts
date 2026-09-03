@@ -139,6 +139,35 @@ export class CommandService {
       });
     }
 
+    if (normalizedName === "/resume") {
+      const action = arguments_[0]?.toLowerCase();
+      if (action === "generate") {
+        return this.execute({
+          entryPoint: "slash",
+          sessionId: input.sessionId,
+          toolId: "resume.generate",
+          input: { mode: "auto", jobId: arguments_[1] },
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        });
+      }
+      if (action === "edit") {
+        return this.execute({
+          entryPoint: "slash",
+          sessionId: input.sessionId,
+          toolId: "resume.edit",
+          input: { instructions: arguments_.slice(1).join(" ") },
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        });
+      }
+      return Promise.resolve({
+        status: "unavailable",
+        toolCallId: this.#createId(),
+        reason: "resume 命令需要 generate 或 edit 操作。",
+        suggestion: "请执行 /resume generate 或 /resume edit。",
+        reused: false,
+      });
+    }
+
     if (normalizedName === "/delete") {
       return this.execute({
         entryPoint: "slash",
