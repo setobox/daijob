@@ -672,6 +672,82 @@ test("blocks duplicate submission while running and cancels on confirmed back", 
   }
 });
 
+test("shows and resolves an Agent tool interaction before conversation completion", async () => {
+  const interaction: PendingInteraction = {
+    id: "agent-confirm",
+    toolCallId: "agent-call",
+    kind: "confirm",
+    title: "保存结果",
+    message: "确认执行此操作吗？",
+    createdAt: timestamp,
+  };
+  const resolved: ResolveInteractionInput[] = [];
+  const conversation: SessionConversation = {
+    sessionId: "session-1",
+    async *run(_input, options): AsyncIterable<AgentEvent> {
+      yield {
+        type: "tool.status",
+        toolCallId: "agent-call",
+        status: "running",
+        message: "正在准备操作…",
+      };
+      yield { type: "interaction.requested", toolCallId: "agent-call", interaction };
+      const result = await options?.requestInteraction?.({
+        toolCallId: "agent-call",
+        interaction,
+      });
+      if (result?.status !== "completed") {
+        throw new Error("interaction did not complete");
+      }
+      yield {
+        type: "interaction.resolved",
+        toolCallId: "agent-call",
+        outcome: "completed",
+      };
+      yield {
+        type: "tool.status",
+        toolCallId: "agent-call",
+        status: "completed",
+        message: "操作已完成。",
+      };
+      yield { type: "message.delta", text: "已经继续回答。" };
+      yield { type: "message.completed", text: "已经继续回答。" };
+    },
+  };
+  const { view } = renderApp({
+    conversations: new Map([["session-1", conversation]]),
+    onResolve(input) {
+      resolved.push(input);
+      return {
+        status: "completed",
+        toolCallId: "agent-call",
+        output: {},
+        presentation: { kind: "message", message: "操作已完成。" },
+        reused: false,
+      };
+    },
+  });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "请执行", () => frame(view).includes("请执行"));
+    view.stdin.write(keys.enter);
+    await waitFor(() => frame(view).includes("确认执行此操作吗"));
+    view.stdin.write(keys.enter);
+    await waitFor(() => frame(view).includes("已经继续回答"));
+
+    expect(resolved).toEqual([
+      expect.objectContaining({
+        sessionId: "session-1",
+        interactionId: "agent-confirm",
+        value: true,
+      }),
+    ]);
+  } finally {
+    dispose(view);
+  }
+});
+
 test("scrolls a long conversation with PageUp and PageDown", async () => {
   const turns: TurnRecord[] = [];
 

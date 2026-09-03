@@ -15,6 +15,7 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@daijob/model": "workspace:*"
+    "@daijob/model": "workspace:*",
+    "zod": "catalog:"
   }
 }

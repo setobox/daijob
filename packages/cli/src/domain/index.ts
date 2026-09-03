@@ -16,6 +16,7 @@ export {
   type ConfirmInteraction,
   type FormInteraction,
   type JobRecord,
+  type InteractionRequest,
   type Manifest,
   type MultiSelectInteraction,
   type PendingInteraction,

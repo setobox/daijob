@@ -4,14 +4,22 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { z } from "zod";
 import {
   createSessionConversation,
   createSessionService,
+  sessionToModelHistory,
   type SessionConversation,
 } from "../src/sessions/index.js";
 import { createProfileService } from "../src/profiles/index.js";
 import { createJobService } from "../src/jobs/index.js";
 import { LocalDataStore } from "../src/storage/index.js";
+import {
+  createAgentTools,
+  ToolExecutor,
+  ToolRegistry,
+  type ToolDefinition,
+} from "../src/tools/index.js";
 
 interface FakeResponse {
   chunks: string[];
@@ -20,6 +28,93 @@ interface FakeResponse {
 }
 
 const timestamp = "2026-09-02T00:00:00.000Z";
+
+test("includes only completed tool results in later model history", () => {
+  const baseTurn = { createdAt: timestamp };
+  expect(
+    sessionToModelHistory({
+      id: "session-history",
+      kind: "agent",
+      title: "History",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      contents: [],
+      toolInvocations: [],
+      turns: [
+        { ...baseTurn, id: "user-1", role: "user", content: "创建", status: "completed" },
+        {
+          ...baseTurn,
+          id: "tool-1",
+          role: "tool",
+          content: "Job 已创建",
+          status: "completed",
+          toolCallId: "call-1",
+        },
+        {
+          ...baseTurn,
+          id: "tool-2",
+          role: "tool",
+          content: "不应进入上下文",
+          status: "failed",
+          toolCallId: "call-2",
+        },
+        {
+          ...baseTurn,
+          id: "assistant-1",
+          role: "assistant",
+          content: "继续回答",
+          status: "completed",
+        },
+      ],
+    }),
+  ).toEqual([
+    { role: "user", content: "创建" },
+    {
+      role: "assistant",
+      content: "[已完成的本地操作]\nJob 已创建\n\n继续回答",
+    },
+  ]);
+});
+
+test("recovers a completed interaction result that was saved after its Agent turn stopped", () => {
+  expect(
+    sessionToModelHistory({
+      id: "session-recovered-tool",
+      kind: "agent",
+      title: "History",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      contents: [],
+      turns: [],
+      toolInvocations: [
+        {
+          toolCallId: "recovered-call",
+          toolId: "job.create",
+          status: "completed",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          output: {
+            output: { jobId: "job-1" },
+            presentation: { kind: "message", message: "已恢复 Job 创建结果" },
+          },
+        },
+        {
+          toolCallId: "failed-call",
+          toolId: "job.create",
+          status: "failed",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          error: "失败",
+        },
+      ],
+    }),
+  ).toEqual([
+    {
+      role: "system",
+      content: "[已恢复的本地操作结果]\n已恢复 Job 创建结果",
+    },
+  ]);
+});
 
 function sequence<T>(values: T[]): () => T {
   let index = 0;
@@ -183,6 +278,106 @@ test("records a failed response without adding that turn to later model history"
       },
       { role: "user", content: "retry", status: "completed" },
       { role: "assistant", content: "recovered", status: "completed" },
+    ]);
+  });
+});
+
+test("preserves completed tool invocations while saving the assistant response", async () => {
+  await withTemporaryStore(async (store) => {
+    const sessions = createSessionService(store, {
+      createId: () => "session-1",
+      now: () => new Date(timestamp),
+    });
+    const session = await sessions.create({ kind: "agent", title: "Agent" });
+    const inputSchema = z.strictObject({ value: z.string() });
+    let executions = 0;
+    const definition: ToolDefinition<z.infer<typeof inputSchema>, { value: string }> = {
+      id: "test.create",
+      title: "测试创建",
+      description: "创建一条测试结果。",
+      inputSchema,
+      expose: { shell: false, slash: false, agent: true },
+      checkAvailability: () => ({ available: true }),
+      async execute(_context, input) {
+        executions += 1;
+        return input;
+      },
+      present(result) {
+        return { kind: "message", message: `已创建 ${result.value}` };
+      },
+    };
+    const registry = new ToolRegistry().register(definition);
+    const executor = new ToolExecutor(registry, sessions, { now: () => new Date(timestamp) });
+    const responses = [
+      {
+        events: [
+          {
+            type: "tool.call" as const,
+            toolCallId: "persistent-call",
+            toolName: "test__create",
+            input: { value: "结果" },
+          },
+        ],
+        text: "",
+      },
+      { events: [{ type: "text.delta" as const, text: "第一轮完成" }], text: "第一轮完成" },
+      {
+        events: [
+          {
+            type: "tool.call" as const,
+            toolCallId: "persistent-call",
+            toolName: "test__create",
+            input: { value: "结果" },
+          },
+        ],
+        text: "",
+      },
+      { events: [{ type: "text.delta" as const, text: "第二轮完成" }], text: "第二轮完成" },
+    ];
+    let responseIndex = 0;
+    const model: Model = {
+      supportsToolCalling: true,
+      stream() {
+        const response = responses[responseIndex++];
+        if (!response) {
+          throw new Error("Missing response.");
+        }
+        return {
+          textStream: (async function* empty() {})(),
+          eventStream: (async function* events() {
+            yield* response.events;
+          })(),
+          text: Promise.resolve(response.text),
+        };
+      },
+    };
+    const conversation = createSessionConversation({
+      agent: createAgent({ model }),
+      sessions,
+      sessionId: session.id,
+      availableTools: () => createAgentTools(registry, executor, session.id),
+      now: () => new Date(timestamp),
+      createId: sequence(["assistant-1", "user-1", "tool-1", "assistant-2", "user-2"]),
+    });
+
+    await collectEvents(conversation, "first");
+    await collectEvents(conversation, "second");
+
+    expect(executions).toBe(1);
+    const saved = await sessions.get(session.id);
+    expect(saved.toolInvocations).toMatchObject([
+      { toolCallId: "persistent-call", toolId: "test.create", status: "completed" },
+    ]);
+    expect(saved.turns.filter((turn) => turn.role === "assistant")).toMatchObject([
+      { content: "第一轮完成", status: "completed" },
+      { content: "第二轮完成", status: "completed" },
+    ]);
+    expect(saved.turns.filter((turn) => turn.role === "tool")).toMatchObject([
+      {
+        toolCallId: "persistent-call",
+        content: "已创建 结果",
+        status: "completed",
+      },
     ]);
   });
 });

@@ -184,5 +184,6 @@ export type ConfirmInteraction = z.infer<typeof confirmInteractionSchema>;
 export type SelectInteraction = z.infer<typeof selectInteractionSchema>;
 export type MultiSelectInteraction = z.infer<typeof multiSelectInteractionSchema>;
 export type FormInteraction = z.infer<typeof formInteractionSchema>;
-export type PendingInteraction = z.infer<typeof pendingInteractionSchema>;
+export type InteractionRequest = z.infer<typeof pendingInteractionSchema>;
+export type PendingInteraction = InteractionRequest;
 export type SessionRecord = z.infer<typeof sessionRecordSchema>;
