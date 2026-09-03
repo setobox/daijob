@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { LlmConfigError, type LlmConfig } from "./config.js";
 import type { SessionRecord } from "./domain/index.js";
+import { createContentExportService } from "./exports/index.js";
 import {
   createJobAnalyzer,
   createJobService,
@@ -118,6 +119,7 @@ export async function createApplicationRuntime(
   const profiles = options.profiles ?? createProfileService(store, { manifest });
   const jobs = options.jobs ?? createJobService(store);
   const resumes = options.resumes ?? createResumeService(store);
+  const exports = createContentExportService(store);
   const initialSession =
     (await sessions.getMostRecent()) ??
     (await sessions.create({ kind: "agent", title: "通用 Agent" }));
@@ -154,6 +156,7 @@ export async function createApplicationRuntime(
       resumes,
       ...(resumeGenerator === undefined ? {} : { generator: resumeGenerator }),
     },
+    { exports, jobs },
   );
   const executor = new ToolExecutor(registry, sessions);
   const commands = new CommandService(executor);
@@ -186,6 +189,15 @@ export async function createApplicationRuntime(
       sessions,
       sessionId,
       availableTools: () => createAgentTools(registry, executor, sessionId),
+      promptSave: ({ contentId, signal }) =>
+        executor.execute({
+          toolId: "content.export",
+          toolCallId: `save-${contentId}`,
+          entryPoint: "tui",
+          sessionId,
+          input: { mode: "latest", contentIds: [contentId] },
+          ...(signal === undefined ? {} : { signal }),
+        }),
     });
     conversations.set(sessionId, conversation);
     return conversation;

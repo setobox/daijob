@@ -67,6 +67,12 @@ const persistedResultSchema = z.strictObject({
       markdown: z.string(),
       title: z.string(),
     }),
+    z.strictObject({
+      kind: z.literal("content-exported"),
+      message: z.string(),
+      markdownPath: z.string(),
+      contentCount: z.number().int().positive(),
+    }),
   ]) satisfies z.ZodType<ToolPresentation>,
 });
 
@@ -202,12 +208,18 @@ export class ToolExecutor {
     this.#createId = options.createId ?? randomUUID;
   }
 
-  async #context(entryPoint: ToolContext["entryPoint"], sessionId: string, signal?: AbortSignal) {
+  async #context(
+    entryPoint: ToolContext["entryPoint"],
+    sessionId: string,
+    signal?: AbortSignal,
+    interactionResolved?: boolean,
+  ) {
     return {
       entryPoint,
       sessionId,
       sessionSnapshot: await this.#sessions.list(),
       sessions: this.#sessions,
+      ...(interactionResolved === undefined ? {} : { interactionResolved }),
       ...(signal === undefined ? {} : { signal }),
     } satisfies ToolContext;
   }
@@ -581,7 +593,7 @@ export class ToolExecutor {
     const originalInputIsValid = definition.inputSchema.safeParse(invocation.input).success;
     const isValidationInteraction = interaction.kind === "form" && !originalInputIsValid;
     const rawInput =
-      definition.interaction && !isValidationInteraction && interaction.kind !== "confirm"
+      definition.interaction && !isValidationInteraction
         ? definition.interaction.resolve(invocation.input, request.value, interaction)
         : interaction.kind === "form"
           ? mergeFormValue(invocation.input, request.value)
@@ -608,7 +620,12 @@ export class ToolExecutor {
       };
     }
 
-    const context = await this.#context("tui", request.sessionId, request.signal);
+    const context = await this.#context(
+      "tui",
+      request.sessionId,
+      request.signal,
+      !isValidationInteraction,
+    );
     const availability = await definition.checkAvailability(context, parsedInput.data);
     if (!availability.available) {
       return this.#unavailable(owner, invocation, availability);

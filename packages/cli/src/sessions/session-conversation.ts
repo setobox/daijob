@@ -1,4 +1,10 @@
-import type { Agent, AgentEvent, AgentRunOptions, AgentTool } from "@daijob/agent";
+import type {
+  Agent,
+  AgentEvent,
+  AgentRunOptions,
+  AgentTool,
+  AgentToolExecutionResult,
+} from "@daijob/agent";
 import type { ModelMessage } from "@daijob/model";
 import { randomUUID } from "node:crypto";
 import type { SessionContentKind, SessionRecord, TurnRecord } from "../domain/index.js";
@@ -19,6 +25,11 @@ export interface CreateSessionConversationOptions {
   profiles?: ProfileService;
   jobs?: JobService;
   availableTools?: () => readonly AgentTool[];
+  promptSave?: (input: {
+    sessionId: string;
+    contentId: string;
+    signal?: AbortSignal;
+  }) => Promise<AgentToolExecutionResult & { toolCallId: string }>;
   now?: () => Date;
   createId?: () => string;
 }
@@ -191,6 +202,7 @@ export function createSessionConversation({
   profiles,
   jobs,
   availableTools = () => [],
+  promptSave,
   now = () => new Date(),
   createId = randomUUID,
 }: CreateSessionConversationOptions): SessionConversation {
@@ -219,6 +231,7 @@ export function createSessionConversation({
       let assistantTurnId: string | undefined;
       let streamedText = "";
       let reachedTerminalEvent = false;
+      let completedToolContentId: string | undefined;
 
       async function saveConversationState(session: SessionRecord): Promise<void> {
         const latest = await sessions.get(session.id);
@@ -324,6 +337,16 @@ export function createSessionConversation({
               ) {
                 hasEffectiveJob = true;
               }
+              if (
+                typeof event.presentation === "object" &&
+                event.presentation !== null &&
+                "kind" in event.presentation &&
+                event.presentation.kind === "resume-created"
+              ) {
+                completedToolContentId = (await sessions.get(sessionId)).contents.findLast(
+                  (content) => content.kind === "resume",
+                )?.id;
+              }
               workingSession = recordCompletedToolResult(
                 workingSession,
                 assistantTurnId,
@@ -351,6 +374,7 @@ export function createSessionConversation({
               }),
               updatedAt,
             );
+            let completedContentId: string | undefined;
             if (
               intent?.contentKind &&
               Boolean(profileMarkdown) &&
@@ -365,10 +389,83 @@ export function createSessionConversation({
                 updatedAt,
                 createId,
               );
+              completedContentId = workingSession.contents.find(
+                (content) => content.sourceTurnId === assistantTurnId,
+              )?.id;
             }
             await saveConversationState(workingSession);
             reachedTerminalEvent = true;
             yield event;
+
+            const saveCandidateId = completedContentId ?? completedToolContentId;
+            if (saveCandidateId && promptSave) {
+              let saveResult: Awaited<ReturnType<NonNullable<typeof promptSave>>>;
+              try {
+                saveResult = await promptSave({
+                  sessionId,
+                  contentId: saveCandidateId,
+                  ...(options?.signal === undefined ? {} : { signal: options.signal }),
+                });
+              } catch (error) {
+                yield {
+                  type: "tool.status",
+                  toolCallId: `save-${saveCandidateId}`,
+                  status: "failed",
+                  message: `保存请求失败：${toError(error).message}`,
+                };
+                return;
+              }
+              if (saveResult.status === "interaction-required") {
+                yield {
+                  type: "interaction.requested",
+                  toolCallId: saveResult.toolCallId,
+                  interaction: saveResult.interaction,
+                };
+                if (!options?.requestInteraction) {
+                  return;
+                }
+                try {
+                  saveResult = {
+                    ...(await options.requestInteraction({
+                      toolCallId: saveResult.toolCallId,
+                      interaction: saveResult.interaction,
+                    })),
+                    toolCallId: saveResult.toolCallId,
+                  };
+                } catch {
+                  return;
+                }
+                const outcome: "completed" | "rejected" | "cancelled" | "failed" =
+                  saveResult.status === "completed" ||
+                  saveResult.status === "rejected" ||
+                  saveResult.status === "cancelled"
+                    ? saveResult.status
+                    : "failed";
+                yield {
+                  type: "interaction.resolved",
+                  toolCallId: saveResult.toolCallId,
+                  outcome,
+                };
+              }
+              if (saveResult.status === "completed") {
+                workingSession = recordCompletedToolResult(
+                  workingSession,
+                  assistantTurnId,
+                  saveResult.toolCallId,
+                  saveResult.presentation.message,
+                  now().toISOString(),
+                  createId,
+                );
+                await saveConversationState(workingSession);
+                yield {
+                  type: "tool.status",
+                  toolCallId: saveResult.toolCallId,
+                  status: "completed",
+                  message: saveResult.presentation.message,
+                  presentation: saveResult.presentation,
+                };
+              }
+            }
             return;
           }
 
