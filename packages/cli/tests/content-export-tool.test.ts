@@ -5,10 +5,11 @@ import { expect, test } from "vite-plus/test";
 import type { SessionContentBlock } from "../src/domain/index.js";
 import { createContentExportService } from "../src/exports/index.js";
 import { createJobService } from "../src/jobs/index.js";
-import { createSessionService } from "../src/sessions/index.js";
+import { createSessionConversation, createSessionService } from "../src/sessions/index.js";
 import { LocalDataStore } from "../src/storage/index.js";
 import {
   CommandService,
+  createAgentTools,
   createContentExportTool,
   ToolExecutor,
   ToolRegistry,
@@ -23,6 +24,7 @@ async function withFixture(
     executor: ToolExecutor;
     commands: CommandService;
     sessions: ReturnType<typeof createSessionService>;
+    registry: ToolRegistry;
   }) => Promise<void>,
 ): Promise<void> {
   const temporaryPath = await mkdtemp(join(tmpdir(), "daijob-export-"));
@@ -93,6 +95,7 @@ async function withFixture(
       executor,
       commands: new CommandService(executor, { createId: () => "slash-export" }),
       sessions,
+      registry,
     });
   } finally {
     await rm(temporaryPath, { force: true, recursive: true });
@@ -135,6 +138,73 @@ test("actively exporting a session requests ordered multi-selection and writes o
     expect(completed.presentation.markdownPath).toContain(
       join(rootPath, "exports", "示例科技-CLI 工程师-会话资料(1).md"),
     );
+  });
+});
+
+test("natural-language session save calls content.export and continues the Agent answer", async () => {
+  await withFixture(async ({ rootPath, sessionId, executor, sessions, registry }) => {
+    let responseIndex = 0;
+    const model: Model = {
+      supportsToolCalling: true,
+      stream() {
+        responseIndex += 1;
+        if (responseIndex === 1) {
+          return {
+            textStream: (async function* empty() {})(),
+            eventStream: (async function* toolCall() {
+              yield {
+                type: "tool.call" as const,
+                toolCallId: "natural-export",
+                toolName: "content__export",
+                input: { mode: "selection" },
+              };
+            })(),
+            text: Promise.resolve(""),
+          };
+        }
+        return {
+          textStream: (async function* empty() {})(),
+          eventStream: (async function* answer() {
+            yield { type: "text.delta" as const, text: "已按选择保存当前会话内容。" };
+          })(),
+          text: Promise.resolve("已按选择保存当前会话内容。"),
+        };
+      },
+    };
+    const conversation = createSessionConversation({
+      agent: createAgent({ model }),
+      sessions,
+      sessionId,
+      availableTools: () => createAgentTools(registry, executor, sessionId),
+    });
+    const events = [];
+    for await (const event of conversation.run("将当前会话内容保存", {
+      async requestInteraction({ interaction }) {
+        const request = interaction as {
+          id: string;
+          options: { id: string }[];
+        };
+        return executor.resolveInteraction({
+          sessionId,
+          interactionId: request.id,
+          value: request.options.map((option) => option.id),
+        });
+      },
+    })) {
+      events.push(event);
+    }
+
+    expect(events).toContainEqual({
+      type: "message.completed",
+      text: "已按选择保存当前会话内容。",
+    });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "interaction.requested",
+        toolCallId: "natural-export",
+      }),
+    );
+    expect(await readdir(join(rootPath, "exports"))).toHaveLength(1);
   });
 });
 
@@ -237,3 +307,5 @@ test("rejecting, cancelling, or exporting an empty session never creates a file"
     expect(await readdir(join(rootPath, "exports"))).toEqual([]);
   });
 });
+import { createAgent } from "@daijob/agent";
+import type { Model } from "@daijob/model";

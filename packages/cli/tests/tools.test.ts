@@ -20,6 +20,7 @@ const timestamp = "2026-09-02T00:00:00.000Z";
 interface ToolFixture {
   ownerId: string;
   sessions: SessionService;
+  store: LocalDataStore;
 }
 
 async function withToolFixture(run: (fixture: ToolFixture) => Promise<void>): Promise<void> {
@@ -36,7 +37,7 @@ async function withToolFixture(run: (fixture: ToolFixture) => Promise<void>): Pr
       createId: () => `session-${++sessionSequence}`,
     });
     const owner = await sessions.create({ kind: "agent", title: "Owner" });
-    await run({ ownerId: owner.id, sessions });
+    await run({ ownerId: owner.id, sessions, store });
   } finally {
     await rm(temporaryPath, { force: true, recursive: true });
   }
@@ -346,6 +347,105 @@ test("reuses a completed agent.start call instead of creating another session", 
     expect(first).toMatchObject({ status: "completed", reused: false });
     expect(second).toMatchObject({ status: "completed", reused: true });
     expect(await sessions.list()).toHaveLength(2);
+  });
+});
+
+test("selects a Profile before starting Agent and includes current context in help", async () => {
+  await withToolFixture(async ({ ownerId, sessions, store }) => {
+    const profiles = createProfileService(store, {
+      manifest: await store.readManifest(),
+      now: () => new Date(timestamp),
+      createId: () => "profile-agent",
+    });
+    const created = await profiles.create(confirmedProfileDraft);
+    const selectableProfiles = {
+      ...profiles,
+      get currentProfileId() {
+        return undefined;
+      },
+    };
+    const registry = createBuiltinToolRegistry({
+      profiles: selectableProfiles,
+      extractor: {
+        async extract() {
+          throw new Error("unused");
+        },
+      },
+      async readTemplate() {
+        return "unused";
+      },
+    });
+    const executor = new ToolExecutor(registry, sessions, { now: () => new Date(timestamp) });
+    const pending = await executor.execute({
+      toolId: "agent.start",
+      toolCallId: "agent-with-profile",
+      entryPoint: "slash",
+      sessionId: ownerId,
+      input: { title: "求职 Agent" },
+    });
+    expect(pending).toMatchObject({
+      status: "interaction-required",
+      interaction: {
+        kind: "select",
+        options: [{ id: created.profile.id, label: "张三 / TypeScript 工程师" }],
+      },
+    });
+    if (pending.status !== "interaction-required") {
+      throw new Error("Expected Profile selection.");
+    }
+    const completed = await executor.resolveInteraction({
+      sessionId: ownerId,
+      interactionId: pending.interaction.id,
+      value: created.profile.id,
+    });
+    expect(completed).toMatchObject({
+      status: "completed",
+      presentation: {
+        kind: "session-opened",
+        session: {
+          title: "求职 Agent",
+          profileId: "profile-agent",
+          turns: [{ role: "assistant", content: expect.stringContaining("你想") }],
+        },
+      },
+    });
+    const refreshPending = await executor.execute({
+      toolId: "profile.refresh",
+      toolCallId: "refresh-with-profile-selection",
+      entryPoint: "slash",
+      sessionId: ownerId,
+      input: {},
+    });
+    expect(refreshPending).toMatchObject({
+      status: "interaction-required",
+      interaction: { kind: "select", options: [{ id: "profile-agent" }] },
+    });
+    if (refreshPending.status !== "interaction-required") {
+      throw new Error("Expected Profile refresh selection.");
+    }
+    expect(
+      await executor.resolveInteraction({
+        sessionId: ownerId,
+        interactionId: refreshPending.interaction.id,
+        value: "profile-agent",
+      }),
+    ).toMatchObject({ status: "completed", presentation: { kind: "profile-refreshed" } });
+    if (completed.status !== "completed" || completed.presentation.kind !== "session-opened") {
+      throw new Error("Expected Agent session.");
+    }
+    const help = await executor.execute({
+      toolId: "help",
+      toolCallId: "help-context",
+      entryPoint: "slash",
+      sessionId: completed.presentation.session.id,
+      input: {},
+    });
+    expect(help).toMatchObject({
+      status: "completed",
+      presentation: {
+        message: expect.stringMatching(/Profile：profile-agent[\s\S]*Job：未选择[\s\S]*Ctrl\+C/),
+      },
+    });
   });
 });
 

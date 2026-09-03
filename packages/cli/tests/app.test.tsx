@@ -292,6 +292,63 @@ test("routes slash commands through the command callback instead of the Agent", 
   }
 });
 
+test("completes slash commands with Tab without leaving the input", async () => {
+  const { view } = renderApp();
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "/exp", () => frame(view).includes("/exp"));
+    await writeAndWait(view, keys.tab, () => frame(view).includes("/export"));
+    expect(frame(view)).toContain("›");
+    expect(frame(view)).toContain("/export");
+    expect(frame(view)).toContain("PageUp/PageDown 滚动");
+  } finally {
+    dispose(view);
+  }
+});
+
+test("shows the complete slash help text in the TUI", async () => {
+  const helpMessage = [
+    "当前上下文：",
+    "Profile：张三 / CLI 工程师",
+    "Job：示例公司 / 平台工程师",
+    "",
+    "可用命令：",
+    "/help — 查看帮助",
+    "/list — 返回会话列表",
+    "/add [简历路径] — 导入个人信息",
+    "/refresh — 刷新个人信息",
+    "/job [JD] — 创建 Job",
+    "/agent — 创建 Agent 会话",
+    "/resume generate|edit — 生成或修改简历",
+    "/export [文件名] — 导出内容",
+    "/delete [会话 ID] — 删除会话",
+    "",
+    "快捷键：↑↓ 选择，Enter/→ 确认，← 返回，Space 多选，PageUp/PageDown 滚动。",
+    "Esc、Ctrl+C、Ctrl+X 均需在两秒内按两次。",
+  ].join("\n");
+  const { view } = renderApp({
+    viewport: { columns: 90, rows: 24 },
+    onSlash: async () => ({
+      status: "completed",
+      toolCallId: "help-call",
+      output: { message: helpMessage },
+      presentation: { kind: "message", message: helpMessage },
+      reused: false,
+    }),
+  });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "/help", () => frame(view).includes("/help"));
+    view.stdin.write(keys.enter);
+    await waitFor(() => frame(view).includes("当前上下文"));
+    expect(frame(view)).toContain("/help — 查看帮助");
+    expect(frame(view)).toContain("Esc、Ctrl+C、Ctrl+X 均需在两秒内按两次");
+  } finally {
+    dispose(view);
+  }
+});
+
 test("uses Space and Enter to export selected current-session content", async () => {
   const resolved: ResolveInteractionInput[] = [];
   const { view, calls } = renderApp({
@@ -649,6 +706,34 @@ test("requires two Ctrl+X presses for the same session target", async () => {
   }
 });
 
+test("does not treat Ctrl+X as approval on a non-delete confirmation", async () => {
+  const interaction: PendingInteraction = {
+    id: "save-confirm",
+    toolCallId: "save-call",
+    kind: "confirm",
+    title: "保存沟通话术",
+    message: "需要保存吗？",
+    createdAt: timestamp,
+  };
+  const resolved: ResolveInteractionInput[] = [];
+  const { view } = renderApp({
+    sessions: [createSession("session-1", "Owner", { pendingInteraction: interaction })],
+    onResolve(input) {
+      resolved.push(input);
+    },
+  });
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("保存沟通话术"));
+    view.stdin.write(keys.ctrlX);
+    view.stdin.write(keys.ctrlX);
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    expect(resolved).toEqual([]);
+    expect(frame(view)).toContain("需要保存吗");
+  } finally {
+    dispose(view);
+  }
+});
+
 test("expires a pending destructive confirmation", async () => {
   const deleted: string[] = [];
   const { view } = renderApp({
@@ -910,6 +995,38 @@ test("scrolls a long conversation with PageUp and PageDown", async () => {
   }
 });
 
+test("scrolls within one long assistant reply by rendered lines", async () => {
+  const response = [
+    "start-marker",
+    ...Array.from({ length: 16 }, (_, index) => `middle-${index + 1}`),
+    "end-marker",
+  ].join("\n");
+  const session = createSession("session-1", "Long reply", {
+    turns: [
+      {
+        id: "assistant-long",
+        role: "assistant",
+        content: response,
+        status: "completed",
+        createdAt: timestamp,
+      },
+    ],
+  });
+  const { view } = renderApp({
+    sessions: [session],
+    viewport: { columns: 50, rows: 20 },
+  });
+
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("end-marker"));
+    expect(frame(view)).not.toContain("start-marker");
+    await writeAndWait(view, keys.pageUp, () => frame(view).includes("start-marker"));
+    expect(frame(view)).not.toContain("end-marker");
+  } finally {
+    dispose(view);
+  }
+});
+
 test("renders useful compact output without an interactive terminal", () => {
   const session = createSession("session-1", "窄终端会话");
   const props: AppProps = {
@@ -943,6 +1060,72 @@ test("renders useful compact output without an interactive terminal", () => {
   expect(output).toContain("窄终端会话");
   expect(output).toContain("↑↓ 选择 · Enter 打开 · Tab 输入");
   expect(output).toContain("Ctrl+C 两次退出");
+});
+
+test("adapts the active TUI when the viewport becomes narrow", async () => {
+  const { view, props } = renderApp({ viewport: { columns: 90, rows: 24 } });
+  try {
+    expect(frame(view)).toContain("Enter/→ 打开");
+    view.rerender(<App {...props} viewport={{ columns: 40, rows: 16 }} />);
+    await waitFor(() => frame(view).includes("↑↓ 选择 · Enter 打开 · Tab 输入"));
+    expect(frame(view)).toContain("Profile：未选择 Profile");
+  } finally {
+    dispose(view);
+  }
+});
+
+test("shows the active Profile and a persisted Agent welcome message", async () => {
+  const profileSession: SessionRecord = {
+    ...createSession("profile-session", "张三 / TypeScript 工程师"),
+    kind: "profile",
+    profileId: "profile-1",
+  };
+  const agentSession: SessionRecord = {
+    ...createSession("agent-session", "求职 Agent", {
+      turns: [
+        {
+          id: "welcome-1",
+          role: "assistant",
+          content: "已选择个人信息。你想完成什么？",
+          status: "completed",
+          createdAt: timestamp,
+        },
+      ],
+    }),
+    profileId: "profile-1",
+  };
+  const { view } = renderApp({
+    sessions: [agentSession, profileSession],
+    initialSessionId: agentSession.id,
+  });
+  try {
+    expect(frame(view)).toContain("Profile：张三 / TypeScript 工程师");
+    await writeAndWait(view, keys.enter, () => frame(view).includes("你想完成什么"));
+    expect(frame(view)).not.toContain("你：");
+  } finally {
+    dispose(view);
+  }
+});
+
+test("adds a recovery suggestion when the model conversation fails", async () => {
+  const conversation: SessionConversation = {
+    sessionId: "session-1",
+    async *run(): AsyncIterable<AgentEvent> {
+      yield { type: "error", error: new Error("ECONNREFUSED") };
+    },
+  };
+  const { view } = renderApp({
+    conversations: new Map([["session-1", conversation]]),
+  });
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "hello", () => frame(view).includes("hello"));
+    view.stdin.write(keys.enter);
+    await waitFor(() => frame(view).includes("检查模型服务地址、鉴权和网络连接"));
+    expect(frame(view)).toContain("ECONNREFUSED");
+  } finally {
+    dispose(view);
+  }
 });
 
 test("uses textual selection labels in screen reader mode", () => {
