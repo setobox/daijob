@@ -178,6 +178,25 @@ export function createJobTool(
           ],
         };
         await context.sessions.save(session);
+        if (context.entryPoint === "agent") {
+          const owner = await context.sessions.get(context.sessionId);
+          await context.sessions.save({
+            ...owner,
+            profileId,
+            jobId: created.job.id,
+            updatedAt: createdAt,
+            contents: [
+              ...owner.contents,
+              {
+                id: `jd-${created.job.id}`,
+                kind: "jd",
+                title: `${created.job.company} / ${created.job.role} JD`,
+                markdown: created.jdMarkdown,
+                createdAt,
+              },
+            ],
+          });
+        }
       } catch (error) {
         if (session) {
           await removeCreatedSession(context, session.id);

@@ -168,6 +168,19 @@ export class CommandService {
       });
     }
 
+    if (normalizedName === "/export") {
+      return this.execute({
+        entryPoint: "slash",
+        sessionId: input.sessionId,
+        toolId: "content.export",
+        input: {
+          mode: "selection",
+          fileName: arguments_.join(" ") || undefined,
+        },
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+    }
+
     if (normalizedName === "/delete") {
       return this.execute({
         entryPoint: "slash",

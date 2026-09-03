@@ -10,6 +10,7 @@ type DaijobSubcommands = {
     | "refresh"
     | "job"
     | "resume"
+    | "export"
     | "delete"]: SubCommandsDef[string];
 };
 

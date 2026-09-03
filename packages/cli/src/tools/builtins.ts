@@ -5,6 +5,10 @@ import type { ToolDefinition } from "./types.js";
 import { createProfileTools, type ProfileToolDependencies } from "./profile-tools.js";
 import { createJobTool, type JobToolDependencies } from "./job-tools.js";
 import { createResumeTools, type ResumeToolDependencies } from "./resume-tools.js";
+import {
+  createContentExportTool,
+  type ContentExportToolDependencies,
+} from "./content-export-tool.js";
 
 const emptyInputSchema = z.strictObject({});
 const agentStartInputSchema = z.strictObject({
@@ -32,6 +36,7 @@ const helpTool: ToolDefinition<z.infer<typeof emptyInputSchema>, { message: stri
         "/refresh [Profile ID] — 刷新个人信息 Markdown",
         "/job <JD 文件或文本> — 创建 Job 会话",
         "/resume generate|edit — 生成或修改 Markdown 简历",
+        "/export [文件名] — 选择并导出当前会话完成内容",
         "/delete [会话 ID] — 删除会话（必须确认）",
       ].join("\n"),
     };
@@ -134,6 +139,7 @@ export function createBuiltinToolRegistry(
   profileDependencies?: ProfileToolDependencies,
   jobDependencies?: JobToolDependencies,
   resumeDependencies?: ResumeToolDependencies,
+  contentExportDependencies?: ContentExportToolDependencies,
 ): ToolRegistry {
   const registry = new ToolRegistry()
     .register(helpTool)
@@ -150,6 +156,9 @@ export function createBuiltinToolRegistry(
   if (resumeDependencies) {
     const [generateResume, editResume] = createResumeTools(resumeDependencies);
     registry.register(generateResume).register(editResume);
+  }
+  if (contentExportDependencies) {
+    registry.register(createContentExportTool(contentExportDependencies));
   }
   return registry;
 }

@@ -20,6 +20,7 @@ test("runs only the selected subcommand and reserves TUI for the default path", 
     refresh: command("refresh"),
     job: command("job"),
     resume: command("resume"),
+    export: command("export"),
     delete: command("delete"),
   });
 

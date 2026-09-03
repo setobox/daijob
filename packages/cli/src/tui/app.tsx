@@ -559,6 +559,8 @@ export function App({
     submittedInput: string,
     controller: AbortController,
   ) {
+    let completedText: string | undefined;
+    let completionNotice: NoticeState | undefined;
     try {
       for await (const event of getConversation(sessionId).run(submittedInput, {
         signal: controller.signal,
@@ -604,13 +606,8 @@ export function App({
         }
 
         if (event.type === "message.completed") {
-          dispatch({
-            type: "message.completed",
-            sessionId,
-            turnId,
-            text: event.text,
-          });
-          return;
+          completedText = event.text;
+          continue;
         }
 
         if (event.type === "tool.status") {
@@ -637,6 +634,27 @@ export function App({
               text: event.message,
             },
           });
+          if (
+            event.status === "completed" &&
+            typeof event.presentation === "object" &&
+            event.presentation !== null &&
+            "kind" in event.presentation &&
+            event.presentation.kind === "content-exported"
+          ) {
+            completionNotice = { tone: "success", text: event.message };
+          }
+          continue;
+        }
+
+        if (
+          event.type === "interaction.resolved" &&
+          event.toolCallId.startsWith("save-") &&
+          (event.outcome === "rejected" || event.outcome === "cancelled")
+        ) {
+          completionNotice = {
+            tone: "warning",
+            text: event.outcome === "rejected" ? "已暂不保存。" : "已取消保存。",
+          };
           continue;
         }
 
@@ -652,6 +670,13 @@ export function App({
           ...(controller.signal.aborted ? {} : { error: event.error.message }),
         });
         return;
+      }
+
+      if (completedText !== undefined) {
+        dispatch({ type: "message.completed", sessionId, turnId, text: completedText });
+        if (completionNotice) {
+          dispatch({ type: "notice.set", notice: completionNotice });
+        }
       }
     } catch (error) {
       dispatch({
@@ -714,7 +739,9 @@ export function App({
               ? "正在分析 JD…"
               : submittedInput.startsWith("/resume")
                 ? "正在准备简历…"
-                : "正在执行命令…",
+                : submittedInput.startsWith("/export")
+                  ? "正在准备导出…"
+                  : "正在执行命令…",
           returnPage,
         },
       });
@@ -941,6 +968,15 @@ export function App({
             tone: "success",
             text: `简历已生成：${presentation.markdownPath}`,
           },
+        });
+        return;
+      }
+
+      if (presentation.kind === "content-exported") {
+        dispatch({ type: "page.set", page: returnPage });
+        dispatch({
+          type: "notice.set",
+          notice: { tone: "success", text: `已保存至 ${presentation.markdownPath}` },
         });
         return;
       }
