@@ -22,7 +22,9 @@ function printToolResult(result: ToolExecutionResult): void {
         ? result.interaction.title === "确认个人信息"
           ? "检查或修改后重新执行 add --confirm，并附加上面的 --tool-call-id；修改时可使用 --name、--role 和 --markdown。"
           : "补充缺少的参数后重新执行命令，并附加上面的 --tool-call-id。"
-        : "确认后请重新执行命令，并附加 --confirm 与上面的 --tool-call-id。";
+        : result.interaction.kind === "select"
+          ? "请在 TUI 中选择，或根据上面的 ID 使用相应 --profile、--job 或 --file 参数重新执行命令。"
+          : "确认后请重新执行命令，并附加 --confirm 与上面的 --tool-call-id。";
     const formDetails =
       result.interaction.kind === "form"
         ? result.interaction.fields.flatMap((field) => [
@@ -31,10 +33,19 @@ function printToolResult(result: ToolExecutionResult): void {
             field.initialValue ?? "",
           ])
         : [];
+    const selectionDetails =
+      result.interaction.kind === "select"
+        ? result.interaction.options.flatMap((option) => [
+            "",
+            `${option.label}：${option.id}`,
+            ...(option.description ? [option.description] : []),
+          ])
+        : [];
     process.stdout.write(
       [
         result.interaction.message,
         ...formDetails,
+        ...selectionDetails,
         "",
         `toolCallId: ${result.toolCallId}`,
         nextStep,
@@ -196,6 +207,48 @@ const jobCommand = defineCommand({
   },
 });
 
+const resumeCommand = defineCommand({
+  meta: { name: "resume", description: "生成或修改 Markdown 简历" },
+  args: {
+    action: {
+      type: "positional",
+      description: "generate 或 edit",
+      required: true,
+    },
+    file: { type: "string", description: "要修改的 .daijob/resumes 内文件名" },
+    instructions: { type: "string", description: "简历修改要求" },
+    profile: { type: "string", description: "使用指定的 Profile ID" },
+    job: { type: "string", description: "使用指定的 Job ID" },
+    general: { type: "boolean", description: "生成通用简历", default: false },
+    "tool-call-id": { type: "string", description: "待处理交互返回的 toolCallId" },
+  },
+  run: ({ args }) => {
+    const action = String(args.action).toLowerCase();
+    if (action !== "generate" && action !== "edit") {
+      throw new Error("resume 仅支持 generate 或 edit。");
+    }
+    return executeShellTool({
+      toolId: action === "generate" ? "resume.generate" : "resume.edit",
+      toolInput:
+        action === "generate"
+          ? {
+              mode: args.general ? "general" : "auto",
+              profileId: args.profile,
+              jobId: args.job,
+            }
+          : {
+              resumeFile: args.file,
+              instructions: args.instructions,
+              profileId: args.profile,
+              jobId: args.job,
+            },
+      approved: Boolean(args["tool-call-id"]),
+      requiresLlm: true,
+      ...(args["tool-call-id"] === undefined ? {} : { toolCallId: args["tool-call-id"] }),
+    });
+  },
+});
+
 const deleteCommand = defineCommand({
   meta: { name: "delete", description: "删除一条会话（必须确认）" },
   args: {
@@ -271,6 +324,7 @@ const main = createRootCommand({
   add: addCommand,
   refresh: refreshCommand,
   job: jobCommand,
+  resume: resumeCommand,
   delete: deleteCommand,
 });
 

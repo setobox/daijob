@@ -5,4 +5,5 @@ export * from "./executor.js";
 export * from "./profile-tools.js";
 export * from "./job-tools.js";
 export * from "./registry.js";
+export * from "./resume-tools.js";
 export * from "./types.js";

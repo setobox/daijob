@@ -11,3 +11,10 @@ export {
   type SessionService,
   type SessionServiceOptions,
 } from "./session-service.js";
+export {
+  contentTitle,
+  detectJobSearchIntent,
+  isCompletedContentResult,
+  type JobSearchIntent,
+  type JobSearchIntentKind,
+} from "./content-intent.js";
