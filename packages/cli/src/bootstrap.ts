@@ -30,6 +30,7 @@ import {
 import { discoverDataRoots, LocalDataStore } from "./storage/index.js";
 import {
   CommandService,
+  createAgentTools,
   createBuiltinToolRegistry,
   ToolExecutor,
   type ExecuteCommandInput,
@@ -163,6 +164,7 @@ export async function createApplicationRuntime(
       jobs,
       sessions,
       sessionId,
+      availableTools: () => createAgentTools(registry, executor, sessionId),
     });
     conversations.set(sessionId, conversation);
     return conversation;

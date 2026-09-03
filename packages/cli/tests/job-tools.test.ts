@@ -1,4 +1,6 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createAgent } from "@daijob/agent";
+import type { Model } from "@daijob/model";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -9,9 +11,14 @@ import {
   type ProfileService,
 } from "../src/profiles/index.js";
 import { createResumeDocumentExtractor } from "../src/profiles/index.js";
-import { createSessionService } from "../src/sessions/index.js";
+import { createSessionConversation, createSessionService } from "../src/sessions/index.js";
 import { LocalDataStore } from "../src/storage/index.js";
-import { CommandService, createBuiltinToolRegistry, ToolExecutor } from "../src/tools/index.js";
+import {
+  CommandService,
+  createAgentTools,
+  createBuiltinToolRegistry,
+  ToolExecutor,
+} from "../src/tools/index.js";
 
 const timestamp = "2026-09-02T00:00:00.000Z";
 const profileDraft: ProfileDraft = {
@@ -176,6 +183,119 @@ test("creates one idempotent Job, JD content block, and default summary", async 
       status: "completed",
       presentation: { kind: "job-created", job: { id: "job-2" } },
     });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("turns a natural-language JD request into job.create and continues the answer", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "daijob-agent-job-"));
+  const store = new LocalDataStore(join(directory, ".daijob"), {
+    now: () => new Date(timestamp),
+  });
+  try {
+    const manifest = await store.initialize();
+    const profiles = createProfileService(store, {
+      manifest,
+      now: () => new Date(timestamp),
+      createId: () => "profile-1",
+    });
+    await profiles.create(profileDraft);
+    let sessionIndex = 0;
+    const sessions = createSessionService(store, {
+      now: () => new Date(timestamp),
+      createId: () => `session-${++sessionIndex}`,
+    });
+    const owner = await sessions.create({ kind: "agent", title: "Owner" });
+    const jobs = createJobService(store, {
+      now: () => new Date(timestamp),
+      createId: () => "job-1",
+    });
+    const registry = createBuiltinToolRegistry(undefined, {
+      profiles,
+      jobs,
+      sourceReader: {
+        async read(value) {
+          return { kind: "text", text: value };
+        },
+      },
+      analyzer: {
+        async analyze() {
+          return analysis;
+        },
+      },
+      now: () => new Date(timestamp),
+      createId: (() => {
+        let index = 0;
+        return () => `job-content-${++index}`;
+      })(),
+    });
+    const executor = new ToolExecutor(registry, sessions, { now: () => new Date(timestamp) });
+    const modelRequests: Parameters<Model["stream"]>[0][] = [];
+    let responseIndex = 0;
+    const model: Model = {
+      supportsToolCalling: true,
+      stream(request) {
+        modelRequests.push(request);
+        responseIndex += 1;
+        if (responseIndex === 1) {
+          return {
+            textStream: (async function* empty() {})(),
+            eventStream: (async function* callJob() {
+              yield {
+                type: "tool.call" as const,
+                toolCallId: "natural-job-call",
+                toolName: "job__create",
+                input: { jd: "示例科技招聘 TypeScript 工程师" },
+              };
+            })(),
+            text: Promise.resolve(""),
+          };
+        }
+        return {
+          textStream: (async function* empty() {})(),
+          eventStream: (async function* answer() {
+            yield {
+              type: "text.delta" as const,
+              text: "已创建 Job。你可以这样向 HR 发起沟通。",
+            };
+          })(),
+          text: Promise.resolve("已创建 Job。你可以这样向 HR 发起沟通。"),
+        };
+      },
+    };
+    let turnIndex = 0;
+    const conversation = createSessionConversation({
+      agent: createAgent({ model }),
+      sessions,
+      profiles,
+      jobs,
+      sessionId: owner.id,
+      availableTools: () => createAgentTools(registry, executor, owner.id),
+      now: () => new Date(timestamp),
+      createId: () => `turn-${++turnIndex}`,
+    });
+    const events = [];
+
+    for await (const event of conversation.run(
+      "这家 JD 如下，怎么发起沟通：示例科技招聘 TypeScript 工程师",
+    )) {
+      events.push(event);
+    }
+
+    expect(await jobs.list()).toHaveLength(1);
+    expect(events).toContainEqual({
+      type: "message.completed",
+      text: "已创建 Job。你可以这样向 HR 发起沟通。",
+    });
+    expect(modelRequests).toHaveLength(2);
+    expect(modelRequests[1]?.messages.at(-1)).toMatchObject({
+      role: "tool",
+      content: [expect.objectContaining({ toolCallId: "natural-job-call" })],
+    });
+    expect((await sessions.get(owner.id)).toolInvocations).toMatchObject([
+      { toolCallId: "natural-job-call", toolId: "job.create", status: "completed" },
+    ]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

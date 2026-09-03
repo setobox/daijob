@@ -10,8 +10,13 @@ import {
   useWindowSize,
   type DOMElement,
 } from "ink";
+import type { AgentToolExecutionResult } from "@daijob/agent";
 import { useEffect, useReducer, useRef } from "react";
-import type { SessionRecord } from "../domain/index.js";
+import {
+  pendingInteractionSchema,
+  sessionRecordSchema,
+  type SessionRecord,
+} from "../domain/index.js";
 import type { SessionConversation } from "../sessions/index.js";
 import type {
   ExecuteCommandInput,
@@ -57,6 +62,13 @@ export interface AppProps {
     columns: number;
     rows: number;
   };
+}
+
+interface PendingAgentInteraction {
+  sessionId: string;
+  interactionId: string;
+  resolve(result: AgentToolExecutionResult): void;
+  reject(error: unknown): void;
 }
 
 interface InputFieldProps {
@@ -437,6 +449,7 @@ export function App({
     createInitialAppState(initialSessions, initialSessionId),
   );
   const activeRequest = useRef<AbortController | undefined>(undefined);
+  const pendingAgentInteraction = useRef<PendingAgentInteraction | undefined>(undefined);
   const nextTurnId = useRef(0);
   const inputActive =
     !state.isRunning &&
@@ -447,6 +460,10 @@ export function App({
   useEffect(
     () => () => {
       activeRequest.current?.abort();
+      pendingAgentInteraction.current?.reject(
+        activeRequest.current?.signal.reason ?? new Error("请求已取消。"),
+      );
+      pendingAgentInteraction.current = undefined;
     },
     [],
   );
@@ -545,6 +562,36 @@ export function App({
     try {
       for await (const event of getConversation(sessionId).run(submittedInput, {
         signal: controller.signal,
+        requestInteraction: ({ interaction }) => {
+          const parsedInteraction = pendingInteractionSchema.safeParse(interaction);
+          if (!parsedInteraction.success) {
+            return Promise.reject(new Error("模型工具返回了无法识别的交互请求。"));
+          }
+          if (pendingAgentInteraction.current) {
+            return Promise.reject(new Error("当前已有待处理的 Agent 交互。"));
+          }
+
+          const returnPage: ConversationPage = {
+            kind: "conversation",
+            sessionId,
+            focus: "input",
+            scrollOffset: 0,
+          };
+          dispatch({
+            type: "interaction.requested",
+            sessionId,
+            interaction: parsedInteraction.data,
+            returnPage,
+          });
+          return new Promise<AgentToolExecutionResult>((resolve, reject) => {
+            pendingAgentInteraction.current = {
+              sessionId,
+              interactionId: parsedInteraction.data.id,
+              resolve,
+              reject,
+            };
+          });
+        },
       })) {
         if (event.type === "message.delta") {
           dispatch({
@@ -564,6 +611,37 @@ export function App({
             text: event.text,
           });
           return;
+        }
+
+        if (event.type === "tool.status") {
+          if (
+            event.status === "completed" &&
+            typeof event.presentation === "object" &&
+            event.presentation !== null &&
+            "session" in event.presentation
+          ) {
+            const session = sessionRecordSchema.safeParse(event.presentation.session);
+            if (session.success) {
+              dispatch({ type: "session.registered", session: session.data });
+            }
+          }
+          dispatch({
+            type: "notice.set",
+            notice: {
+              tone:
+                event.status === "completed"
+                  ? "success"
+                  : event.status === "failed"
+                    ? "error"
+                    : "info",
+              text: event.message,
+            },
+          });
+          continue;
+        }
+
+        if (event.type !== "error") {
+          continue;
         }
 
         dispatch({
@@ -698,6 +776,14 @@ export function App({
     exit();
   }
 
+  function abortActiveRequest() {
+    activeRequest.current?.abort();
+    pendingAgentInteraction.current?.reject(
+      activeRequest.current?.signal.reason ?? new Error("请求已取消。"),
+    );
+    pendingAgentInteraction.current = undefined;
+  }
+
   function handleEscape() {
     const target =
       state.page.kind === "conversation"
@@ -712,7 +798,7 @@ export function App({
       target,
       state.page.kind === "home" ? "再次按 Esc 退出 daijob。" : "再次按 Esc 返回上一级。",
       () => {
-        activeRequest.current?.abort();
+        abortActiveRequest();
         returnFromPage();
       },
     );
@@ -720,7 +806,7 @@ export function App({
 
   function handleExit() {
     requestGuard("exit", undefined, "再次按 Ctrl+C 退出 daijob。", () => {
-      activeRequest.current?.abort();
+      abortActiveRequest();
       onExit?.();
       exit();
     });
@@ -901,9 +987,37 @@ export function App({
           sessionId: page.sessionId,
           interactionId: page.interaction.id,
         });
+        const pending = pendingAgentInteraction.current;
+        if (
+          pending?.sessionId === page.sessionId &&
+          pending.interactionId === page.interaction.id
+        ) {
+          pendingAgentInteraction.current = undefined;
+          if (result.status === "completed") {
+            if (
+              result.presentation.kind === "session-opened" ||
+              result.presentation.kind === "profile-created" ||
+              result.presentation.kind === "job-created"
+            ) {
+              dispatch({ type: "session.registered", session: result.presentation.session });
+            }
+          }
+          pending.resolve(result);
+          return;
+        }
         applyToolResult(result, page.returnPage, page.sessionId);
       })
-      .catch((error: unknown) => showToolError(error, page.returnPage));
+      .catch((error: unknown) => {
+        const pending = pendingAgentInteraction.current;
+        if (
+          pending?.sessionId === page.sessionId &&
+          pending.interactionId === page.interaction.id
+        ) {
+          pendingAgentInteraction.current = undefined;
+          pending.reject(error);
+        }
+        showToolError(error, page.returnPage);
+      });
   }
 
   function submitOverlay() {
