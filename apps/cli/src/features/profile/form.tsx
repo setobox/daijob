@@ -15,6 +15,7 @@ export function ProfileForm({
   rows,
   onSave,
   onClose,
+  active = true,
 }: {
   type: ProfileContent["type"];
   fact?: ConfirmedFact;
@@ -22,6 +23,7 @@ export function ProfileForm({
   rows: number;
   onSave: (content: ProfileContent) => void;
   onClose: () => void;
+  active?: boolean;
 }) {
   const fields = formFields[type];
   const [values, setValues] = useState<Record<string, Editor>>(() =>
@@ -126,7 +128,7 @@ export function ProfileForm({
         setViewportTop(undefined);
       }
     },
-    columns >= 24 && rows >= 12,
+    active && columns >= 24 && rows >= 12,
     (event) => {
       if (event.kind === "wheel") {
         if (field && field !== "field" && contains(panel, event.x, event.y)) {
@@ -188,7 +190,7 @@ export function ProfileForm({
             rows={inputRect.height}
             left={inputRect.x}
             top={inputRect.y}
-            active={Boolean(field)}
+            active={active && Boolean(field)}
             {...(viewportTop === undefined ? {} : { viewportTop })}
           />
         )}

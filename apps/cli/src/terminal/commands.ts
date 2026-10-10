@@ -1,4 +1,9 @@
 export const commands = [
+  { id: "chat", label: "通用对话" },
+  { id: "me", label: "资料" },
+  { id: "jobs", label: "岗位（待实现）" },
+  { id: "resume", label: "简历（待实现）" },
+  { id: "settings", label: "设置" },
   { id: "personal", label: "新增基本信息" },
   { id: "employment", label: "新增任职" },
   { id: "project", label: "新增项目实践" },

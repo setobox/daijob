@@ -1,58 +1,35 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { Box, Text, useApp, useWindowSize } from "ink";
 import type { ProfileStore } from "../features/profile/store.ts";
 import type { ConfirmedFact, ProfileContent } from "../features/profile/contracts.ts";
 import { describeContent, factTitle, labels } from "../features/profile/forms.ts";
 import { ProfileForm } from "../features/profile/form.tsx";
 import { advanceDemo, cancelDemo, createDemo, type Demo } from "../features/tasks/demo.ts";
-import { commands, matchingCommands, nextRegion, type CommandId, type Region } from "./commands.ts";
+import { commands, matchingCommands, type CommandId } from "./commands.ts";
 import { editor, editorView, editKey, insertText, layoutText, plainText } from "./editor.ts";
 import { EditorView } from "./editor-view.tsx";
 import { TerminalInput, useTerminalInput } from "./input.tsx";
-import { adjacentRegion, emptyHistory, navigateInput, recordInput } from "./navigation.ts";
-import { contains, workspaceLayout, type Rect } from "./layout.ts";
-import type { MouseEvent, MouseSource } from "./mouse.ts";
+import { emptyHistory, navigateInput, recordInput } from "./navigation.ts";
+import { clamp, contains, fit, linkPositions, workspaceLayout } from "./layout.ts";
+import { Lines, Links, palette, type Line, type Theme } from "./surface.tsx";
+import type { MouseSource } from "./mouse.ts";
 
-type Overlay =
-  | { kind: "commands" }
-  | { kind: "help" }
-  | { kind: "form"; type: ProfileContent["type"]; fact?: ConfirmedFact };
-const statusLabels: Record<string, string> = {
-  queued: "等待",
-  running: "进行中",
-  succeeded: "完成",
-  cancelled: "已取消",
-};
-const regionLabels: Record<Region, string> = { list: "列表", detail: "详情", input: "输入" };
-const clamp = (value: number, max: number) => Math.max(0, Math.min(Math.max(0, max), value));
-
-function Panel({
-  rect,
-  active,
-  title,
-  children,
-}: {
-  rect: Rect;
-  active: boolean;
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <Box
-      width={rect.width}
-      height={rect.height}
-      flexDirection="column"
-      borderStyle="single"
-      borderColor={active ? "cyan" : "gray"}
-    >
-      <Text bold={active} wrap="truncate">
-        {active ? "▶ 当前 · " : ""}
-        {title}
-      </Text>
-      {children}
-    </Box>
-  );
-}
+type Page = "chat" | "me" | "jobs" | "resume" | "settings";
+type Focus = "navigation" | "content" | "input";
+type Form = { type: ProfileContent["type"]; fact?: ConfirmedFact };
+const navigation = [
+  { id: "chat", label: "对话" },
+  { id: "me", label: "资料" },
+  { id: "jobs", label: "岗位" },
+  { id: "resume", label: "简历" },
+  { id: "settings", label: "设置" },
+] as const;
+const themes: { id: Theme; label: string }[] = [
+  { id: "auto", label: "跟随终端" },
+  { id: "dark", label: "深色" },
+  { id: "light", label: "浅色" },
+  { id: "none", label: "无彩色" },
+];
 export function App({ store, mouse }: { store: ProfileStore; mouse?: MouseSource }) {
   return (
     <TerminalInput {...(mouse ? { mouse } : {})}>
@@ -64,40 +41,119 @@ function Workspace({ store }: { store: ProfileStore }) {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
   const [facts, setFacts] = useState(() => store.listFacts());
-  const [region, setRegion] = useState<Region>("list");
-  const [selection, setSelection] = useState(0);
-  const [listTop, setListTop] = useState(0);
-  const [scrolls, setScrolls] = useState<Record<string, number>>({});
+  const [page, setPage] = useState<Page>("chat");
+  const [focus, setFocus] = useState<Focus>("input");
+  const [navIndex, setNavIndex] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [positions, setPositions] = useState<Record<string, { top: number; index: number }>>({});
   const [input, setInput] = useState(editor());
   const [history, setHistory] = useState(emptyHistory);
   const [inputTop, setInputTop] = useState<number | undefined>();
-  const [overlay, setOverlay] = useState<Overlay | null>(null);
-  const [commandIndex, setCommandIndex] = useState(0);
-  const [commandTop, setCommandTop] = useState(0);
+  const [overlay, setOverlay] = useState<"commands" | "help" | "more" | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
+  const [formVisible, setFormVisible] = useState(false);
   const [demo, setDemo] = useState<Demo | null>(null);
-  const [notice, setNotice] = useState("无需 Provider 即可维护资料 · Ctrl+P 命令面板");
-  const layout = workspaceLayout(columns, rows);
-  const selected = facts[selection];
-  const detailId = selected?.id ?? "demo";
-  const detailText = selected
-    ? `${labels[selected.content.type]} · 修订 ${selected.revision}\n${describeContent(selected.content)}\n\nID：${selected.id}\n来源：\n${selected.sources
-        .map((citation) => {
+  const [theme, setTheme] = useState<Theme>("auto");
+  const [notice, setNotice] = useState("");
+  const layout = workspaceLayout(
+    columns,
+    rows,
+    layoutText(input.text, Math.max(2, columns - 7)).lines.length,
+  );
+  const colors = palette(theme);
+  const selected = facts.find((fact) => fact.id === selectedId);
+  const nav =
+    columns < 40 ? [...navigation.slice(0, 3), { id: "more", label: "更多" }] : [...navigation];
+  const viewId = overlay ?? `${page}/${selectedId ?? "list"}/${sourceOpen}`;
+  const position = positions[viewId] ?? { top: 0, index: 0 };
+  const lines: Line[] = [];
+  const addText = (text: string) =>
+    lines.push(
+      ...layoutText(plainText(text), layout.content.width).lines.map((text) => ({ text })),
+    );
+  if (overlay === "commands") {
+    lines.push(
+      ...commands.map((command) => ({
+        text: `/${command.id} ${command.label}`,
+        action: `command:${command.id}`,
+      })),
+    );
+  } else if (overlay === "help") {
+    addText(
+      "聊天：Enter 换行 · Ctrl+S 提交\nTab 切区 · 方向键移动\nCtrl+P 命令 · Esc 返回\nCtrl+X 停止 · Ctrl+C 退出\n滚轮只滚动指针所在区域\n草稿仅在本次运行保留",
+    );
+    lines.push({ text: "关闭帮助", action: "back" });
+  } else if (overlay === "more") {
+    lines.push(
+      { text: "简历（待实现）", action: "page:resume" },
+      { text: "设置", action: "page:settings" },
+    );
+  } else if (page === "chat") {
+    addText("通用对话 · 未配置模型");
+    lines.push({ text: "整理我的经历 · 手动维护资料", action: "page:me" });
+    if (demo) addText(`本地模拟 · ${demo.task.state.status}\n${demo.text}`);
+    else addText("输入消息开始；未配置模型时保留草稿。\n/demo 可检查本地模拟输出，不调用网络。");
+  } else if (page === "me") {
+    if (selected) {
+      lines.push({ text: "返回资料列表", action: "back" });
+      if (sourceOpen) {
+        for (const citation of selected.sources) {
           const source = store.getSource(citation.source.id, citation.source.revision);
-          const origin =
-            source?.origin.kind === "user-statement" ? "用户自述" : (source?.origin.kind ?? "未知");
-          return `${origin} · ${citation.source.id} r${citation.source.revision} [${citation.start}, ${citation.end})\n${citation.quote}`;
-        })
-        .join("\n")}`
-    : demo?.text || "本地模拟：Ctrl+P → demo\n不调用模型，不写入资料。\n鼠标滚轮可直接滚动详情。";
-  const detailLines = layoutText(plainText(detailText), layout.detailContent.width).lines;
-  const maxScroll = Math.max(0, detailLines.length - layout.detailContent.height);
-  const scroll = clamp(scrolls[detailId] ?? 0, maxScroll);
-  const visibleCount = layout.listContent.height;
-  const actualTop = clamp(listTop, facts.length + 1 - visibleCount);
-  const suggestions = input.text.startsWith("/") ? matchingCommands(input.text) : [];
-  const commandCount = Math.max(1, rows - 5);
-  const visibleCommandTop = clamp(commandTop, commands.length - commandCount);
-
+          addText(
+            `${source?.origin.kind === "user-statement" ? "用户自述" : (source?.origin.kind ?? "来源缺失")} · 修订 ${citation.source.revision}\n引用片段：${citation.quote}\n全文：${source?.text ?? "来源不可用，未替换为最新修订"}`,
+          );
+        }
+      } else {
+        lines.push(
+          { text: "编辑资料", action: "command:edit" },
+          { text: "查看来源", action: "source" },
+        );
+        addText(
+          `${labels[selected.content.type]} · 已确认 · 修订 ${selected.revision}\n${describeContent(selected.content)}`,
+        );
+      }
+    } else {
+      lines.push(
+        ...(["personal", "employment", "project", "skill"] as const).map((type) => ({
+          text: `新增${labels[type]}`,
+          action: `command:${type}`,
+        })),
+      );
+      if (form) lines.push({ text: "继续未保存表单", action: "form:resume" });
+      if (!facts.length) addText("资料为空；无需模型即可手动新增。");
+      lines.push(
+        ...facts.map((fact) => ({
+          text: `${factTitle(fact.content)} · ${labels[fact.content.type]}`,
+          action: `fact:${fact.id}`,
+        })),
+      );
+    }
+  } else if (page === "settings") {
+    addText("显示设置 · 本次运行有效");
+    lines.push(
+      ...themes.map((item) => ({
+        text: `${item.id === theme ? "✓ " : ""}${item.label}`,
+        action: `theme:${item.id}`,
+      })),
+    );
+    addText("模型设置待 P1.14 接入；当前未配置模型。");
+    lines.push({ text: "快捷键帮助", action: "command:help" });
+  } else
+    addText(`${page === "jobs" ? "岗位" : "简历"}功能待 P2 实现。\n可先在资料页维护真实经历。`);
+  if (notice && !overlay)
+    lines.unshift(...layoutText(notice, layout.content.width).lines.map((text) => ({ text })));
+  const top = clamp(position.top, lines.length - layout.content.height);
+  const index = clamp(position.index, lines.length - 1);
+  const displayed = lines.map((line, i) => ({
+    ...line,
+    selected: focus === "content" && i === index,
+  }));
+  const context = overlay
+    ? { commands: "命令面板", help: "快捷键", more: "更多页面" }[overlay]
+    : page === "me" && selected
+      ? `资料 / ${labels[selected.content.type]} / ${factTitle(selected.content)}${sourceOpen ? " / 来源" : ""}`
+      : (navigation.find((item) => item.id === page)?.label ?? "通用对话");
   useEffect(() => {
     if (!demo || !["queued", "running"].includes(demo.task.state.status)) return;
     const timer = setInterval(
@@ -106,148 +162,132 @@ function Workspace({ store }: { store: ProfileStore }) {
     );
     return () => clearInterval(timer);
   }, [demo?.task.id, demo?.task.state.status]);
-
-  function openCommands() {
-    setCommandIndex(0);
-    setCommandTop(0);
-    setOverlay({ kind: "commands" });
+  function locate(nextIndex: number, nextTop?: number) {
+    const next = clamp(nextIndex, lines.length - 1);
+    setPositions((current) => ({
+      ...current,
+      [viewId]: {
+        index: next,
+        top:
+          nextTop ??
+          (next < top
+            ? next
+            : next >= top + layout.content.height
+              ? next - layout.content.height + 1
+              : top),
+      },
+    }));
+  }
+  function go(next: Page) {
+    setPage(next);
+    setOverlay(null);
+    setFormVisible(false);
+    setFocus(next === "chat" ? "input" : "content");
+    setNotice("");
+  }
+  function back() {
+    if (overlay) {
+      setOverlay(null);
+      return;
+    }
+    if (sourceOpen) {
+      setSourceOpen(false);
+      return;
+    }
+    if (page === "me" && selectedId) {
+      setSelectedId(null);
+      return;
+    }
+    go("chat");
   }
   function runCommand(id: CommandId) {
+    setOverlay(null);
+    if (id === "chat" || id === "me" || id === "jobs" || id === "resume" || id === "settings") {
+      go(id);
+      return;
+    }
     switch (id) {
       case "personal":
       case "employment":
       case "project":
       case "skill":
-        setOverlay({ kind: "form", type: id });
+        setForm({ type: id });
+        setFormVisible(true);
         break;
-      case "edit": {
-        const fresh = selected && store.getFact(selected.id);
-        if (fresh) setOverlay({ kind: "form", type: fresh.content.type, fact: fresh });
-        else {
-          setOverlay(null);
-          setNotice("请先在资料列表选择一条资料");
-        }
-        break;
-      }
-      case "demo":
-        setOverlay(null);
-        if (demo && ["queued", "running"].includes(demo.task.state.status)) {
-          setNotice("模拟任务正在进行，可用 /cancel 取消");
-          break;
-        }
-        setDemo(createDemo());
-        setNotice("本地模拟已开始 · 选择「模拟输出」查看");
-        break;
-      case "cancel":
-        setOverlay(null);
-        setDemo((current) => (current ? cancelDemo(current) : null));
-        setNotice("取消已处理；模拟内容不会写入资料");
+      case "edit":
+        if (selected) {
+          setForm({ type: selected.content.type, fact: selected });
+          setFormVisible(true);
+        } else setNotice("请先打开一条资料");
         break;
       case "help":
-        setOverlay({ kind: "help" });
+        setOverlay("help");
+        break;
+      case "demo":
+        if (demo && ["queued", "running"].includes(demo.task.state.status))
+          setNotice("模拟正在进行，可用 Ctrl+X 停止");
+        else {
+          setDemo(createDemo());
+          setNotice("本地模拟已开始；不会写入资料");
+        }
+        break;
+      case "cancel":
+        setDemo((current) => (current ? cancelDemo(current) : null));
+        setNotice("已停止模拟");
         break;
       case "quit":
         exit();
         break;
     }
   }
+  function action(id: string | undefined) {
+    if (!id) return;
+    if (id.startsWith("command:")) {
+      const command = commands.find((item) => item.id === id.slice(8));
+      if (command) runCommand(command.id);
+    } else if (id.startsWith("page:")) {
+      const target = navigation.find((item) => item.id === id.slice(5));
+      if (target) go(target.id);
+    } else if (id.startsWith("fact:")) {
+      setSelectedId(id.slice(5));
+      setSourceOpen(false);
+      setFocus("content");
+      setNotice("");
+    } else if (id.startsWith("theme:")) {
+      const item = themes.find((item) => item.id === id.slice(6));
+      if (item) setTheme(item.id);
+    } else if (id === "source") setSourceOpen(true);
+    else if (id === "form:resume") setFormVisible(true);
+    else if (id === "back") back();
+  }
   function submit() {
-    setHistory((current) => recordInput(current, input.text));
+    if (!input.text.trim()) return;
     const command = commands.find((item) => `/${item.id}` === input.text.trim());
     if (command) {
+      setHistory((current) => recordInput(current, input.text));
       setInput(editor());
       runCommand(command.id);
     } else
       setNotice(
         input.text.startsWith("/")
-          ? "未知命令 · Tab 补全，Ctrl+P 查看命令"
-          : "文本已保留；尚未接入 Provider。可手动新增资料。",
+          ? "未知命令 · Ctrl+P 查看"
+          : "未配置模型；输入已保留。模型设置待 P1.14 接入。",
       );
-  }
-  function scrollDetail(next: number) {
-    setScrolls((current) => ({ ...current, [detailId]: clamp(next, maxScroll) }));
-  }
-  function onMouse(event: MouseEvent) {
-    if (overlay?.kind === "help") {
-      if (event.kind === "click" && event.y === rows - 2) setOverlay(null);
-      return;
-    }
-    if (overlay?.kind === "commands") {
-      if (event.kind === "wheel")
-        setCommandTop(
-          clamp(visibleCommandTop + event.direction * 3, commands.length - commandCount),
-        );
-      else {
-        const index = visibleCommandTop + event.y - 3;
-        if (event.y >= 3 && event.y < 3 + commandCount && event.x > 0 && event.x < columns - 1) {
-          const command = commands[index];
-          if (command) runCommand(command.id);
-        }
-      }
-      return;
-    }
-    if (overlay) return;
-    if (!layout.wide && event.kind === "click") {
-      if (contains(layout.listTab, event.x, event.y)) {
-        setRegion("list");
-        return;
-      }
-      if (contains(layout.detailTab, event.x, event.y)) {
-        setRegion("detail");
-        return;
-      }
-    }
-    if (contains(layout.input, event.x, event.y)) {
-      if (event.kind === "click") setRegion("input");
-      else {
-        const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
-        setInputTop(clamp(view.top + event.direction * 3, view.maxTop));
-      }
-    } else if ((layout.wide || region === "list") && contains(layout.list, event.x, event.y)) {
-      if (event.kind === "wheel")
-        setListTop(clamp(actualTop + event.direction * 3, facts.length + 1 - visibleCount));
-      else {
-        setRegion("list");
-        const index = actualTop + event.y - layout.listContent.y;
-        if (contains(layout.listContent, event.x, event.y) && index <= facts.length)
-          setSelection(index);
-      }
-    } else if (contains(layout.detail, event.x, event.y)) {
-      if (event.kind === "click") setRegion("detail");
-      else scrollDetail(scroll + event.direction * 3);
-    }
   }
   useTerminalInput(
     (text, key) => {
-      if (overlay) {
-        if (key.escape || (key.ctrl && text === "p")) {
-          setOverlay(null);
-          return;
-        }
-        if (overlay.kind === "help") {
-          if (key.return) setOverlay(null);
-          return;
-        }
-        if (key.upArrow || key.downArrow || key.tab) {
-          const next =
-            (commandIndex + (key.upArrow || (key.tab && key.shift) ? commands.length - 1 : 1)) %
-            commands.length;
-          setCommandIndex(next);
-          setCommandTop(
-            next < visibleCommandTop
-              ? next
-              : next >= visibleCommandTop + commandCount
-                ? next - commandCount + 1
-                : visibleCommandTop,
-          );
-        } else if (key.return) {
-          const command = commands[commandIndex];
-          if (command) runCommand(command.id);
-        }
+      if (key.ctrl && text === "p") {
+        setOverlay((current) => (current ? null : "commands"));
         return;
       }
-      if (key.ctrl && text === "p") {
-        openCommands();
+      if (key.escape) {
+        back();
+        return;
+      }
+      if (overlay) {
+        if (key.upArrow || key.downArrow || key.tab)
+          locate(index + (key.upArrow || key.shift ? -1 : 1));
+        else if (key.return) action(lines[index]?.action);
         return;
       }
       if (key.ctrl && text === "x") {
@@ -255,268 +295,190 @@ function Workspace({ store }: { store: ProfileStore }) {
         return;
       }
       if (key.tab) {
+        const suggestions = input.text.startsWith("/") ? matchingCommands(input.text) : [];
         if (
-          region === "input" &&
+          focus === "input" &&
           !key.shift &&
           suggestions.length &&
-          !commands.some((command) => `/${command.id}` === input.text)
+          !commands.some((item) => `/${item.id}` === input.text)
         ) {
           setInput(editor(`/${suggestions[0]?.id}`));
-          setInputTop(undefined);
           return;
         }
-        setRegion((current) => nextRegion(current, key.shift));
+        const order: Focus[] = ["navigation", "content", "input"];
+        setFocus(order[(order.indexOf(focus) + (key.shift ? 2 : 1)) % 3] ?? "input");
         return;
       }
-      if (key.escape) {
-        setRegion("list");
-        return;
-      }
-      if (region === "input") {
+      if (focus === "input") {
         if (key.upArrow || key.downArrow) {
-          const direction = key.upArrow ? -1 : 1;
-          const result = navigateInput(input, history, direction);
-          if (result.kind === "boundary") setRegion(adjacentRegion(region, direction));
-          else {
+          const result = navigateInput(input, history, key.upArrow ? -1 : 1);
+          if (result.kind === "boundary") {
+            if (key.upArrow) setFocus("content");
+          } else {
             setInput(result.value.editor);
             setHistory(result.value.history);
             setInputTop(undefined);
           }
-        } else {
+        } else if (key.ctrl && text === "s") submit();
+        else {
+          setInput((current) => editKey(current, text, key));
           setInputTop(undefined);
-          if (key.ctrl && text === "s") submit();
-          else setInput((current) => editKey(current, text, key));
         }
         return;
       }
-      if (text === "q") {
-        runCommand("quit");
+      if (focus === "navigation") {
+        if (key.leftArrow || key.rightArrow)
+          setNavIndex((navIndex + (key.leftArrow ? nav.length - 1 : 1)) % nav.length);
+        else if (key.return) {
+          const target = nav[navIndex];
+          if (target?.id === "more") setOverlay("more");
+          else action(`page:${target?.id}`);
+        } else if (key.downArrow) setFocus("content");
         return;
       }
-      if (text === "n") {
-        openCommands();
-        return;
-      }
-      if (text === "e") {
-        runCommand("edit");
-        return;
-      }
-      if (text === "d") {
-        runCommand("demo");
-        return;
-      }
-      if (layout.wide && region === "list" && key.rightArrow) {
-        setRegion("detail");
-        return;
-      }
-      if (layout.wide && region === "detail" && key.leftArrow) {
-        setRegion("list");
-        return;
-      }
-      if (region === "list") {
-        if (key.return) {
-          setRegion("detail");
-          return;
-        }
-        if (key.upArrow || key.downArrow || key.pageUp || key.pageDown || key.home || key.end) {
-          const next = key.home
-            ? 0
-            : key.end
-              ? facts.length
-              : clamp(
-                  selection +
-                    (key.upArrow
-                      ? -1
-                      : key.downArrow
-                        ? 1
-                        : key.pageUp
-                          ? -visibleCount
-                          : visibleCount),
-                  facts.length,
-                );
-          if (next === selection && (key.upArrow || key.downArrow))
-            setRegion(adjacentRegion(region, key.upArrow ? -1 : 1));
-          else setSelection(next);
-          setListTop(
-            next < actualTop
-              ? next
-              : next >= actualTop + visibleCount
-                ? next - visibleCount + 1
-                : actualTop,
-          );
-        }
-      } else {
+      if (key.return) action(lines[index]?.action);
+      else if (key.upArrow || key.downArrow || key.pageUp || key.pageDown || key.home || key.end) {
         const next = key.home
           ? 0
           : key.end
-            ? maxScroll
-            : clamp(
-                scroll +
-                  (key.upArrow
-                    ? -1
-                    : key.downArrow
-                      ? 1
-                      : key.pageDown
-                        ? layout.detailContent.height
-                        : key.pageUp
-                          ? -layout.detailContent.height
-                          : 0),
-                maxScroll,
-              );
-        if (next === scroll && (key.upArrow || key.downArrow))
-          setRegion(adjacentRegion(region, key.upArrow ? -1 : 1));
-        else scrollDetail(next);
+            ? lines.length - 1
+            : index +
+              (key.upArrow
+                ? -1
+                : key.downArrow
+                  ? 1
+                  : key.pageUp
+                    ? -layout.content.height
+                    : layout.content.height);
+        if (next < 0) setFocus("navigation");
+        else if (next >= lines.length) setFocus("input");
+        else locate(next);
       }
     },
     (text) => {
-      if (!overlay && region === "input") {
-        setInput((current) => insertText(current, text));
+      if (!overlay && focus === "input") {
+        setInput((value) => insertText(value, text));
         setInputTop(undefined);
       }
     },
-    overlay?.kind !== "form" && columns >= 24 && rows >= 12,
-    onMouse,
+    !formVisible && columns >= 24 && rows >= 12,
+    (event) => {
+      if (!overlay && contains(layout.navigation, event.x, event.y)) {
+        if (event.kind === "click") {
+          const link = linkPositions(nav, layout.navigation).find((item) =>
+            contains(item.rect, event.x, event.y),
+          );
+          if (link?.id === "more") setOverlay("more");
+          else if (link) action(`page:${link.id}`);
+        }
+      } else if (contains(layout.content, event.x, event.y)) {
+        if (event.kind === "wheel")
+          locate(index, clamp(top + event.direction * 3, lines.length - layout.content.height));
+        else {
+          const next = top + event.y - layout.content.y;
+          if (!overlay) setFocus("content");
+          locate(next, top);
+          action(lines[next]?.action);
+        }
+      } else if (!overlay && contains(layout.input, event.x, event.y)) {
+        if (event.kind === "click") setFocus("input");
+        else {
+          const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
+          setInputTop(clamp(view.top + event.direction * 3, view.maxTop));
+        }
+      } else if (!overlay && event.kind === "click" && contains(layout.context, event.x, event.y))
+        back();
+      else if (event.kind === "click" && event.y === layout.footer.y)
+        setOverlay((current) => (current ? null : "commands"));
+    },
   );
-
-  if (overlay?.kind === "form")
-    return (
-      <ProfileForm
-        type={overlay.type}
-        {...(overlay.fact ? { fact: overlay.fact } : {})}
-        columns={columns}
-        rows={rows}
-        onClose={() => setOverlay(null)}
-        onSave={(content) => {
-          try {
-            const fact = store.saveManual(content, overlay.fact);
-            const nextFacts = store.listFacts();
-            setFacts(nextFacts);
-            const next = nextFacts.findIndex((item) => item.id === fact.id);
-            setSelection(next);
-            setListTop(clamp(next - visibleCount + 1, nextFacts.length + 1 - visibleCount));
-            setOverlay(null);
-            setNotice(`已保存${labels[content.type]} · 修订 ${fact.revision} · 来源：用户自述`);
-          } catch (cause) {
-            if (cause instanceof Error && cause.message.startsWith("资料已变更")) throw cause;
-            throw new Error("保存失败，输入已保留；请检查数据目录或数据库", { cause });
-          }
-        }}
-      />
-    );
-  if (columns < 24 || rows < 12) return <Text>请放大终端至 24×12。Ctrl+C 退出。</Text>;
-  if (overlay?.kind === "commands")
-    return (
-      <Box
-        width={columns}
-        height={rows}
-        flexDirection="column"
-        borderStyle="single"
-        borderColor="cyan"
-      >
-        <Text bold>▶ 当前 · 命令面板</Text>
-        <Text wrap="truncate">↑/↓ 选择 · 点击/Enter 执行</Text>
-        {commands.slice(visibleCommandTop, visibleCommandTop + commandCount).map((command) => (
-          <Text key={command.id} wrap="truncate">
-            {commands[commandIndex]?.id === command.id ? "▶ " : "  "}/{command.id} {command.label}
-          </Text>
-        ))}
-      </Box>
-    );
-  if (overlay?.kind === "help")
-    return (
-      <Box
-        width={columns}
-        height={rows}
-        flexDirection="column"
-        borderStyle="single"
-        borderColor="cyan"
-      >
-        <Text bold>▶ 当前 · 快捷键</Text>
-        <Text wrap="truncate">↑/↓ 区域内移动，边界切区</Text>
-        <Text wrap="truncate">←/→ 切换并排列表与详情</Text>
-        <Text wrap="truncate">输入：逻辑行 → 历史 → 区域</Text>
-        <Text wrap="truncate">点击聚焦，滚轮就地滚动</Text>
-        <Text wrap="truncate">Enter 换行，Ctrl+S 提交</Text>
-        <Text wrap="truncate">Tab 切区或补全，Ctrl+P 命令</Text>
-        <Text wrap="truncate">Ctrl+X 取消，Ctrl+C 退出</Text>
-        <Box flexGrow={1} />
-        <Text>关闭帮助（点击 / Esc）</Text>
-      </Box>
-    );
-  const titles = [
-    ...facts.map((fact) => factTitle(fact.content)),
-    `模拟输出 · ${demo ? statusLabels[demo.task.state.status] : "未开始"}`,
-  ];
+  const tooSmall = columns < 24 || rows < 12;
   return (
-    <Box flexDirection="column" width={columns} height={rows}>
-      {layout.wide ? (
-        <Text bold wrap="truncate">
-          DAIJOB · 本地资料 · 焦点：{regionLabels[region]}
-        </Text>
-      ) : (
-        <Box height={1}>
-          <Box width={8}>
-            <Text>[列表]</Text>
-          </Box>
-          <Box width={8}>
-            <Text>[详情]</Text>
-          </Box>
-          <Text wrap="truncate">{regionLabels[region]}</Text>
+    <>
+      {form && (
+        <Box display={formVisible ? "flex" : "none"}>
+          <ProfileForm
+            key={form.fact?.id ?? form.type}
+            type={form.type}
+            {...(form.fact ? { fact: form.fact } : {})}
+            columns={columns}
+            rows={rows}
+            active={formVisible}
+            onClose={() => setFormVisible(false)}
+            onSave={(content) => {
+              try {
+                const saved = store.saveManual(content, form.fact);
+                setFacts(store.listFacts());
+                setSelectedId(saved.id);
+                setPage("me");
+                setSourceOpen(false);
+                setFormVisible(false);
+                setForm(null);
+                setFocus("content");
+                setNotice(`已保存${labels[content.type]} · 修订 ${saved.revision} · 用户自述`);
+              } catch (cause) {
+                if (cause instanceof Error && cause.message.startsWith("资料已变更")) throw cause;
+                throw new Error("保存失败，输入已保留；请检查数据目录或数据库", { cause });
+              }
+            }}
+          />
         </Box>
       )}
-      <Box height={layout.list.height}>
-        {(layout.wide || region === "list") && (
-          <Panel rect={layout.list} active={region === "list"} title={`资料 (${facts.length})`}>
-            {titles.slice(actualTop, actualTop + visibleCount).map((title, i) => (
-              <Text key={facts[actualTop + i]?.id ?? "demo"} wrap="truncate">
-                {actualTop + i === selection ? "▶ " : "  "}
-                {plainText(title).replaceAll("\n", " ")}
+      {!formVisible &&
+        (tooSmall ? (
+          <Text>请放大终端至 24×12。Ctrl+C 退出。</Text>
+        ) : (
+          <Box flexDirection="column" width={columns} height={rows} paddingX={layout.margin}>
+            {layout.brandRows > 0 && (
+              <Text>
+                <Text {...(colors.blue ? { color: colors.blue } : {})} bold>
+                  DAI
+                </Text>
+                <Text {...(colors.cyan ? { color: colors.cyan } : {})} bold>
+                  JOB
+                </Text>{" "}
+                v0.1 · 大丈夫～
               </Text>
-            ))}
-          </Panel>
-        )}
-        {(layout.wide || region !== "list") && (
-          <Panel
-            rect={layout.detail}
-            active={region === "detail"}
-            title={`详情 · 行 ${scroll + 1}/${detailLines.length}`}
-          >
-            <Text>
-              {detailLines.slice(scroll, scroll + layout.detailContent.height).join("\n")}
+            )}
+            <Links
+              links={nav}
+              rect={layout.navigation}
+              selected={focus === "navigation" ? (nav[navIndex]?.id ?? page) : page}
+              color={colors.blue}
+            />
+            <Text bold wrap="truncate">
+              {fit(
+                `${context}${page !== "chat" || overlay ? " · 返回" : " / 通用"}`,
+                layout.content.width,
+              )}
             </Text>
-          </Panel>
-        )}
-      </Box>
-      <Panel
-        rect={layout.input}
-        active={region === "input"}
-        title={`输入 · Enter 换行 · Ctrl+S 提交${history.index === null ? "" : ` · 历史 ${history.index + 1}/${history.entries.length}`}`}
-      >
-        <EditorView
-          value={input}
-          columns={layout.editor.width}
-          rows={layout.editor.height}
-          left={layout.editor.x}
-          top={layout.editor.y}
-          active={region === "input"}
-          {...(inputTop === undefined ? {} : { viewportTop: inputTop })}
-        />
-        <Text wrap="truncate">
-          {suggestions.map((command) => `/${command.id}`).join(" ") || " "}
-        </Text>
-      </Panel>
-      <Text wrap="truncate">
-        {demo ? `模拟${statusLabels[demo.task.state.status]} · ` : ""}
-        {notice}
-      </Text>
-      <Text dimColor wrap="truncate">
-        {region === "input"
-          ? "↑/↓ 行→历史→区域"
-          : region === "detail"
-            ? "↑/↓ 滚动，边界切区"
-            : "↑/↓ 选择，边界切区"}{" "}
-        · 点击聚焦 · Ctrl+P 命令
-      </Text>
-    </Box>
+            <Lines lines={displayed} rect={layout.content} top={top} />
+            <Text>{"─".repeat(layout.input.width)}</Text>
+            <Box height={layout.editor.height}>
+              <Text>› </Text>
+              <EditorView
+                value={input}
+                columns={layout.editor.width}
+                rows={layout.editor.height}
+                left={layout.editor.x}
+                top={layout.editor.y}
+                active={focus === "input" && !overlay}
+                {...(inputTop === undefined ? {} : { viewportTop: inputTop })}
+              />
+            </Box>
+            <Text>{"─".repeat(layout.input.width)}</Text>
+            <Text wrap="truncate">
+              {fit(
+                overlay
+                  ? "Esc 返回 · ↑↓ 选择 · Enter 执行"
+                  : focus === "input"
+                    ? `/ 命令 · Ctrl+S 提交${history.index === null ? " · 未配置模型" : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
+                    : "/ 命令 · Tab 切区 · Enter 打开",
+                layout.content.width,
+              )}
+            </Text>
+          </Box>
+        ))}
+    </>
   );
 }
