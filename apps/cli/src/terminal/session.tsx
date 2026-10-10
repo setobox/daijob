@@ -3,6 +3,7 @@ import { App } from "./app.tsx";
 import type { ProfileStore } from "../features/profile/store.ts";
 import { createMouseInput, mouseEnable, mouseDisable } from "./mouse.ts";
 import { createClipboard } from "./clipboard.ts";
+import { compatibleProvider } from "../features/providers/compatible.ts";
 
 /** Own terminal teardown, including exceptions outside the React tree. */
 export async function runTerminal(
@@ -28,6 +29,7 @@ export async function runTerminal(
       <App
         store={store}
         clipboard={createClipboard()}
+        connectionProbe={compatibleProvider().probe}
         {...(adapter ? { mouse: adapter.mouse } : {})}
       />,
       {
