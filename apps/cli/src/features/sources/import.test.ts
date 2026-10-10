@@ -41,7 +41,7 @@ it("parses Chinese, spaces, quoted Windows/Linux paths and literal shell-like na
 });
 it("preserves original UTF-8 text, source filename, ordered text/image blocks and managed bytes after source removal and reopen", () => {
   const { path, store } = fixture();
-  const text = "原始\r\n文本\t/quit";
+  const text = "\uFEFF原始\r\n文本\t/quit";
   const txt = join(path, "中文 文件.md");
   const image = join(path, "图片 空格.png");
   writeFileSync(txt, text);

@@ -14,6 +14,7 @@ Ctrl+P 命令面板。Ctrl+A 全选输入，Ctrl+Backspace 删词；Ctrl+C 复�
 粘贴图片／TXT／Markdown 文件路径，或 /import "路径"；多图保存托管副本。
 纯截图若宿主不产生输入事件请改用图片路径；WSL／容器需要当前环境可读路径。
 会话、面板进度和已提交输入历史可重开；/clear-history 清除输入历史。
+/model 编辑模型配置，Ctrl+S 保存；凭据只填环境变量名。真实 Provider 尚未接入。
 无需 Provider 即可新增、编辑基本信息、任职、项目和技能自评。
 /demo 仅模拟流式输出，/cancel 或 Ctrl+X 取消，不调用网络。
 /demo-fail、/demo-interrupt 模拟当前任务失败或中断，保留部分输出。

@@ -43,7 +43,11 @@ export const messageText = (draft: MessageDraft) => draft.parts.map((part) => pa
 export const pasteLabel = (part: Extract<Part, { kind: "paste" }>) =>
   `[Pasted text #${part.id} +${part.text.split("\n").length} lines]`;
 const partText = (part: Part) =>
-  part.kind === "paste" && !part.inline ? pasteLabel(part) : plainText(part.text);
+  part.kind === "image"
+    ? `\n${part.text}`
+    : part.kind === "paste" && !part.inline
+      ? pasteLabel(part)
+      : plainText(part.text);
 export function messageContent(draft: MessageDraft): MessageContent {
   const content: MessageContent = [];
   for (const part of draft.parts) {

@@ -7,6 +7,7 @@ export const commands = [
   { id: "clear-history", label: "清除所有输入历史" },
   { id: "save-session", label: "重试保存会话" },
   { id: "import", label: "导入 TXT／Markdown／图片文件路径" },
+  { id: "model", label: "编辑模型配置" },
   { id: "personal", label: "新增基本信息" },
   { id: "employment", label: "新增任职" },
   { id: "project", label: "新增项目实践" },

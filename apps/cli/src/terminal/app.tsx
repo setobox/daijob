@@ -71,6 +71,14 @@ import { Lines, Links, palette, SurfaceTheme, type Line, type Theme } from "./su
 import type { MouseSource, MouseEvent } from "./mouse.ts";
 import { importFiles, looksLikePaths, parsePaths } from "../features/sources/import.ts";
 import { attachImports, attachPaste, messageContent, fromMessageContent } from "./message.ts";
+import { ProviderForm, providerDraft, draftFields } from "../features/providers/form.tsx";
+import {
+  ConnectionCheck,
+  credentialStatus,
+  imageRequestStatus,
+  type CheckState,
+  type ConnectionProbe,
+} from "../features/providers/settings.ts";
 
 type Page = "chat" | "me" | "jobs" | "resume" | "settings";
 type Focus = "navigation" | "content" | "conversation" | "input";
@@ -92,18 +100,26 @@ export function App({
   store,
   mouse,
   clipboard,
+  connectionProbe,
 }: {
   store: ProfileStore;
   mouse?: MouseSource;
   clipboard?: Clipboard;
+  connectionProbe?: ConnectionProbe;
 }) {
   return (
     <TerminalInput {...(mouse ? { mouse } : {})} {...(clipboard ? { clipboard } : {})}>
-      <Workspace store={store} />
+      <Workspace store={store} {...(connectionProbe ? { connectionProbe } : {})} />
     </TerminalInput>
   );
 }
-function Workspace({ store }: { store: ProfileStore }) {
+function Workspace({
+  store,
+  connectionProbe,
+}: {
+  store: ProfileStore;
+  connectionProbe?: ConnectionProbe;
+}) {
   const [restored] = useState(() => store.openGeneralSession());
   const savedSession = useRef(restored);
   const { exit } = useApp();
@@ -191,9 +207,19 @@ function Workspace({ store }: { store: ProfileStore }) {
   const [formVisible, setFormVisible] = useState(false);
   const [demo, setDemo] = useState<Demo | null>(restored.tasks.at(-1) ?? null);
   const [theme, setTheme] = useState<Theme>("auto");
+  const [provider, setProvider] = useState(() => store.getProvider());
+  const [modelDraft, setModelDraft] = useState(() => providerDraft(provider));
+  const [providerOpen, setProviderOpen] = useState(false);
+  const providerHandle = useRef<{ onMouse: (event: MouseEvent) => void }>(null);
+  const [check, setCheck] = useState<CheckState>({ status: "idle", message: "" });
+  const [checker] = useState(() => new ConnectionCheck(setCheck, connectionProbe));
+  useEffect(() => () => checker.cancel(false), [checker]);
   const [notice, setNotice] = useState("");
   const [saveAttempt, setSaveAttempt] = useState(0);
+  const handledSaveAttempt = useRef(0);
   useEffect(() => {
+    const retry = saveAttempt !== handledSaveAttempt.current;
+    handledSaveAttempt.current = saveAttempt;
     const previous = savedSession.current;
     const tasks = [...previous.tasks];
     if (demo) {
@@ -212,9 +238,13 @@ function Workspace({ store }: { store: ProfileStore }) {
       ),
       messages: submittedMessages,
     };
-    if (JSON.stringify(next) === JSON.stringify(previous)) return;
+    if (JSON.stringify(next) === JSON.stringify(previous)) {
+      if (retry) setNotice("会话已保存");
+      return;
+    }
     try {
       savedSession.current = store.saveSession(next);
+      if (retry) setNotice("会话已保存");
     } catch {
       setNotice("会话保存失败；内容仍在本次运行保留。请检查数据目录或其他进程后重试。");
     }
@@ -314,7 +344,9 @@ function Workspace({ store }: { store: ProfileStore }) {
     );
   } else if (page === "chat") {
     if (!demo && !messages.length) {
-      addText("通用对话 · 未配置模型");
+      addText(
+        provider ? `通用对话 · ${provider.model} · Provider 尚未接入` : "通用对话 · 未配置模型",
+      );
       lines.push({ text: "整理我的经历 · 手动维护资料", action: "page:me" });
       addText(
         "Enter 发送；未配置模型时保留输入。\n/demo 是本地流式测试；/demo-send 以当前草稿测试全文发送。",
@@ -373,7 +405,17 @@ function Workspace({ store }: { store: ProfileStore }) {
         action: `theme:${item.id}`,
       })),
     );
-    addText("模型设置待 P1.14 接入；当前未配置模型。");
+    lines.push({ text: "模型设置 · 编辑配置", action: "command:model" });
+    addText(
+      provider
+        ? `当前模型：${provider.model} · 修订 ${provider.revision}\n${credentialStatus(provider)}\n发送：${provider.sendingScope === "conversation" ? "仅本会话" : "本会话与资料，排除电话／邮箱"}\n图片：${provider.capabilities.imageInput === "supported" ? "支持（用户核实）" : provider.capabilities.imageInput === "unsupported" ? "不支持" : "未知"}\nProvider 适配器尚未接入；真实连接待后续验收`
+        : "当前未配置模型；可先保存配置，Provider 适配器尚未接入",
+    );
+    lines.push(
+      { text: "检查连接", action: "provider:check" },
+      { text: "取消检查", action: "provider:cancel" },
+    );
+    if (check.message) addText(check.message);
     lines.push({ text: "快捷键帮助", action: "command:help" });
   } else
     addText(`${page === "jobs" ? "岗位" : "简历"}功能待 P2 实现。\n可先在资料页维护真实经历。`);
@@ -521,6 +563,20 @@ function Workspace({ store }: { store: ProfileStore }) {
         setFocus("input");
         setNotice('填写 /import "文件路径"；多个路径用空格分隔，Enter 导入');
         break;
+      case "model":
+        {
+          const latest = store.getProvider();
+          if (latest?.revision !== provider?.revision) {
+            setProvider(latest);
+            setModelDraft(providerDraft(latest));
+            checker.cancel();
+          }
+        }
+        setPage("settings");
+        setProviderOpen(true);
+        setFocus("content");
+        setNotice("");
+        break;
       case "save-session":
         setSaveAttempt((value) => value + 1);
         setNotice("正在重试保存会话");
@@ -625,6 +681,15 @@ function Workspace({ store }: { store: ProfileStore }) {
   }
   function action(id: string | undefined) {
     if (!id) return;
+    if (id === "provider:check") {
+      if (provider) void checker.start(provider);
+      else setCheck({ status: "failed", message: "请先保存模型配置" });
+      return;
+    }
+    if (id === "provider:cancel") {
+      checker.cancel();
+      return;
+    }
     if (id === "panel:resume") {
       setPanelOpen(true);
       setDiscussionId(null);
@@ -683,15 +748,38 @@ function Workspace({ store }: { store: ProfileStore }) {
         ),
     );
     if (command) {
+      if (command.id === "quit") {
+        try {
+          const entries = recordMessage(history, text).entries;
+          const current = savedSession.current;
+          savedSession.current = store.saveSession(
+            discussionId
+              ? {
+                  ...current,
+                  discussionHistories: { ...current.discussionHistories, [discussionId]: entries },
+                }
+              : { ...current, history: entries },
+          );
+        } catch {
+          setNotice("退出前保存历史失败；输入已保留，请重试保存或用 Ctrl+C 退出");
+          return;
+        }
+      }
       setHistory((current) => recordMessage(current, text));
       if (command.id !== "demo-send") setMessage(emptyMessage());
       runCommand(command.id);
-    } else
+    } else {
+      const hasImages = message.parts.some((part) => part.kind === "image");
       setNotice(
         input.text.startsWith("/")
           ? "未知命令 · Ctrl+P 查看"
-          : "未配置模型；输入已保留。模型设置待 P1.14 接入。",
+          : hasImages && imageRequestStatus(provider)
+            ? imageRequestStatus(provider)!
+            : provider
+              ? "Provider 适配器尚未接入；输入与附件已保留，可在模型设置纠正配置"
+              : "未配置模型；输入已保留。请在设置中编辑模型配置。",
       );
+    }
   }
   function importPaths(text: string, replace = false) {
     try {
@@ -848,7 +936,9 @@ function Workspace({ store }: { store: ProfileStore }) {
       }
     },
     !panelOpen &&
-      (Boolean(overlay) || !formVisible || focus !== "content") &&
+      (Boolean(overlay) ||
+        (!formVisible && !(page === "settings" && providerOpen)) ||
+        focus !== "content") &&
       columns >= 24 &&
       rows >= 12,
     onMouse,
@@ -974,6 +1064,11 @@ function Workspace({ store }: { store: ProfileStore }) {
         else if (link) action(`page:${link.id}`);
       }
     } else if (contains(bodyRect, event.x, event.y)) {
+      if (page === "settings" && providerOpen && !overlay) {
+        if (event.kind === "click") setFocus("content");
+        providerHandle.current?.onMouse(event);
+        return;
+      }
       if (formVisible && !overlay) {
         if (contains(formRect, event.x, event.y)) {
           if (event.kind === "click") setFocus("content");
@@ -1071,7 +1166,50 @@ function Workspace({ store }: { store: ProfileStore }) {
           />
         ) : (
           <>
-            {overlay === "long-text" && longEdit ? (
+            {page === "settings" && providerOpen && !overlay ? (
+              <ProviderForm
+                ref={providerHandle}
+                draft={modelDraft}
+                onChange={(next) => {
+                  if (
+                    JSON.stringify(draftFields(next)) !== JSON.stringify(draftFields(modelDraft))
+                  ) {
+                    checker.cancel(false);
+                    setCheck({ status: "idle", message: "配置已编辑；保存后重新检查连接" });
+                  }
+                  setModelDraft(next);
+                }}
+                rect={bodyRect}
+                active={focus === "content"}
+                check={check}
+                onNavigate={cyclePage}
+                onCommands={() => setOverlay("commands")}
+                onOutsideMouse={onMouse}
+                onClose={() => {
+                  setProviderOpen(false);
+                  setFocus("content");
+                }}
+                onSave={(fields) => {
+                  const saved = store.saveProvider(fields, provider?.revision ?? null);
+                  checker.cancel();
+                  setProvider(saved);
+                  setModelDraft((current) => ({ ...current, error: "" }));
+                  setCheck({
+                    status: "idle",
+                    message: `配置已保存 · 修订 ${saved.revision}；尚未检查连接`,
+                  });
+                }}
+                onCheck={(fields) => {
+                  if (
+                    !provider ||
+                    JSON.stringify(fields) !== JSON.stringify(draftFields(providerDraft(provider)))
+                  )
+                    setCheck({ status: "failed", message: "配置已编辑，请先保存再检查连接" });
+                  else void checker.start(provider);
+                }}
+                onCancelCheck={() => checker.cancel()}
+              />
+            ) : overlay === "long-text" && longEdit ? (
               <Box height={layout.content.height} flexDirection="column">
                 <EditorView
                   value={longEdit.value}
@@ -1211,7 +1349,7 @@ function Workspace({ store }: { store: ProfileStore }) {
                         : formVisible && focus === "content"
                           ? "/ 命令 · Ctrl+S 保存 · Esc 暂离"
                           : focus === "input"
-                            ? `/ 命令 · Enter 发送 · Ctrl+J 换行${history.index === null ? " · 未配置模型" : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
+                            ? `/ 命令 · Enter 发送 · Ctrl+J 换行${history.index === null ? (provider ? " · Provider 未接入" : " · 未配置模型") : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
                             : "/ 命令 · Tab 切页 · ←→ 导航",
                 layout.content.width,
               )}

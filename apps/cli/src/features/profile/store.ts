@@ -10,9 +10,10 @@ import { describeContent } from "./forms.ts";
 import { newSession, restoreSession, SessionSchema, type Session } from "../sessions/contracts.ts";
 import { AssetSchema, manageImage, readManagedImage, type Asset } from "../sources/assets.ts";
 import type { Imported } from "../sources/import.ts";
+import { ProviderConfigSchema, type ProviderConfig } from "../providers/settings.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 3;
+const schemaVersion = 4;
 type Table = "source_revisions" | "fact_revisions";
 const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.string() });
 
@@ -45,7 +46,10 @@ export class ProfileStore {
             CREATE TABLE fact_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0), payload TEXT NOT NULL, PRIMARY KEY (id, revision));
             PRAGMA application_id = ${applicationId}; PRAGMA user_version = 1;
           `);
-        } else if (identity !== applicationId || ![1, 2, schemaVersion].includes(Number(version))) {
+        } else if (
+          identity !== applicationId ||
+          ![1, 2, 3, schemaVersion].includes(Number(version))
+        ) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
         // Validate legacy data before committing schema changes; failures roll back everything.
@@ -64,7 +68,7 @@ export class ProfileStore {
           .map((row) => this.decode(row, SessionSchema));
         if (this.db.prepare("PRAGMA user_version").get()?.user_version === 2) {
           this.db.exec(
-            `CREATE TABLE assets (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version = ${schemaVersion};`,
+            `CREATE TABLE assets (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version = 3;`,
           );
           for (const session of sessions)
             this.db
@@ -76,6 +80,17 @@ export class ProfileStore {
         for (const row of this.db.prepare("SELECT * FROM source_revisions").all())
           this.validateSource(this.decode(row, SourceSchema));
         for (const session of sessions) this.validateMessageSources(session);
+        if (this.db.prepare("PRAGMA user_version").get()?.user_version === 3) {
+          this.db.exec(
+            `CREATE TABLE provider_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (id, revision)); PRAGMA user_version = ${schemaVersion};`,
+          );
+          for (const session of sessions)
+            this.db
+              .prepare("UPDATE sessions SET payload = ? WHERE id = ?")
+              .run(JSON.stringify(session), session.id);
+        }
+        for (const row of this.db.prepare("SELECT * FROM provider_revisions").all())
+          this.decode(row, ProviderConfigSchema);
       });
     } catch (cause) {
       this.db.close();
@@ -85,6 +100,36 @@ export class ProfileStore {
 
   close(): void {
     this.db.close();
+  }
+  getProvider(revision?: number): ProviderConfig | undefined {
+    const row =
+      revision === undefined
+        ? this.db
+            .prepare(
+              "SELECT * FROM provider_revisions WHERE id = 'primary' ORDER BY revision DESC LIMIT 1",
+            )
+            .get()
+        : this.db
+            .prepare("SELECT * FROM provider_revisions WHERE id = 'primary' AND revision = ?")
+            .get(revision);
+    return row ? this.decode(row, ProviderConfigSchema) : undefined;
+  }
+  saveProvider(input: unknown, expectedRevision: number | null = null): ProviderConfig {
+    const fields = ProviderConfigSchema.omit({ id: true, revision: true }).parse(input);
+    return this.transaction(() => {
+      const previous = this.getProvider();
+      if ((previous?.revision ?? null) !== expectedRevision)
+        throw new Error("模型配置已变更，请重新打开后纠正；本次未覆盖");
+      const config = ProviderConfigSchema.parse({
+        ...fields,
+        id: "primary",
+        revision: (previous?.revision ?? 0) + 1,
+      });
+      this.db
+        .prepare("INSERT INTO provider_revisions VALUES (?, ?, ?)")
+        .run(config.id, config.revision, JSON.stringify(config));
+      return config;
+    });
   }
 
   openGeneralSession(): Session {

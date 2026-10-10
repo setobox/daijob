@@ -10,6 +10,7 @@ import { ProfileStore } from "../features/profile/store.ts";
 import type { MouseEvent } from "./mouse.ts";
 import { workspaceLayout } from "./layout.ts";
 import type { Clipboard } from "./clipboard.ts";
+import type { ConnectionProbe } from "../features/providers/settings.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let directory: string;
@@ -27,7 +28,7 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
   vi.useRealTimers();
 });
-async function screen(clipboard?: Clipboard) {
+async function screen(clipboard?: Clipboard, connectionProbe?: ConnectionProbe) {
   const mouseHandlers = new Set<(event: MouseEvent) => void>();
   const mouse = {
     subscribe(handler: (event: MouseEvent) => void) {
@@ -39,7 +40,14 @@ async function screen(clipboard?: Clipboard) {
   };
   let instance: ReturnType<typeof render> | undefined;
   await act(async () => {
-    instance = render(<App store={store} mouse={mouse} {...(clipboard ? { clipboard } : {})} />);
+    instance = render(
+      <App
+        store={store}
+        mouse={mouse}
+        {...(clipboard ? { clipboard } : {})}
+        {...(connectionProbe ? { connectionProbe } : {})}
+      />,
+    );
   });
   if (!instance) throw new Error("render did not create an instance");
   const app = instance;
@@ -73,6 +81,146 @@ async function screen(clipboard?: Clipboard) {
   };
 }
 const paste = (text: string) => `\u001b[200~${text}\u001b[201~`;
+it("retains a panel on persistence failure and reports a successful explicit retry", async () => {
+  const app = await screen();
+  const write = vi.spyOn(store, "saveSession").mockImplementation(() => {
+    throw new Error("write failure");
+  });
+  await chooseCommand(app, "demo-panel");
+  await app.key("\u001b");
+  expect(app.lastFrame()).toContain("会话保存失败");
+  write.mockRestore();
+  await chooseCommand(app, "save-session");
+  expect(app.lastFrame()).toContain("会话已保存");
+  expect(store.openGeneralSession().interaction?.plan.id).toBe("local-panel-demo");
+});
+it("persists an explicitly submitted quit command before unmounting", async () => {
+  const app = await screen();
+  await app.key("/quit");
+  await app.key("\r");
+  expect(store.openGeneralSession().history).toEqual(["/quit"]);
+});
+it.each(["success", "failure"])(
+  "shows the %s check outcome without writing it into the session",
+  async (outcome) => {
+    store.saveProvider({
+      type: "openai-compatible",
+      endpoint: "https://api.example.test/v1",
+      model: "test",
+      credential: { kind: "none" },
+      sendingScope: "conversation",
+      capabilities: {
+        streaming: "unknown",
+        structuredOutput: "unknown",
+        cancellation: "unknown",
+        imageInput: "unknown",
+      },
+    });
+    const app = await screen(undefined, async () =>
+      outcome === "success" ? { ok: true } : { ok: false, code: "authentication" },
+    );
+    await chooseCommand(app, "model");
+    await app.key("\u001b[B".repeat(6));
+    await app.key("\u001b[C");
+    await app.key("\r");
+    expect(app.lastFrame()).toContain(outcome === "success" ? "连接检查成功" : "鉴权失败");
+    expect(store.openGeneralSession().messages).toEqual([]);
+    expect(store.getProvider()?.capabilities.imageInput).toBe("unknown");
+  },
+);
+it.each([
+  [120, 36],
+  [80, 24],
+  [60, 18],
+  [24, 12],
+])(
+  "saves and corrects model settings with masked credential references at %i x %i",
+  async (columns, rows) => {
+    const app = await screen();
+    await app.resize(columns, rows);
+    await chooseCommand(app, "model");
+    await app.key("\u001b[B");
+    await app.key(paste("https://api.example.test/v1"));
+    await app.key("\u001b[B");
+    await app.key("test-model");
+    await app.key("\u001b[B");
+    await app.key(paste("sk-proj-secret-never-store"));
+    expect(app.lastFrame()).not.toContain("sk-proj-secret");
+    await app.key("\u0013");
+    expect(store.getProvider()).toBeUndefined();
+    await app.key("\u0001");
+    await app.key("DAIJOB_TEST_KEY");
+    await app.key("\u0013");
+    expect(store.getProvider()).toMatchObject({
+      model: "test-model",
+      credential: { kind: "env", name: "DAIJOB_TEST_KEY" },
+      sendingScope: "profile-without-contacts",
+      capabilities: { imageInput: "unknown" },
+    });
+    captureFrame(app, "model-saved", columns, rows);
+    await app.key("\u001b[A");
+    await app.key("\u0001");
+    await app.key("corrected-model");
+    await app.key("\u0013");
+    expect(store.getProvider()?.model).toBe("corrected-model");
+    expect(JSON.stringify(store.openGeneralSession())).not.toContain("sk-proj");
+    await app.key("\u001b[B".repeat(4));
+    await app.key("\u001b[C");
+    await app.key("\r");
+    expect(app.lastFrame()).toContain("尚未接入 Provider");
+    captureFrame(app, "model-unavailable", columns, rows);
+    await app.key("\u001b");
+    await chooseCommand(app, "chat");
+    await app.key("新的草稿");
+    await chooseCommand(app, "model");
+    await app.key("\u001b");
+    expect(app.lastFrame()).toContain("新的草稿");
+    await act(async () => {
+      cleanup();
+    });
+    const reopened = await screen();
+    await chooseCommand(reopened, "settings");
+    expect(reopened.lastFrame()).toContain("corrected-model");
+  },
+);
+it("shows cancellable connection checks and ignores late success without losing the configuration", async () => {
+  store.saveProvider({
+    type: "openai-compatible",
+    endpoint: "https://api.example.test/v1",
+    model: "test",
+    credential: { kind: "none" },
+    sendingScope: "conversation",
+    capabilities: {
+      streaming: "unknown",
+      structuredOutput: "unknown",
+      cancellation: "unknown",
+      imageInput: "unknown",
+    },
+  });
+  let complete: (() => void) | undefined;
+  let signal: AbortSignal | undefined;
+  const app = await screen(undefined, (_config, inputSignal) => {
+    signal = inputSignal;
+    return new Promise((resolve) => {
+      complete = () => resolve({ ok: true });
+    });
+  });
+  await chooseCommand(app, "model");
+  await app.key("\u001b[B".repeat(6));
+  await app.key("\u001b[C");
+  await app.key("\r");
+  expect(app.lastFrame()).toContain("正在检查连接");
+  await app.key("\u001b[C");
+  await app.key("\r");
+  expect(signal?.aborted).toBe(true);
+  expect(app.lastFrame()).toContain("检查已取消");
+  await act(async () => {
+    complete?.();
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  expect(app.lastFrame()).toContain("检查已取消");
+  expect(store.getProvider()?.model).toBe("test");
+});
 it.each([
   [120, 36],
   [80, 24],
@@ -92,7 +240,7 @@ it.each([
     const app = await screen();
     await app.resize(columns, rows);
     await app.key(paste(`"${text}" "${image}" "${image}"`));
-    expect(app.lastFrame()).toContain(columns === 24 ? "ge #3]" : "[Image #2]");
+    expect(app.lastFrame()).toContain("[Image #3]");
     await app.key("\r");
     expect(app.lastFrame()).toContain("未配置模型");
     expect(store.openGeneralSession().messages).toEqual([]);
