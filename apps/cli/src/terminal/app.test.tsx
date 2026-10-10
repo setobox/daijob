@@ -343,6 +343,43 @@ async function chooseCommand(app: Awaited<ReturnType<typeof screen>>, id: string
   for (let i = 0; i < index; i++) await app.key("\u001b[B");
   await app.key("\r");
 }
+it("restores submitted messages, command history and a pending panel without running restored commands or executions", async () => {
+  const first = await screen();
+  await first.key("已发送全文");
+  await chooseCommand(first, "demo-send");
+  await chooseCommand(first, "demo-panel");
+  await first.key("\r");
+  await act(async () => {
+    cleanup();
+  });
+  const second = await screen();
+  expect(second.lastFrame()).toContain("已发送全文");
+  expect(second.lastFrame()).toContain("已中断");
+  expect(second.lastFrame()).toContain("项待处理");
+  await second.tick(5000);
+  expect(second.lastFrame()).toContain("已中断");
+  await second.key("\u001b[A");
+  expect(second.lastFrame()).toContain("已发送全文");
+  await chooseCommand(second, "demo-panel");
+  await second.key("\u001b[D");
+  expect(second.lastFrame()).toContain("项目选择与排序");
+});
+it("excludes unsent drafts and form edits from persistence and clears input history explicitly", async () => {
+  const first = await screen();
+  await first.key("未发送草稿");
+  await chooseCommand(first, "settings");
+  expect(store.openGeneralSession().history).toEqual([]);
+  await act(async () => {
+    cleanup();
+  });
+  const second = await screen();
+  expect(second.lastFrame()).not.toContain("未发送草稿");
+  await second.key("/settings");
+  await second.key("\r");
+  expect(store.getSession(store.openGeneralSession().id)?.history).toEqual(["/settings"]);
+  await chooseCommand(second, "clear-history");
+  expect(store.openGeneralSession().history).toEqual([]);
+});
 describe("chat input and temporary conversation", () => {
   it("uses Enter to send, Ctrl+J and Shift+Enter to add lines, and keeps an unconfigured message", async () => {
     const app = await screen();

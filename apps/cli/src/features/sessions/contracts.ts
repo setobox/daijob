@@ -1,0 +1,135 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import {
+  IdSchema,
+  RevisionSchema,
+  WorkspaceSchema,
+  InputSnapshotSchema,
+} from "../../domain/revisions.ts";
+import { InteractionPlanSchema, type Interaction, validAnswer } from "../interaction/plan.ts";
+import { TaskSchema } from "../tasks/contracts.ts";
+import { restoreTask } from "../tasks/lifecycle.ts";
+import { graphemes } from "../../terminal/editor.ts";
+
+const EditorSchema = z
+  .strictObject({
+    text: z.string(),
+    cursor: z.int().nonnegative(),
+    anchor: z.int().nonnegative().optional(),
+  })
+  .refine(
+    (value) =>
+      value.cursor <= graphemes(value.text).length &&
+      (value.anchor ?? 0) <= graphemes(value.text).length,
+  )
+  .transform(({ text, cursor, anchor }) => ({
+    text,
+    cursor,
+    ...(anchor === undefined ? {} : { anchor }),
+  }));
+const AnswerSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("choice"), ids: z.array(IdSchema), supplement: z.string() }),
+  z.strictObject({ kind: z.literal("text"), text: z.string() }),
+  z.strictObject({
+    kind: z.literal("change"),
+    decision: z.enum(["accept", "edit", "exclude"]),
+    text: z.string(),
+  }),
+]);
+export const InteractionSchema = z
+  .strictObject({
+    plan: InteractionPlanSchema,
+    progress: z.record(
+      IdSchema,
+      z.strictObject({
+        answer: AnswerSchema.nullable(),
+        editor: EditorSchema,
+        editing: z.boolean(),
+        control: z.int().min(-1),
+        top: z.int().nonnegative(),
+        changed: z.boolean(),
+        sourceOpen: z.boolean(),
+        sourceTop: z.int().nonnegative(),
+        editorTop: z.int().nonnegative().nullable(),
+      }),
+    ),
+    index: z.int().nonnegative(),
+    summaryRevision: RevisionSchema,
+    status: z.enum(["pending", "completed", "abandoned"]),
+    removed: z.array(z.string()),
+    error: z.string(),
+    summaryTop: z.int().nonnegative(),
+    summaryControl: z.int().min(-1),
+    abandoning: z.boolean(),
+  })
+  .superRefine((state, ctx) => {
+    const ids = state.plan.questions.map((question) => question.id);
+    if (
+      state.index > ids.length ||
+      state.summaryRevision > state.plan.revision ||
+      Object.keys(state.progress).length !== ids.length ||
+      ids.some((id) => !state.progress[id])
+    )
+      ctx.addIssue({ code: "custom", message: "面板题目或版本无效" });
+    for (const question of state.plan.questions) {
+      const progress = state.progress[question.id];
+      if (progress?.answer && !validAnswer(question, progress.answer))
+        ctx.addIssue({ code: "custom", message: "面板答案无效" });
+    }
+  });
+// Keep the runtime contract checked against the persistent schema.
+export const parseInteraction = (value: unknown): Interaction => InteractionSchema.parse(value);
+export const HistorySchema = z
+  .array(z.string().refine((text) => Boolean(text.trim())))
+  .max(100)
+  .refine((entries) => entries.every((text, index) => index === 0 || entries[index - 1] !== text));
+export const SessionSchema = z
+  .strictObject({
+    id: IdSchema,
+    revision: RevisionSchema,
+    workspace: WorkspaceSchema,
+    messages: z.array(
+      z.strictObject({
+        id: IdSchema,
+        role: z.enum(["user", "assistant", "system"]),
+        text: z.string(),
+        inputs: InputSnapshotSchema,
+        discussionId: IdSchema.nullable(),
+      }),
+    ),
+    tasks: z.array(z.strictObject({ task: TaskSchema, text: z.string(), viewOwner: z.string() })),
+    interaction: InteractionSchema.nullable(),
+    history: HistorySchema,
+    discussionHistories: z.record(IdSchema, HistorySchema),
+  })
+  .superRefine((session, ctx) => {
+    if (
+      new Set(session.messages.map((message) => message.id)).size !== session.messages.length ||
+      new Set(session.tasks.map((value) => value.task.id)).size !== session.tasks.length ||
+      session.tasks.some(
+        (value) =>
+          value.task.owner.sessionId !== session.id ||
+          JSON.stringify(value.task.owner.workspace) !== JSON.stringify(session.workspace),
+      )
+    )
+      ctx.addIssue({ code: "custom", message: "消息或任务归属无效" });
+  });
+export type Session = z.infer<typeof SessionSchema>;
+export function newSession(): Session {
+  return {
+    id: randomUUID(),
+    revision: 1,
+    workspace: { kind: "general" },
+    messages: [],
+    tasks: [],
+    interaction: null,
+    history: [],
+    discussionHistories: {},
+  };
+}
+export function restoreSession(session: Session): Session {
+  return {
+    ...session,
+    tasks: session.tasks.map((value) => ({ ...value, task: restoreTask(value.task) })),
+  };
+}

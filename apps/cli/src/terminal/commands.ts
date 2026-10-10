@@ -4,6 +4,8 @@ export const commands = [
   { id: "jobs", label: "岗位（待实现）" },
   { id: "resume", label: "简历（待实现）" },
   { id: "settings", label: "设置" },
+  { id: "clear-history", label: "清除所有输入历史" },
+  { id: "save-session", label: "重试保存会话" },
   { id: "personal", label: "新增基本信息" },
   { id: "employment", label: "新增任职" },
   { id: "project", label: "新增项目实践" },

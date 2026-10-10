@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { randomUUID } from "node:crypto";
 import { Box, Text, useApp, useWindowSize } from "ink";
 import type { ProfileStore } from "../features/profile/store.ts";
 import type { ConfirmedFact, ProfileContent } from "../features/profile/contracts.ts";
@@ -102,6 +103,8 @@ export function App({
   );
 }
 function Workspace({ store }: { store: ProfileStore }) {
+  const [restored] = useState(() => store.openGeneralSession());
+  const savedSession = useRef(restored);
   const { exit } = useApp();
   const clipboardFeedback = useClipboardFeedback();
   const pointer = usePointer();
@@ -115,7 +118,7 @@ function Workspace({ store }: { store: ProfileStore }) {
   const [positions, setPositions] = useState<
     Record<string, { top: number; index: number; action?: string }>
   >({});
-  const [interaction, setInteraction] = useState<Interaction | null>(null);
+  const [interaction, setInteraction] = useState<Interaction | null>(restored.interaction);
   const [panelOpen, setPanelOpen] = useState(false);
   const [discussionId, setDiscussionId] = useState<string | null>(null);
   const [discussionDrafts, setDiscussionDrafts] = useState<Record<string, MessageDraft>>({});
@@ -131,9 +134,17 @@ function Workspace({ store }: { store: ProfileStore }) {
       }));
   };
   const input = messageView(message);
-  const [mainHistory, setMainHistory] = useState(emptyMessageHistory);
+  const [mainHistory, setMainHistory] = useState(() => ({
+    ...emptyMessageHistory(),
+    entries: restored.history,
+  }));
   const [discussionHistories, setDiscussionHistories] = useState<Record<string, MessageHistory>>(
-    {},
+    Object.fromEntries(
+      Object.entries(restored.discussionHistories).map(([id, entries]) => [
+        id,
+        { ...emptyMessageHistory(), entries },
+      ]),
+    ),
   );
   const history = discussionId
     ? (discussionHistories[discussionId] ?? emptyMessageHistory())
@@ -165,8 +176,10 @@ function Workspace({ store }: { store: ProfileStore }) {
     if (next)
       setMessage((current) => editPaste(current, next.id, { value: next.value, top: next.top }));
   }
-  const [messages, setMessages] = useState<string[]>([]);
-  const [demoOwner, setDemoOwner] = useState("");
+  const [messages, setMessages] = useState<string[]>(
+    restored.messages.map((message) => message.text),
+  );
+  const [demoOwner, setDemoOwner] = useState(restored.tasks.at(-1)?.viewOwner ?? "");
   const [conversationViews, setConversationViews] = useState<Record<string, ConversationView>>({});
   const [inputTop, setInputTop] = useState<number | undefined>();
   const [overlay, setOverlay] = useState<"commands" | "help" | "more" | "long-text" | null>(null);
@@ -176,9 +189,60 @@ function Workspace({ store }: { store: ProfileStore }) {
   const form = formId ? forms[formId] : undefined;
   const [category, setCategory] = useState<ProfileContent["type"] | "all">("all");
   const [formVisible, setFormVisible] = useState(false);
-  const [demo, setDemo] = useState<Demo | null>(null);
+  const [demo, setDemo] = useState<Demo | null>(restored.tasks.at(-1) ?? null);
   const [theme, setTheme] = useState<Theme>("auto");
   const [notice, setNotice] = useState("");
+  const [saveAttempt, setSaveAttempt] = useState(0);
+  useEffect(() => {
+    const previous = savedSession.current;
+    const tasks = [...previous.tasks];
+    if (demo) {
+      const value = { ...demo, viewOwner: demoOwner };
+      const index = tasks.findIndex((item) => item.task.id === demo.task.id);
+      if (index === -1) tasks.push(value);
+      else tasks[index] = value;
+    }
+    const next = {
+      ...previous,
+      interaction,
+      tasks,
+      history: mainHistory.entries,
+      discussionHistories: Object.fromEntries(
+        Object.entries(discussionHistories).map(([id, history]) => [id, history.entries]),
+      ),
+      messages: messages.map(
+        (text, index) =>
+          previous.messages[index] ?? {
+            id: randomUUID(),
+            role: "user" as const,
+            text,
+            inputs: [],
+            discussionId,
+          },
+      ),
+    };
+    if (JSON.stringify(next) === JSON.stringify(previous)) return;
+    try {
+      savedSession.current = store.saveSession(next);
+    } catch {
+      setNotice("会话保存失败；内容仍在本次运行保留。请检查数据目录或其他进程后重试。");
+    }
+  }, [
+    store,
+    interaction,
+    demo,
+    demoOwner,
+    messages,
+    mainHistory.entries,
+    discussionHistories,
+    discussionId,
+    saveAttempt,
+  ]);
+  function startDemo() {
+    const next = createDemo();
+    next.task.owner = { sessionId: restored.id, workspace: restored.workspace };
+    setDemo(next);
+  }
   const layout = workspaceLayout(
     columns,
     rows,
@@ -433,6 +497,15 @@ function Workspace({ store }: { store: ProfileStore }) {
         setPanelOpen(true);
         setDiscussionId(null);
         break;
+      case "clear-history":
+        setMainHistory(emptyMessageHistory());
+        setDiscussionHistories({});
+        setNotice("输入历史已清除；已保存消息与面板仍保留");
+        break;
+      case "save-session":
+        setSaveAttempt((value) => value + 1);
+        setNotice("正在重试保存会话");
+        break;
       case "demo-revise":
         if (interaction?.status === "pending") {
           const target = discussionId ?? interaction.plan.questions[0]?.id;
@@ -476,7 +549,7 @@ function Workspace({ store }: { store: ProfileStore }) {
           setHistory((current) => recordMessage(current, messageText(message)));
           setMessage(emptyMessage());
         }
-        setDemo(createDemo());
+        startDemo();
         setDemoOwner(owner);
         updateChat({ mode: "auto", top: null });
         setNotice("本地模拟测试 · 不调用模型、不写资料");
@@ -485,7 +558,7 @@ function Workspace({ store }: { store: ProfileStore }) {
         if (demo && ["queued", "running"].includes(demo.task.state.status))
           setNotice("模拟正在进行，可用 Ctrl+X 停止");
         else {
-          setDemo(createDemo());
+          startDemo();
           setDemoOwner(owner);
           updateChat({ mode: "auto", top: null });
           setNotice("本地模拟已开始；不会写入资料");
