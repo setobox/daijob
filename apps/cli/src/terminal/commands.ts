@@ -1,0 +1,20 @@
+export const commands = [
+  { id: "personal", label: "新增基本信息" },
+  { id: "employment", label: "新增任职" },
+  { id: "project", label: "新增项目实践" },
+  { id: "skill", label: "新增技能自评" },
+  { id: "edit", label: "编辑选中资料" },
+  { id: "demo", label: "模拟流式输出" },
+  { id: "cancel", label: "取消模拟任务" },
+  { id: "help", label: "快捷键帮助" },
+  { id: "quit", label: "退出" },
+] as const;
+export type CommandId = (typeof commands)[number]["id"];
+export function matchingCommands(text: string) {
+  return commands.filter((command) => command.id.startsWith(text.replace(/^\//, "").trim()));
+}
+export type Region = "list" | "detail" | "input";
+export function nextRegion(region: Region, backward: boolean): Region {
+  const regions: Region[] = ["list", "detail", "input"];
+  return regions[(regions.indexOf(region) + (backward ? 2 : 1)) % 3] ?? "list";
+}
