@@ -1,21 +1,18 @@
 {
-  "name": "daijob",
-  "version": "0.0.0",
+  "name": "daijob-workspace",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node tools/dev.mjs",
-    "start": "node apps/server/dist/index.mjs",
+    "dev": "pnpm --filter daijob dev",
+    "start": "pnpm --filter daijob start",
     "build": "vp run -r build",
-    "test": "vp run -r test",
-    "test:e2e": "playwright test",
+    "test": "vp test",
     "typecheck": "vp run -r typecheck",
-    "ready": "vp check && vp run -r typecheck && vp run -r test && vp run -r build",
-    "prepare": "vp config",
-    "pdf:setup": "playwright install chromium"
+    "check": "vp check",
+    "prepare": "vp config"
   },
   "devDependencies": {
-    "@playwright/test": "^1.58.0",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
