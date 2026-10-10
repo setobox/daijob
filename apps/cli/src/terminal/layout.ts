@@ -28,22 +28,25 @@ export function workspaceLayout(columns: number, rows: number, inputRows = 1) {
   const margin = columns >= 60 ? 2 : 1;
   const width = Math.max(2, columns - margin * 2);
   const brandRows = rows >= 24 ? 1 : 0;
-  const navigation: Rect = { x: margin, y: brandRows, width, height: 1 };
-  const context = { ...navigation, y: brandRows + 1 };
+  const brandGap = brandRows;
+  const navigation: Rect = { x: margin, y: brandRows + brandGap, width, height: 1 };
+  const navigationGap = 1;
+  const contentY = navigation.y + navigation.height + navigationGap;
   const editorHeight = clamp(inputRows, Math.min(5, Math.max(1, rows - 17))) || 1;
   const content: Rect = {
     x: margin,
-    y: brandRows + 2,
+    y: contentY,
     width,
-    height: Math.max(1, rows - brandRows - 5 - editorHeight),
+    height: Math.max(1, rows - contentY - 3 - editorHeight),
   };
   const input: Rect = { x: margin, y: content.y + content.height, width, height: editorHeight + 2 };
   const editor = { x: margin + 2, y: input.y + 1, width: width - 2, height: editorHeight };
   return {
     margin,
     brandRows,
+    brandGap,
+    navigationGap,
     navigation,
-    context,
     content,
     input,
     editor,

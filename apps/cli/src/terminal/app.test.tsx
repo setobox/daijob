@@ -74,15 +74,75 @@ async function screen(clipboard?: Clipboard) {
 }
 const paste = (text: string) => `\u001b[200~${text}\u001b[201~`;
 
+describe("revised page appearance", () => {
+  it.each([
+    [120, 36],
+    [80, 24],
+    [60, 18],
+    [24, 12],
+  ])("spaces the page shell and removes redundant headers at %i x %i", async (columns, rows) => {
+    const app = await screen();
+    await app.resize(columns, rows);
+    const layout = workspaceLayout(columns, rows);
+    const lines = app.lastFrame()!.split("\n");
+    expect(lines[layout.navigation.y + 1]?.trim()).toBe("");
+    if (layout.brandRows) {
+      expect(lines[0]).toContain("DAIJOB v0.1");
+      expect(lines[1]?.trim()).toBe("");
+    }
+    expect(app.lastFrame()).not.toContain("大丈夫");
+    expect(lines[layout.editor.y]).toContain("❯");
+    await app.key("保留布局草稿");
+    expect(app.lastFrame()!.split("\n")[layout.editor.y]).toContain("❯ 保留布局草稿");
+    const before = app.lastFrame();
+    await app.mouse({ kind: "click", x: layout.margin, y: layout.navigation.y + 1 });
+    expect(app.lastFrame()).toBe(before);
+    captureFrame(app, "appearance-home", columns, rows);
+    for (const id of ["me", "jobs", "resume", "settings", "chat"]) {
+      await chooseCommand(app, id);
+      const frame = app.lastFrame()!;
+      for (const header of [
+        "对话 / 通用",
+        "资料 · 返回",
+        "岗位 · 返回",
+        "简历 · 返回",
+        "设置 · 返回",
+      ])
+        expect(frame).not.toContain(header);
+      expect(frame).toContain("保留布局草稿");
+      expect(frame.split("\n").length).toBeLessThanOrEqual(rows);
+      expect(frame.split("\n").every((line) => stringWidth(line) <= columns)).toBe(true);
+      captureFrame(app, `appearance-${id}`, columns, rows);
+    }
+  });
+  it("aligns the applied setting and keyboard selection in one marker column", async () => {
+    const app = await screen();
+    await chooseCommand(app, "settings");
+    await app.key("\u001b[B");
+    await app.key("\u001b[B");
+    const lines = app.lastFrame()!.split("\n");
+    const applied = lines.find((line) => line.includes("✓ 跟随终端"));
+    const selected = lines.find((line) => line.includes("› 深色"));
+    expect(applied).toBeDefined();
+    expect(selected).toBeDefined();
+    expect(applied!.indexOf("✓")).toBe(selected!.indexOf("›"));
+    expect(applied!.indexOf("跟随终端")).toBe(selected!.indexOf("深色"));
+    await app.key("\r");
+    await app.key("\u001b[B");
+    expect(app.lastFrame()).toContain("✓ 深色");
+    expect(app.lastFrame()).toContain("› 浅色");
+  });
+});
+
 describe("page shell", () => {
   it("starts in chat, keeps drafts across navigation and labels unavailable pages", async () => {
     const app = await screen();
     expect(app.lastFrame()).toContain("通用对话");
     await app.key("中文👩‍💻草稿");
-    await app.mouse({ kind: "click", x: 9, y: 1 });
+    await app.mouse({ kind: "click", x: 9, y: workspaceLayout(100, 24).navigation.y });
     expect(app.lastFrame()).toContain("新增基本信息");
     expect(app.lastFrame()).toContain("中文👩‍💻草稿");
-    await app.mouse({ kind: "click", x: 15, y: 1 });
+    await app.mouse({ kind: "click", x: 15, y: workspaceLayout(100, 24).navigation.y });
     expect(app.lastFrame()).toContain("待 P2 实现");
     await app.key("\u001b");
     expect(app.lastFrame()).toContain("中文👩‍💻草稿");
@@ -224,11 +284,11 @@ describe("compact local profile forms", () => {
     await app.key("/project");
     await app.key("\r");
     await app.key("项目草稿");
-    await app.mouse({ kind: "click", x: 3, y: 1 });
+    await app.mouse({ kind: "click", x: 3, y: workspaceLayout(100, 24).navigation.y });
     await app.key("/skill");
     await app.key("\r");
     await app.key("技能草稿");
-    await app.mouse({ kind: "click", x: 3, y: 1 });
+    await app.mouse({ kind: "click", x: 3, y: workspaceLayout(100, 24).navigation.y });
     await app.key("/project");
     await app.key("\r");
     expect(app.lastFrame()).toContain("项目草稿");
@@ -248,12 +308,12 @@ describe("compact local profile forms", () => {
     fail.mockRestore();
     await app.key("\u0013");
     expect(store.listFacts()).toHaveLength(1);
-    await app.mouse({ kind: "click", x: 3, y: 1 });
+    await app.mouse({ kind: "click", x: 3, y: workspaceLayout(100, 24).navigation.y });
     await app.key("/skill");
     await app.key("\r");
     expect(app.lastFrame()).toContain("技能草稿");
     await app.mouse({ kind: "click", x: 13, y: 17 });
-    await app.mouse({ kind: "click", x: 3, y: 1 });
+    await app.mouse({ kind: "click", x: 3, y: workspaceLayout(100, 24).navigation.y });
     await app.key("/skill");
     await app.key("\r");
     expect(app.lastFrame()).not.toContain("技能草稿");
@@ -304,7 +364,7 @@ describe("chat input and temporary conversation", () => {
     expect(app.lastFrame()).toContain("[Pasted text #1 +6 lines]");
     expect(store.listFacts()).toHaveLength(0);
     await app.key("\u000f");
-    expect(app.lastFrame()).toContain("长文本编辑");
+    expect(app.lastFrame()).toContain("保存编辑 Ctrl+S");
     await app.key("末尾");
     await app.key("\u0013");
     expect(app.lastFrame()).toContain("Pasted text");
@@ -356,7 +416,7 @@ describe("chat input and temporary conversation", () => {
     await app.key("/me");
     await app.key("\r");
     await chooseCommand(app, "demo");
-    await app.mouse({ kind: "click", x: 15, y: 1 });
+    await app.mouse({ kind: "click", x: 15, y: workspaceLayout(100, 24).navigation.y });
     await app.mouse({ kind: "click", x: 4, y: 21 });
     await app.key("保留后台草稿");
     await app.tick(5000);
@@ -482,7 +542,7 @@ describe("generic interaction panel", () => {
     const app = await screen();
     await app.key("底部原草稿");
     await chooseCommand(app, "demo-panel");
-    await app.mouse({ kind: "click", x: 9, y: 1 });
+    await app.mouse({ kind: "click", x: 9, y: workspaceLayout(100, 24).navigation.y });
     expect(app.lastFrame()).toContain("本地测试面板");
     await app.key("\u001b[C");
     await app.key("\u001b[C");
@@ -602,10 +662,13 @@ it("locates a long-text click in the manually scrolled viewport", async () => {
     paste(Array.from({ length: 20 }, (_, i) => `行${String(i + 1).padStart(2, "0")}`).join("\n")),
   );
   await app.key("\u000f");
-  await app.mouse({ kind: "wheel", x: 3, y: 3, direction: -1 });
-  await app.mouse({ kind: "click", x: 2, y: 3 });
+  const layout = workspaceLayout(100, 24);
+  await app.mouse({ kind: "wheel", x: layout.content.x + 1, y: layout.content.y, direction: -1 });
+  const firstVisible = app.lastFrame()!.split("\n")[layout.content.y]!.trim();
+  expect(firstVisible).toMatch(/^行\d{2}$/);
+  await app.mouse({ kind: "click", x: layout.content.x, y: layout.content.y });
   await app.key("X");
-  expect(app.lastFrame()).toContain("X行02");
+  expect(app.lastFrame()).toContain(`X${firstVisible}`);
 });
 
 describe("milestone draft acceptance", () => {

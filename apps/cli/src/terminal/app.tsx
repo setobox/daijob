@@ -194,6 +194,7 @@ function Workspace({ store }: { store: ProfileStore }) {
     (chatView.mode === "reading" || (chatView.mode === "auto" && running && demoOwner === owner));
   const split = splitConversation(layout.content, expanded);
   const bodyRect = split.business;
+  const formRect = { ...bodyRect, y: bodyRect.y + 1, height: Math.max(1, bodyRect.height - 1) };
   const longActionRect = {
     ...layout.content,
     y: layout.content.y + layout.content.height - 1,
@@ -279,7 +280,8 @@ function Workspace({ store }: { store: ProfileStore }) {
         lines.push({ text: `继续未保存表单 · ${labels[saved.type]}`, action: `form:${id}` });
       for (const id of ["all", "personal", "employment", "project", "skill"] as const)
         lines.push({
-          text: `${category === id ? "✓ " : ""}${id === "all" ? "全部资料" : labels[id]}`,
+          text: id === "all" ? "全部资料" : (labels[id] ?? id),
+          checked: category === id,
           action: `category:${id}`,
         });
       if (!facts.length) addText("资料为空；无需模型即可手动新增。");
@@ -296,7 +298,8 @@ function Workspace({ store }: { store: ProfileStore }) {
     addText("显示设置 · 本次运行有效");
     lines.push(
       ...themes.map((item) => ({
-        text: `${item.id === theme ? "✓ " : ""}${item.label}`,
+        text: item.label,
+        checked: item.id === theme,
         action: `theme:${item.id}`,
       })),
     );
@@ -333,16 +336,6 @@ function Workspace({ store }: { store: ProfileStore }) {
     ...line,
     selected: focus === "content" && i === index,
   }));
-  const context = overlay
-    ? {
-        commands: "命令面板",
-        help: "快捷键",
-        more: "更多页面",
-        "long-text": "长文本编辑 · 保存不发送",
-      }[overlay]
-    : page === "me" && selected
-      ? `资料 / ${labels[selected.content.type]} / ${factTitle(selected.content)}${sourceOpen ? " / 来源" : ""}`
-      : (navigation.find((item) => item.id === page)?.label ?? "通用对话");
   useEffect(() => {
     if (!demo || !["queued", "running"].includes(demo.task.state.status)) return;
     const timer = setInterval(
@@ -828,8 +821,10 @@ function Workspace({ store }: { store: ProfileStore }) {
       }
     } else if (contains(bodyRect, event.x, event.y)) {
       if (formVisible && !overlay) {
-        if (event.kind === "click") setFocus("content");
-        formHandle.current?.onMouse(event);
+        if (contains(formRect, event.x, event.y)) {
+          if (event.kind === "click") setFocus("content");
+          formHandle.current?.onMouse(event);
+        }
         return;
       }
       if (event.kind === "wheel")
@@ -857,28 +852,31 @@ function Workspace({ store }: { store: ProfileStore }) {
         const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
         setInputTop(clamp(view.top + event.direction * 3, view.maxTop));
       }
-    } else if (!overlay && event.kind === "click" && contains(layout.context, event.x, event.y)) {
-      if (formVisible) closeForm(false);
-      else back();
     } else if (event.kind === "click" && event.y === layout.footer.y)
       setOverlay((current) => (current ? null : "commands"));
   }
   const tooSmall = columns < 24 || rows < 12;
-  if (tooSmall) return <Text>请放大终端至 24×12。Ctrl+C 退出。</Text>;
+  if (tooSmall)
+    return (
+      <Text {...(colors.muted ? { color: colors.muted } : {})}>
+        请放大终端至 24×12。Ctrl+C 退出。
+      </Text>
+    );
   return (
     <SurfaceTheme value={colors}>
       <Box flexDirection="column" width={columns} height={rows} paddingX={layout.margin}>
         {layout.brandRows > 0 && (
-          <Text>
+          <Text {...(colors.muted ? { color: colors.muted } : {})}>
             <Text {...(colors.blue ? { color: colors.blue } : {})} bold>
               DAI
             </Text>
             <Text {...(colors.cyan ? { color: colors.cyan } : {})} bold>
               JOB
             </Text>{" "}
-            v0.1 · 大丈夫～
+            v0.1
           </Text>
         )}
+        <Box height={layout.brandGap} />
         <Links
           links={nav}
           rect={layout.navigation}
@@ -889,18 +887,8 @@ function Workspace({ store }: { store: ProfileStore }) {
                 ? "more"
                 : page
           }
-          color={colors.blue}
         />
-        <Text bold wrap="truncate" {...(colors.blue ? { color: colors.blue } : {})}>
-          {fit(
-            panelOpen && interaction
-              ? `交互计划 / ${interaction.plan.questions[interaction.index]?.title ?? interaction.plan.target.label}`
-              : formVisible && form && !overlay
-                ? `资料 / ${form.fact ? "编辑" : "新增"}${labels[form.type]} · 未保存`
-                : `${context}${page !== "chat" || overlay ? " · 返回" : ` / 通用${demo ? ` · 本地模拟 ${demoStatus(demo)}` : ""}`}`,
-            layout.content.width,
-          )}
-        </Text>
+        <Box height={layout.navigationGap} />
         {panelOpen && interaction ? (
           <InteractionPanel
             errorColor={colors.error}
@@ -946,49 +934,73 @@ function Workspace({ store }: { store: ProfileStore }) {
                 />
               </Box>
             ) : formVisible && form && !overlay ? (
-              <ProfileForm
-                errorColor={colors.error}
-                onNavigate={cyclePage}
-                ref={formHandle}
-                type={form.type}
-                {...(form.fact ? { fact: form.fact } : {})}
-                {...(form.fact && store.getFact(form.fact.id)
-                  ? { latest: store.getFact(form.fact.id)! }
-                  : {})}
-                rect={bodyRect}
-                active={focus === "content"}
-                draft={form.draft}
-                onChange={(draft) => {
-                  if (formId) setForms((current) => ({ ...current, [formId]: { ...form, draft } }));
-                }}
-                onClose={(discard) => {
-                  closeForm(discard);
-                  setFocus("input");
-                }}
-                onCommands={() => setOverlay("commands")}
-                onOutsideMouse={onMouse}
-                onSave={(content) => {
-                  try {
-                    const saved = store.saveManual(content, form.fact);
-                    setFacts(store.listFacts());
-                    setSelectedId(saved.id);
-                    setSourceOpen(false);
-                    closeForm(true);
-                    setFocus("content");
-                    setNotice(`已保存${labels[content.type]} · 修订 ${saved.revision} · 用户自述`);
-                  } catch (cause) {
-                    if (cause instanceof Error && cause.message.startsWith("资料已变更"))
-                      throw cause;
-                    throw new Error("保存失败，输入已保留；请检查数据目录或数据库", { cause });
-                  }
-                }}
-              />
+              <Box height={bodyRect.height} flexDirection="column">
+                <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
+                  {fit(
+                    `${form.fact ? "编辑" : "新增"}${labels[form.type]} · 未保存`,
+                    bodyRect.width,
+                  )}
+                </Text>
+                <ProfileForm
+                  errorColor={colors.error}
+                  onNavigate={cyclePage}
+                  ref={formHandle}
+                  type={form.type}
+                  {...(form.fact ? { fact: form.fact } : {})}
+                  {...(form.fact && store.getFact(form.fact.id)
+                    ? { latest: store.getFact(form.fact.id)! }
+                    : {})}
+                  rect={formRect}
+                  active={focus === "content"}
+                  draft={form.draft}
+                  onChange={(draft) => {
+                    if (formId)
+                      setForms((current) => ({ ...current, [formId]: { ...form, draft } }));
+                  }}
+                  onClose={(discard) => {
+                    closeForm(discard);
+                    setFocus("input");
+                  }}
+                  onCommands={() => setOverlay("commands")}
+                  onOutsideMouse={onMouse}
+                  onSave={(content) => {
+                    try {
+                      const saved = store.saveManual(content, form.fact);
+                      setFacts(store.listFacts());
+                      setSelectedId(saved.id);
+                      setSourceOpen(false);
+                      closeForm(true);
+                      setFocus("content");
+                      setNotice(
+                        `已保存${labels[content.type]} · 修订 ${saved.revision} · 用户自述`,
+                      );
+                    } catch (cause) {
+                      if (cause instanceof Error && cause.message.startsWith("资料已变更"))
+                        throw cause;
+                      throw new Error("保存失败，输入已保留；请检查数据目录或数据库", { cause });
+                    }
+                  }}
+                />
+              </Box>
             ) : (
               <Lines lines={displayed} rect={bodyRect} top={top} />
             )}
             {expanded && (
               <>
-                <Text wrap="truncate" {...(colors.cyan ? { color: colors.cyan } : {})} underline>
+                <Text
+                  wrap="truncate"
+                  {...(colors.muted
+                    ? {
+                        color:
+                          pointer && contains(split.divider, pointer.x, pointer.y)
+                            ? colors.hoverText!
+                            : colors.muted,
+                      }
+                    : {})}
+                  {...(pointer && contains(split.divider, pointer.x, pointer.y) && colors.hover
+                    ? { backgroundColor: colors.hover }
+                    : {})}
+                >
                   {columns < 40 ? "── 对话 · 收起 ──" : "── 对话 · 本地模拟 · 收起 ──"}
                 </Text>
                 <Conversation
@@ -1003,7 +1015,9 @@ function Workspace({ store }: { store: ProfileStore }) {
               {"─".repeat(layout.input.width)}
             </Text>
             <Box height={layout.editor.height}>
-              <Text {...(colors.cyan ? { color: colors.cyan } : {})}>› </Text>
+              <Text bold {...(colors.muted ? { color: colors.muted } : {})}>
+                ❯{" "}
+              </Text>
               <EditorView
                 value={input}
                 columns={layout.editor.width}
@@ -1019,7 +1033,14 @@ function Workspace({ store }: { store: ProfileStore }) {
             </Text>
             <Text
               wrap="truncate"
-              {...(colors.muted ? { color: colors.muted } : {})}
+              {...(colors.muted
+                ? {
+                    color:
+                      pointer && contains(layout.footer, pointer.x, pointer.y)
+                        ? colors.hoverText!
+                        : colors.muted,
+                  }
+                : {})}
               {...(pointer && contains(layout.footer, pointer.x, pointer.y) && colors.hover
                 ? { backgroundColor: colors.hover }
                 : {})}

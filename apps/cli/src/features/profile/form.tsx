@@ -394,7 +394,7 @@ export function ProfileForm({
     return (
       <Box height={rect.height} flexDirection="column">
         <Box height={areaHeight} flexDirection="column">
-          <Text>
+          <Text {...(colors.muted ? { color: colors.muted } : {})}>
             {diff
               .slice(
                 clamp(draft.top, diff.length - areaHeight),
@@ -418,7 +418,7 @@ export function ProfileForm({
             if (i !== editorStart) return null;
             return (
               <Box key={`editor-${field}`} height={editorRows}>
-                <Text {...(colors.cyan ? { color: colors.cyan } : {})}>
+                <Text {...(colors.muted ? { color: colors.muted } : {})}>
                   {narrow || draft.expanded
                     ? "  "
                     : padCells(`› ${labels[field ?? ""]?.replace(/（.*）/, "") ?? ""}`, labelWidth)}
@@ -439,7 +439,22 @@ export function ProfileForm({
             <Text
               key={i}
               wrap="truncate"
-              {...(row && colors.cyan ? { color: colors.cyan } : {})}
+              {...(colors.muted
+                ? {
+                    color:
+                      row &&
+                      pointer &&
+                      contains({ ...rect, y: rect.y + i, height: 1 }, pointer.x, pointer.y)
+                        ? colors.hoverText!
+                        : colors.muted,
+                  }
+                : {})}
+              inverse={Boolean(
+                row &&
+                pointer &&
+                contains({ ...rect, y: rect.y + i, height: 1 }, pointer.x, pointer.y) &&
+                !colors.hover,
+              )}
               {...(row &&
               pointer &&
               contains({ ...rect, y: rect.y + i, height: 1 }, pointer.x, pointer.y) &&
