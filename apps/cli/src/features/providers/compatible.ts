@@ -34,7 +34,7 @@ export type ProviderRequest = {
   messages: Session["messages"];
   facts: ConfirmedFact[];
   purpose: ProviderResult["kind"];
-  instruction?: string;
+  instruction?: string | undefined;
 };
 export type ProviderEvent =
   | { type: "delta"; text: string }

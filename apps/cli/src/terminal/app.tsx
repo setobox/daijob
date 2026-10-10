@@ -73,6 +73,19 @@ import { importFiles, looksLikePaths, parsePaths } from "../features/sources/imp
 import { attachImports, attachPaste, messageContent, fromMessageContent } from "./message.ts";
 import { ProviderForm, providerDraft, draftFields } from "../features/providers/form.tsx";
 import {
+  compatibleProvider,
+  ProviderFailure,
+  type ProviderStream,
+} from "../features/providers/compatible.ts";
+import {
+  createExecution,
+  retryExecution,
+  TaskRunner,
+  type Execution,
+} from "../features/tasks/execution.ts";
+import { contextFacts } from "../features/providers/settings.ts";
+import type { InputSnapshot } from "../domain/revisions.ts";
+import {
   ConnectionCheck,
   credentialStatus,
   imageRequestStatus,
@@ -101,24 +114,32 @@ export function App({
   mouse,
   clipboard,
   connectionProbe,
+  providerStream,
 }: {
   store: ProfileStore;
   mouse?: MouseSource;
   clipboard?: Clipboard;
   connectionProbe?: ConnectionProbe;
+  providerStream?: ProviderStream;
 }) {
   return (
     <TerminalInput {...(mouse ? { mouse } : {})} {...(clipboard ? { clipboard } : {})}>
-      <Workspace store={store} {...(connectionProbe ? { connectionProbe } : {})} />
+      <Workspace
+        store={store}
+        {...(connectionProbe ? { connectionProbe } : {})}
+        {...(providerStream ? { providerStream } : {})}
+      />
     </TerminalInput>
   );
 }
 function Workspace({
   store,
   connectionProbe,
+  providerStream,
 }: {
   store: ProfileStore;
   connectionProbe?: ConnectionProbe;
+  providerStream?: ProviderStream;
 }) {
   const [restored] = useState(() => store.openGeneralSession());
   const savedSession = useRef(restored);
@@ -215,6 +236,67 @@ function Workspace({
   const [checker] = useState(() => new ConnectionCheck(setCheck, connectionProbe));
   useEffect(() => () => checker.cancel(false), [checker]);
   const [notice, setNotice] = useState("");
+  const [runner] = useState(
+    () =>
+      new TaskRunner(
+        providerStream ??
+          compatibleProvider({
+            readImage: (id) => {
+              const asset = store.getAsset(id);
+              if (!asset) throw new Error("附件缺失");
+              return { asset, data: store.readImage(id) };
+            },
+          }).stream,
+        (value) => {
+          setDemo(value);
+          if (value.task.state.status === "failed")
+            setNotice(
+              `${value.task.state.code === "timeout" ? "请求超时" : new ProviderFailure(value.task.state.code).message}；输入与附件已保留，可显式重试`,
+            );
+        },
+        (inputs) => currentInputs(inputs),
+        (result, value) => {
+          const discussion = value.execution.request.messages.at(-1)?.discussionId ?? null;
+          const sent = value.execution.request.messages.at(-1);
+          const clearSent = (draft: MessageDraft): MessageDraft =>
+            sent &&
+            messageText(draft) === sent.text &&
+            JSON.stringify(messageContent(draft).filter((part) => part.kind === "image")) ===
+              JSON.stringify(sent.content.filter((part) => part.kind === "image"))
+              ? emptyMessage()
+              : draft;
+          if (discussion)
+            setDiscussionDrafts((current) => ({
+              ...current,
+              [discussion]: clearSent(current[discussion] ?? emptyMessage()),
+            }));
+          else setMainMessage(clearSent);
+          setSubmittedMessages((current) => [
+            ...current,
+            {
+              id: `${value.task.id}/${value.task.attemptId}/reply`,
+              role: "assistant",
+              text: result.text,
+              inputs: value.task.inputs,
+              discussionId: discussion,
+              content: [{ kind: "text", text: result.text, importMethod: "typed" }],
+            },
+          ]);
+        },
+      ),
+  );
+  useEffect(() => () => runner.stop(), [runner]);
+  function currentInputs(inputs: InputSnapshot): InputSnapshot {
+    return inputs.flatMap((ref) => {
+      const value =
+        ref.kind === "source"
+          ? store.getSource(ref.id)
+          : ref.kind === "profile"
+            ? store.getFact(ref.id)
+            : undefined;
+      return value ? [{ kind: ref.kind, id: value.id, revision: value.revision }] : [];
+    });
+  }
   const [saveAttempt, setSaveAttempt] = useState(0);
   const handledSaveAttempt = useRef(0);
   useEffect(() => {
@@ -344,9 +426,7 @@ function Workspace({
     );
   } else if (page === "chat") {
     if (!demo && !messages.length) {
-      addText(
-        provider ? `通用对话 · ${provider.model} · Provider 尚未接入` : "通用对话 · 未配置模型",
-      );
+      addText(provider ? `通用对话 · ${provider.model}` : "通用对话 · 未配置模型");
       lines.push({ text: "整理我的经历 · 手动维护资料", action: "page:me" });
       addText(
         "Enter 发送；未配置模型时保留输入。\n/demo 是本地流式测试；/demo-send 以当前草稿测试全文发送。",
@@ -408,8 +488,8 @@ function Workspace({
     lines.push({ text: "模型设置 · 编辑配置", action: "command:model" });
     addText(
       provider
-        ? `当前模型：${provider.model} · 修订 ${provider.revision}\n${credentialStatus(provider)}\n发送：${provider.sendingScope === "conversation" ? "仅本会话" : "本会话与资料，排除电话／邮箱"}\n图片：${provider.capabilities.imageInput === "supported" ? "支持（用户核实）" : provider.capabilities.imageInput === "unsupported" ? "不支持" : "未知"}\nProvider 适配器尚未接入；真实连接待后续验收`
-        : "当前未配置模型；可先保存配置，Provider 适配器尚未接入",
+        ? `当前模型：${provider.model} · 修订 ${provider.revision}\n${credentialStatus(provider)}\n发送：${provider.sendingScope === "conversation" ? "仅本会话" : "本会话与资料，排除电话／邮箱"}\n图片：${provider.capabilities.imageInput === "supported" ? "支持（用户核实）" : provider.capabilities.imageInput === "unsupported" ? "不支持" : "未知"}\n兼容服务已接入；连接与图片能力分别检查`
+        : "当前未配置模型；请先保存配置",
     );
     lines.push(
       { text: "检查连接", action: "provider:check" },
@@ -430,7 +510,7 @@ function Workspace({
     });
   if (discussionId && !overlay)
     lines.unshift({
-      text: `正在讨论：${interaction?.plan.questions.find((question) => question.id === discussionId)?.title ?? "问题"} · 未接入模型`,
+      text: `正在讨论：${interaction?.plan.questions.find((question) => question.id === discussionId)?.title ?? "问题"}`,
     });
   if (notice && !overlay)
     lines.unshift(...layoutText(notice, bodyRect.width).lines.map((text) => ({ text })));
@@ -449,7 +529,7 @@ function Workspace({
     selected: focus === "content" && i === index,
   }));
   useEffect(() => {
-    if (!demo || !["queued", "running"].includes(demo.task.state.status)) return;
+    if (!demo || demo.execution || !["queued", "running"].includes(demo.task.state.status)) return;
     const timer = setInterval(
       () => setDemo((current) => (current ? advanceDemo(current) : null)),
       160,
@@ -662,6 +742,13 @@ function Workspace({
       case "demo-fail":
       case "demo-interrupt":
       case "cancel": {
+        if (demo?.execution) {
+          if (id === "cancel") {
+            runner.stop();
+            setNotice("任务已停止；输入、附件与部分输出已保留");
+          } else setNotice("模拟命令不能修改真实任务");
+          break;
+        }
         if (!running) {
           setNotice("当前没有进行中的模拟");
           break;
@@ -676,6 +763,16 @@ function Workspace({
       }
       case "quit":
         exit();
+        break;
+      case "retry":
+        if (
+          demo?.execution &&
+          ["failed", "cancelled", "interrupted", "expired"].includes(demo.task.state.status)
+        ) {
+          const next = retryExecution(demo as Execution);
+          runner.start(next);
+          setNotice("已显式重试原输入与配置快照；执行身份已更新");
+        } else setNotice("当前没有可重试的真实任务");
         break;
     }
   }
@@ -770,6 +867,85 @@ function Workspace({
       runCommand(command.id);
     } else {
       const hasImages = message.parts.some((part) => part.kind === "image");
+      if (!input.text.startsWith("/") && provider && !(hasImages && imageRequestStatus(provider))) {
+        if (running) {
+          setNotice("本会话已有执行；可用 Ctrl+X 停止");
+          return;
+        }
+        try {
+          let content = messageContent(message);
+          if (text.trim()) {
+            const source = store.saveSource({
+              id: randomUUID(),
+              revision: 1,
+              kind: "source",
+              origin: { kind: "user-statement" },
+              text,
+            });
+            content = content.map((part) =>
+              part.kind === "text" && !part.source
+                ? { ...part, source: { id: source.id, revision: source.revision } }
+                : part,
+            );
+          }
+          const selectedFacts = contextFacts(provider, store.listFacts());
+          const inputs: InputSnapshot = Array.from(
+            new Map(
+              [
+                ...content.flatMap((part) =>
+                  part.kind === "text" && part.source
+                    ? [{ kind: "source" as const, ...part.source }]
+                    : [],
+                ),
+                ...selectedFacts.map((fact) => ({
+                  kind: "profile" as const,
+                  id: fact.id,
+                  revision: fact.revision,
+                })),
+              ].map((ref) => [`${ref.kind}:${ref.id}`, ref]),
+            ).values(),
+          );
+          const userMessage = {
+            id: randomUUID(),
+            role: "user" as const,
+            text,
+            content,
+            inputs,
+            discussionId,
+          };
+          const requestMessages = [
+            ...submittedMessages.filter((item) => item.discussionId === discussionId),
+            userMessage,
+          ];
+          const allInputs = Array.from(
+            new Map(
+              requestMessages
+                .flatMap((item) => item.inputs)
+                .concat(inputs)
+                .map((ref) => [`${ref.kind}:${ref.id}`, ref]),
+            ).values(),
+          );
+          const next = createExecution(
+            {
+              config: provider,
+              purpose: "message",
+              messages: requestMessages,
+              facts: store.listFacts(),
+            },
+            { sessionId: restored.id, workspace: restored.workspace },
+            allInputs,
+          );
+          setDemoOwner(owner);
+          runner.start(next);
+          setSubmittedMessages((current) => [...current, userMessage]);
+          setHistory((current) => recordMessage(current, text));
+          updateChat({ mode: "auto", top: null });
+          setNotice("真实任务已开始；输入与附件保留，可用 Ctrl+X 停止");
+        } catch {
+          setNotice("请求准备失败；请检查配置、来源或附件，输入已保留");
+        }
+        return;
+      }
       setNotice(
         input.text.startsWith("/")
           ? "未知命令 · Ctrl+P 查看"
@@ -1349,7 +1525,7 @@ function Workspace({
                         : formVisible && focus === "content"
                           ? "/ 命令 · Ctrl+S 保存 · Esc 暂离"
                           : focus === "input"
-                            ? `/ 命令 · Enter 发送 · Ctrl+J 换行${history.index === null ? (provider ? " · Provider 未接入" : " · 未配置模型") : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
+                            ? `/ 命令 · Enter 发送 · Ctrl+J 换行${history.index === null ? (provider ? " · 模型已配置" : " · 未配置模型") : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
                             : "/ 命令 · Tab 切页 · ←→ 导航",
                 layout.content.width,
               )}

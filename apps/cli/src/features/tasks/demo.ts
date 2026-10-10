@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { TaskSchema, type Task, type TaskEvent } from "./contracts.ts";
 import { cancelTask, receiveTaskEvent, restoreTask } from "./lifecycle.ts";
+import type { ExecutionMetadata } from "./execution.ts";
 
-export type Demo = { task: Task; text: string };
+export type Demo = { task: Task; text: string; execution?: ExecutionMetadata | undefined };
 export const demoChunks = [
   "这是本地模拟流式输出。\n",
   ...Array.from(
