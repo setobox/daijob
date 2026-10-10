@@ -139,7 +139,11 @@ export function removePaste(draft: MessageDraft, id: number): MessageDraft {
 }
 export function adjacentPaste(draft: MessageDraft) {
   const selected = draft.parts.find((part) => part.kind === "paste" && part.id === draft.selected);
-  const part = selected ?? draft.parts[draft.cursor] ?? draft.parts[draft.cursor - 1];
+  const part =
+    selected ??
+    [draft.parts[draft.cursor], draft.parts[draft.cursor - 1]].find(
+      (part) => part?.kind === "paste",
+    );
   return part?.kind === "paste" ? part : undefined;
 }
 export function cursorAt(value: Editor, columns: number, x: number, y: number): number {
