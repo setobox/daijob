@@ -6,14 +6,19 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ConfirmedFactSchema, ProfileContentSchema, type ConfirmedFact } from "./contracts.ts";
 import { SourceSchema, resolveCitation, type Source } from "../sources/contracts.ts";
-import { describeContent } from "./forms.ts";
+import { describeContent, factTitle } from "./forms.ts";
 import { newSession, restoreSession, SessionSchema, type Session } from "../sessions/contracts.ts";
 import { AssetSchema, manageImage, readManagedImage, type Asset } from "../sources/assets.ts";
 import type { Imported } from "../sources/import.ts";
 import { ProviderConfigSchema, type ProviderConfig } from "../providers/settings.ts";
+import { inputsAreCurrent, type InputSnapshot } from "../../domain/revisions.ts";
+import { reviewInteraction, reviewedProposals } from "../proposals/review.ts";
+import { confirmProposal, rejectProposal } from "../proposals/lifecycle.ts";
+import { confirmInteraction, abandonInteraction, type Interaction } from "../interaction/plan.ts";
+import type { Proposal } from "../proposals/contracts.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 5;
+const schemaVersion = 6;
 type Table = "source_revisions" | "fact_revisions";
 const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.string() });
 
@@ -48,7 +53,7 @@ export class ProfileStore {
           `);
         } else if (
           identity !== applicationId ||
-          ![1, 2, 3, 4, schemaVersion].includes(Number(version))
+          ![1, 2, 3, 4, 5, schemaVersion].includes(Number(version))
         ) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
@@ -96,6 +101,18 @@ export class ProfileStore {
             this.db
               .prepare("UPDATE sessions SET payload = ? WHERE id = ?")
               .run(JSON.stringify(session), session.id);
+          this.db.exec("PRAGMA user_version = 5");
+        }
+        if (this.db.prepare("PRAGMA user_version").get()?.user_version === 5) {
+          for (const session of sessions) {
+            if (session.profileReview && session.interaction?.plan.id === session.profileReview.id)
+              session.interaction.plan.target = reviewInteraction(
+                session.profileReview,
+              ).plan.target;
+            this.db
+              .prepare("UPDATE sessions SET payload = ? WHERE id = ?")
+              .run(JSON.stringify(session), session.id);
+          }
           this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
         }
       });
@@ -172,6 +189,117 @@ export class ProfileStore {
     return this.transaction(() => this.writeSession(session));
   }
 
+  /** Re-read all bases under the writer lock; facts and the consent receipt commit together. */
+  submitProfileReview(
+    input: unknown,
+    expectedPlanRevision: number,
+    decision: "confirm" | "reject" = "confirm",
+  ): { session: Session; facts: ConfirmedFact[]; outcome: "applied" | "unchanged" } {
+    const requested = SessionSchema.parse(input);
+    return this.transaction(() => {
+      const stored = this.getSession(requested.id);
+      const review = stored?.profileReview;
+      const panel = requested.interaction;
+      if (
+        !stored ||
+        !review ||
+        !panel ||
+        review.target !== "profile" ||
+        requested.profileReview?.id !== review.id ||
+        panel.plan.id !== review.id ||
+        review.revision !== expectedPlanRevision ||
+        panel.plan.revision !== review.revision
+      )
+        throw new Error("计划版本或更新对象已变化，请返回核对；整批未提交");
+      if (review.submission) return { session: stored, facts: [], outcome: "unchanged" };
+      if (
+        stored.revision !== requested.revision ||
+        JSON.stringify(requested.profileReview) !== JSON.stringify(review) ||
+        stored.interaction?.status !== "pending" ||
+        panel.status !== "pending" ||
+        JSON.stringify(stored.interaction.plan) !== JSON.stringify(panel.plan) ||
+        panel.plan.target.kind !== "profile" ||
+        JSON.stringify(panel.plan.questions) !==
+          JSON.stringify(reviewInteraction(review).plan.questions)
+      )
+        throw new Error("会话、计划或提案修订已变化，请重新打开核对；整批未提交");
+
+      const facts: ConfirmedFact[] = [];
+      let proposals: Proposal[];
+      let interaction: Interaction;
+      if (decision === "reject") {
+        interaction = abandonInteraction(panel);
+        proposals = review.proposals.map((proposal) => rejectProposal(proposal, proposal.revision));
+      } else {
+        if (panel.summaryRevision !== expectedPlanRevision)
+          throw new Error("汇总版本已变化，请返回核对；整批未提交");
+        const currentInputs = this.currentInputs(review.inputs);
+        if (!inputsAreCurrent(review.inputs, currentInputs)) {
+          const expired = review.proposals.find(
+            (proposal) => !inputsAreCurrent(proposal.inputs, currentInputs),
+          );
+          throw new Error(
+            `${expired ? `「${factTitle(expired.change.after)}」` : "计划"}的依据已过期；整批未提交，审阅选择已保留`,
+          );
+        }
+        interaction = confirmInteraction(panel, expectedPlanRevision, currentInputs);
+        if (interaction.status !== "completed") throw new Error(interaction.error);
+        const retained = reviewedProposals(review, panel, currentInputs);
+        // Check excluded targets too: a stale item blocks this entire plan.
+        proposals = review.proposals.map((original) => {
+          const proposal = retained.find((item) => item.id === original.id) ?? original;
+          const change = proposal.change;
+          const targetId = change.type === "create" ? change.targetId : change.target.id;
+          const currentFact = this.getFact(targetId) ?? null;
+          if (currentFact && currentFact.content.type !== change.after.type)
+            throw new Error("目标资料类型已变化；整批未提交");
+          const result = confirmProposal(proposal, original.revision, {
+            currentFact,
+            currentInputs: this.currentInputs(proposal.inputs),
+            sources: change.sources.flatMap((citation) => {
+              const source = this.getSource(citation.source.id, citation.source.revision);
+              return source ? [source] : [];
+            }),
+          });
+          if (result.outcome !== "apply")
+            throw new Error(
+              `「${factTitle(change.after)}」的目标或依据已过期或无效；整批未提交，审阅选择已保留`,
+            );
+          if (!retained.some((item) => item.id === original.id))
+            return rejectProposal(original, original.revision);
+          facts.push(result.fact);
+          return result.proposal;
+        });
+        if (new Set(facts.map((fact) => fact.id)).size !== facts.length)
+          throw new Error("计划包含重复资料目标；整批未提交");
+      }
+      for (const fact of facts) this.insert("fact_revisions", this.validateFact(fact));
+      const session = this.writeSession(
+        SessionSchema.parse({
+          ...requested,
+          interaction,
+          profileReview: {
+            ...review,
+            submission: { status: decision === "confirm" ? "confirmed" : "rejected", proposals },
+          },
+        }),
+      );
+      return { session, facts, outcome: "applied" };
+    });
+  }
+
+  private currentInputs(inputs: InputSnapshot): InputSnapshot {
+    return inputs.flatMap((ref) => {
+      const value =
+        ref.kind === "source"
+          ? this.getSource(ref.id)
+          : ref.kind === "profile"
+            ? this.getFact(ref.id)
+            : undefined;
+      return value ? [{ kind: ref.kind, id: value.id, revision: value.revision }] : [];
+    });
+  }
+
   private writeSession(session: Session): Session {
     this.validateMessageSources(session);
     const next = SessionSchema.parse({ ...session, revision: session.revision + 1 });
@@ -224,6 +352,16 @@ export class ProfileStore {
         if (!source || resolveCitation(citation, source) === null)
           throw new Error("计划来源引用无效");
       }
+    }
+    for (const proposal of session.profileReview?.submission?.proposals ?? []) {
+      if (proposal.state.status !== "confirmed") continue;
+      const applied = this.getFact(proposal.state.applied.id, proposal.state.applied.revision);
+      if (
+        !applied ||
+        JSON.stringify(applied.content) !== JSON.stringify(proposal.change.after) ||
+        JSON.stringify(applied.sources) !== JSON.stringify(proposal.change.sources)
+      )
+        throw new Error("计划提交记录与已确认资料不一致");
     }
   }
 

@@ -13,7 +13,7 @@ import { graphemes } from "../../terminal/editor.ts";
 import { MessageContentSchema } from "../sources/assets.ts";
 import { ExecutionMetadataSchema } from "../tasks/execution.ts";
 import { ExtractionIntentSchema, ExtractionBatchSchema } from "../sources/extraction.ts";
-import { ProfileReviewSchema } from "../proposals/review.ts";
+import { ProfileReviewSchema, reviewedProposals } from "../proposals/review.ts";
 
 const EditorSchema = z
   .strictObject({
@@ -127,6 +127,34 @@ export const SessionSchema = z
     profileReview: ProfileReviewSchema.nullable().default(null),
   })
   .superRefine((session, ctx) => {
+    const review = session.profileReview;
+    if (
+      review?.submission &&
+      session.interaction?.plan.id === review.id &&
+      (session.interaction.plan.revision !== review.revision ||
+        session.interaction.status !==
+          (review.submission.status === "confirmed" ? "completed" : "abandoned"))
+    )
+      ctx.addIssue({ code: "custom", message: "提交记录与面板状态不一致" });
+    if (review?.submission?.status === "confirmed" && session.interaction?.plan.id === review.id) {
+      try {
+        const retained = reviewedProposals(
+          review,
+          { ...session.interaction, status: "pending" },
+          review.inputs,
+        );
+        for (const proposal of review.submission.proposals) {
+          const selected = retained.find((item) => item.id === proposal.id);
+          if (
+            (proposal.state.status === "confirmed") !== Boolean(selected) ||
+            (selected && JSON.stringify(selected.change) !== JSON.stringify(proposal.change))
+          )
+            ctx.addIssue({ code: "custom", message: "提交记录与最终选择不一致" });
+        }
+      } catch {
+        ctx.addIssue({ code: "custom", message: "已提交计划的审阅选择无效" });
+      }
+    }
     if (
       new Set(session.messages.map((message) => message.id)).size !== session.messages.length ||
       new Set(session.tasks.map((value) => value.task.id)).size !== session.tasks.length ||

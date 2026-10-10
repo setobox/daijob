@@ -249,7 +249,7 @@ export function interactionSummary(state: Interaction) {
     excluded: items.filter((item) => item.excluded).length,
   };
 }
-/** Only completes the in-memory panel. A future adapter must perform the business transaction separately. */
+/** Only completes the panel; ProfileStore submits personal facts in the same transaction. */
 export function confirmInteraction(
   state: Interaction,
   expectedRevision: number,

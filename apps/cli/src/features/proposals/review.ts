@@ -2,6 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import {
   InputSnapshotSchema,
+  RevisionSchema,
   inputsAreCurrent,
   type InputSnapshot,
 } from "../../domain/revisions.ts";
@@ -33,7 +34,7 @@ import type { ExtractionBatch } from "../sources/extraction.ts";
 export const ProfileReviewSchema = z
   .strictObject({
     id: z.string().min(1),
-    revision: z.int().positive(),
+    revision: RevisionSchema,
     target: z.enum(["profile", "resume"]),
     taskId: z.string().min(1),
     attemptId: z.string().min(1),
@@ -41,6 +42,13 @@ export const ProfileReviewSchema = z
     changes: z.array(ModelChangeSchema),
     proposals: z.array(ProposalSchema),
     questions: z.array(z.string().min(1)),
+    submission: z
+      .strictObject({
+        status: z.enum(["confirmed", "rejected"]),
+        proposals: z.array(ProposalSchema),
+      })
+      .nullable()
+      .default(null),
   })
   .superRefine((review, ctx) => {
     const profileChanges = review.changes.filter((item) => item.target === "profile");
@@ -60,6 +68,7 @@ export const ProfileReviewSchema = z
       const item = profileChanges.find((item) => proposal.id === `${review.id}/${item.id}`);
       if (
         !item ||
+        proposal.revision !== review.revision ||
         JSON.stringify(proposal.change) !== JSON.stringify(item.change) ||
         proposal.state.status !== "pending" ||
         proposal.origin.kind !== "ai" ||
@@ -68,6 +77,34 @@ export const ProfileReviewSchema = z
         !inputsAreCurrent(proposal.inputs, review.inputs)
       )
         ctx.addIssue({ code: "custom", message: "事实提案必须绑定待审阅的 AI 计划和执行" });
+    }
+    if (review.submission) {
+      const submitted = review.submission.proposals;
+      if (
+        review.target !== "profile" ||
+        submitted.length !== review.proposals.length ||
+        new Set(submitted.map((proposal) => proposal.id)).size !== submitted.length
+      )
+        ctx.addIssue({ code: "custom", message: "提交记录与资料计划不一致" });
+      for (const proposal of submitted) {
+        const original = review.proposals.find((item) => item.id === proposal.id);
+        if (
+          !original ||
+          !["confirmed", "rejected"].includes(proposal.state.status) ||
+          (review.submission.status === "rejected" && proposal.state.status !== "rejected") ||
+          proposal.revision !== original.revision + 1 ||
+          JSON.stringify({
+            ...proposal,
+            revision: original.revision,
+            state: original.state,
+            change: { ...proposal.change, after: original.change.after },
+          }) !== JSON.stringify(original) ||
+          proposal.change.after.type !== original.change.after.type ||
+          (proposal.state.status === "rejected" &&
+            JSON.stringify(proposal.change) !== JSON.stringify(original.change))
+        )
+          ctx.addIssue({ code: "custom", message: "提交提案的修订、目标或来源无效" });
+      }
     }
   });
 export type ProfileReview = z.infer<typeof ProfileReviewSchema>;
@@ -184,11 +221,10 @@ export function reviewInteraction(
     revision: review.revision,
     target: {
       kind: review.target,
-      label:
-        review.target === "profile" ? "个人资料修改（尚未确认）" : "简历表达建议（不改变个人事实）",
+      label: review.target === "profile" ? "个人资料" : "简历表达建议（不改变个人事实）",
       scope:
         review.target === "profile"
-          ? "只审阅修改；统一确认提交待 P1.19"
+          ? "统一更新所选个人事实及来源；排除项保持原内容，不修改简历"
           : "只审阅表达；简历事务待 P2",
     },
     questions: [
