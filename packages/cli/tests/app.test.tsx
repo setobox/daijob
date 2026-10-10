@@ -9,6 +9,7 @@ import type {
   ExecuteSlashCommandInput,
   ToolExecutionResult,
 } from "../src/tools/index.js";
+import { ModelRequestError } from "../src/providers/model-errors.js";
 import { App, type AppProps, type ResolveInteractionInput } from "../src/tui/app.js";
 
 const timestamp = "2026-09-02T00:00:00.000Z";
@@ -69,7 +70,6 @@ interface RenderAppOptions {
   sessions?: SessionRecord[];
   initialSessionId?: string;
   conversations?: Map<string, SessionConversation>;
-  guardWindowMs?: number;
   onDelete?: (sessionId: string) => Promise<void>;
   onResolve?: (
     input: ResolveInteractionInput,
@@ -84,7 +84,6 @@ function renderApp({
   sessions = [createSession("session-1", "First")],
   initialSessionId = sessions[0]?.id ?? "session-1",
   conversations = new Map(),
-  guardWindowMs,
   onDelete = async () => {},
   onResolve,
   onExecute,
@@ -104,6 +103,25 @@ function renderApp({
   const props: AppProps = {
     initialSessions: sessions,
     initialSessionId,
+    async createConversation(title = "自由对话", introduction) {
+      return createSession(
+        `new-${calls.length}`,
+        title,
+        introduction
+          ? {
+              turns: [
+                {
+                  id: "intro",
+                  role: "assistant",
+                  status: "completed",
+                  content: introduction,
+                  createdAt: timestamp,
+                },
+              ],
+            }
+          : {},
+      );
+    },
     getConversation(sessionId) {
       return conversations.get(sessionId) ?? createImmediateConversation(sessionId, calls);
     },
@@ -156,10 +174,18 @@ function renderApp({
         };
       }
 
+      if (pendingDeleteTarget && input.value === false) {
+        pendingDeleteTarget = undefined;
+        return {
+          status: "rejected",
+          toolCallId: "delete-call",
+          message: "已拒绝执行。",
+          reused: false,
+        };
+      }
       return completedMessage("interaction-call");
     },
     ...(onExit === undefined ? {} : { onExit }),
-    ...(guardWindowMs === undefined ? {} : { guardWindowMs }),
     ...(viewport === undefined ? {} : { viewport }),
   };
   return { view: render(<App {...props} />), calls, props };
@@ -186,6 +212,18 @@ async function writeAndWait(
   input: string,
   assertion: () => boolean,
 ): Promise<void> {
+  // Existing-record tests explicitly navigate from the new input-first home.
+  if (
+    input === keys.enter &&
+    frame(view).includes("今天想准备什么？") &&
+    frame(view).includes("描述需求，或粘贴 JD…") &&
+    frame(view).includes("Enter 开始新任务 · Tab 任务捷径")
+  ) {
+    view.stdin.write(keys.tab);
+    await waitFor(() => frame(view).includes("› 分析职位"));
+    view.stdin.write(keys.tab);
+    await waitFor(() => !frame(view).includes("› 分析职位"));
+  }
   const previousFrameCount = view.frames.length;
   view.stdin.write(input);
   await waitFor(() => view.frames.length > previousFrameCount && assertion());
@@ -202,13 +240,16 @@ test("selects sessions, opens a conversation, and returns with left from transcr
   const { view } = renderApp({ sessions: [first, second], initialSessionId: first.id });
 
   try {
-    expect(frame(view)).toContain("› [Agent] First");
-    await writeAndWait(view, keys.down, () => frame(view).includes("› [Agent] Second"));
+    view.stdin.write(keys.tab);
+    await waitFor(() => frame(view).includes("› 分析职位"));
+    view.stdin.write(keys.tab);
+    await waitFor(() => frame(view).includes("› First"));
+    await writeAndWait(view, keys.down, () => frame(view).includes("› Second"));
     await writeAndWait(view, keys.enter, () => frame(view).includes("当前：Second"));
     expect(frame(view)).toContain("还没有对话");
     await writeAndWait(view, keys.tab, () => frame(view).includes("PageUp/PageDown 滚动"));
-    await writeAndWait(view, keys.left, () => frame(view).includes("选择已有会话继续"));
-    expect(frame(view)).toContain("› [Agent] Second");
+    await writeAndWait(view, keys.left, () => frame(view).includes("今天想准备什么？"));
+    expect(frame(view)).toContain("Second");
   } finally {
     dispose(view);
   }
@@ -280,7 +321,7 @@ test("routes slash commands through the command callback instead of the Agent", 
     await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
     await writeAndWait(view, "/list", () => frame(view).includes("/list"));
     view.stdin.write(keys.enter);
-    await waitFor(() => frame(view).includes("选择已有会话继续") && frame(view).includes("Second"));
+    await waitFor(() => frame(view).includes("历史记录") && frame(view).includes("Second"));
 
     expect(slashInputs).toEqual([
       expect.objectContaining({ command: "/list", sessionId: first.id }),
@@ -305,6 +346,57 @@ test("completes slash commands with Tab without leaving the input", async () => 
     dispose(view);
   }
 });
+
+test.each(["slash", "delete", "resolve"] as const)(
+  "contains synchronous %s callback errors and allows returning to the previous page",
+  async (entry) => {
+    const secret = "sk-synchronous-error-payload";
+    const session = createSession(
+      "session-1",
+      "Callback errors",
+      entry === "resolve"
+        ? {
+            pendingInteraction: {
+              id: "confirmation-1",
+              toolCallId: "call-1",
+              kind: "confirm",
+              title: "保存资料",
+              message: "是否保存资料？",
+              createdAt: timestamp,
+            },
+          }
+        : {},
+    );
+    const { view, props } = renderApp({ sessions: [session] });
+    const fail = () => {
+      throw new Error(secret);
+    };
+    view.rerender(
+      <App {...props} executeSlashCommand={fail} executeCommand={fail} resolveInteraction={fail} />,
+    );
+    try {
+      await waitFor(() => frame(view).includes("Callback errors"));
+      if (entry === "slash") {
+        await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+        await writeAndWait(view, "/help", () => frame(view).includes("/help"));
+        expect(() => view.stdin.write(keys.enter)).not.toThrow();
+      } else if (entry === "delete") {
+        await writeAndWait(view, keys.tab, () => frame(view).includes("› 分析职位"));
+        await writeAndWait(view, keys.tab, () => frame(view).includes("› Callback errors"));
+        expect(() => view.stdin.write(keys.ctrlX)).not.toThrow();
+      } else {
+        await writeAndWait(view, keys.enter, () => frame(view).includes("是否保存资料"));
+        expect(() => view.stdin.write(keys.enter)).not.toThrow();
+      }
+      await waitFor(() => frame(view).includes("暂时无法完成操作"));
+      expect(view.frames.join("\n")).not.toContain(secret);
+      await writeAndWait(view, keys.left, () => !frame(view).includes("暂时无法完成操作"));
+      expect(frame(view)).toContain("Callback errors");
+    } finally {
+      dispose(view);
+    }
+  },
+);
 
 test("shows the complete slash help text in the TUI", async () => {
   const helpMessage = [
@@ -344,6 +436,41 @@ test("shows the complete slash help text in the TUI", async () => {
     await waitFor(() => frame(view).includes("当前上下文"));
     expect(frame(view)).toContain("/help — 查看帮助");
     expect(frame(view)).toContain("Esc、Ctrl+C、Ctrl+X 均需在两秒内按两次");
+  } finally {
+    dispose(view);
+  }
+});
+
+test("long help is scrollable outside the bounded input footer and returns without losing the session", async () => {
+  const message = [
+    "help-start",
+    ...Array.from({ length: 40 }, (_, index) => `command-${index}`),
+    "help-end",
+  ].join("\n");
+  const { view } = renderApp({
+    viewport: { columns: 50, rows: 20 },
+    async onSlash() {
+      return {
+        status: "completed",
+        toolCallId: "help-scroll",
+        output: {},
+        presentation: { kind: "message", message },
+        reused: false,
+      };
+    },
+  });
+  try {
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    await writeAndWait(view, "/help", () => frame(view).includes("/help"));
+    await writeAndWait(view, keys.enter, () => frame(view).includes("help-start"));
+    for (let page = 0; page < 5 && !frame(view).includes("help-end"); page += 1) {
+      const previous = frame(view);
+      await writeAndWait(view, keys.pageDown, () => frame(view) !== previous);
+    }
+    expect(frame(view)).toContain("help-end");
+    await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
+    expect(frame(view)).toContain("╭");
+    expect(frame(view)).toContain("╰");
   } finally {
     dispose(view);
   }
@@ -668,7 +795,6 @@ test("cancels an in-progress slash profile analysis on confirmed back", async ()
     await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
     await writeAndWait(view, "/add resume.md", () => frame(view).includes("/add resume.md"));
     await writeAndWait(view, keys.enter, () => frame(view).includes("正在分析简历"));
-    await writeAndWait(view, keys.escape, () => frame(view).includes("再次按 Esc 返回上一级"));
     view.stdin.write(keys.escape);
     await waitFor(() => aborted && frame(view).includes("请求已取消"));
   } finally {
@@ -676,31 +802,25 @@ test("cancels an in-progress slash profile analysis on confirmed back", async ()
   }
 });
 
-test("requires two Ctrl+X presses for the same session target", async () => {
+test("deletes only after explicit confirmation and defaults to cancel", async () => {
   const deleted: string[] = [];
-  const sessions = [createSession("session-1", "First"), createSession("session-2", "Second")];
   const { view } = renderApp({
-    sessions,
-    onDelete: async (sessionId) => {
-      deleted.push(sessionId);
+    onDelete: async (id) => {
+      deleted.push(id);
     },
   });
-
   try {
-    await writeAndWait(view, keys.ctrlX, () =>
-      frame(view).includes("再次按 Ctrl+X 删除会话「First」"),
-    );
-    await writeAndWait(view, keys.left, () => frame(view).includes("选择已有会话继续"));
-    await writeAndWait(view, keys.down, () => frame(view).includes("› [Agent] Second"));
-    await writeAndWait(view, keys.ctrlX, () =>
-      frame(view).includes("再次按 Ctrl+X 删除会话「Second」"),
-    );
+    await writeAndWait(view, keys.tab, () => frame(view).includes("› 分析职位"));
+    await writeAndWait(view, keys.tab, () => frame(view).includes("› First"));
+    await writeAndWait(view, keys.ctrlX, () => frame(view).includes("确认删除"));
     expect(deleted).toEqual([]);
-    view.stdin.write(keys.ctrlX);
-
-    await waitFor(() => deleted.length === 1 && !frame(view).includes("[Agent] Second"));
-    expect(deleted).toEqual(["session-2"]);
-    expect(frame(view)).toContain("会话已删除");
+    await writeAndWait(view, keys.enter, () => frame(view).includes("已拒绝"));
+    expect(deleted).toEqual([]);
+    await writeAndWait(view, keys.ctrlX, () => frame(view).includes("确认删除"));
+    await writeAndWait(view, keys.up, () => frame(view).includes("› 确认"));
+    view.stdin.write(keys.enter);
+    await waitFor(() => deleted.length === 1);
+    expect(deleted).toEqual(["session-1"]);
   } finally {
     dispose(view);
   }
@@ -734,37 +854,21 @@ test("does not treat Ctrl+X as approval on a non-delete confirmation", async () 
   }
 });
 
-test("expires a pending destructive confirmation", async () => {
-  const deleted: string[] = [];
+test("returns on one Esc, preserves home drafts, and exits on one idle Ctrl+C", async () => {
+  let exits = 0;
   const { view } = renderApp({
-    guardWindowMs: 10,
-    onDelete: async (sessionId) => {
-      deleted.push(sessionId);
+    onExit: () => {
+      exits++;
     },
   });
-
-  try {
-    await writeAndWait(view, keys.ctrlX, () => frame(view).includes("再次按 Ctrl+X"));
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
-    await writeAndWait(view, keys.ctrlX, () => frame(view).includes("再次按 Ctrl+X"));
-    expect(deleted).toEqual([]);
-    expect(frame(view)).toContain("再次按 Ctrl+X");
-  } finally {
-    dispose(view);
-  }
-});
-
-test("requires two Esc presses to return and two Ctrl+C presses to exit", async () => {
-  let exits = 0;
-  const { view } = renderApp({ onExit: () => (exits += 1) });
-
   try {
     await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
-    await writeAndWait(view, keys.escape, () => frame(view).includes("再次按 Esc 返回上一级"));
-    await writeAndWait(view, keys.escape, () => frame(view).includes("选择已有会话继续"));
-
-    await writeAndWait(view, keys.ctrlC, () => frame(view).includes("再次按 Ctrl+C 退出 daijob"));
+    await writeAndWait(view, keys.escape, () => frame(view).includes("今天想准备什么？"));
+    await writeAndWait(view, "未发送的输入", () => frame(view).includes("未发送的输入"));
+    view.stdin.write(keys.escape);
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
     expect(exits).toBe(0);
+    expect(frame(view)).toContain("未发送的输入");
     view.stdin.write(keys.ctrlC);
     await waitFor(() => exits === 1);
   } finally {
@@ -810,10 +914,9 @@ test("blocks duplicate submission while running and cancels on confirmed back", 
     view.stdin.write(keys.enter);
     expect(calls).toEqual(["first"]);
 
-    await writeAndWait(view, keys.escape, () => frame(view).includes("再次按 Esc 返回上一级"));
-    expect(aborted).toBe(false);
     view.stdin.write(keys.escape);
-    await waitFor(() => aborted && frame(view).includes("会话"));
+    await waitFor(() => aborted && frame(view).includes("请求已取消"));
+    expect(frame(view)).toContain("等待中");
     expect(calls).toEqual(["first"]);
   } finally {
     dispose(view);
@@ -1020,7 +1123,11 @@ test("scrolls within one long assistant reply by rendered lines", async () => {
   try {
     await writeAndWait(view, keys.enter, () => frame(view).includes("end-marker"));
     expect(frame(view)).not.toContain("start-marker");
-    await writeAndWait(view, keys.pageUp, () => frame(view).includes("start-marker"));
+    for (let page = 0; page < 5 && !frame(view).includes("start-marker"); page += 1) {
+      const previous = frame(view);
+      await writeAndWait(view, keys.pageUp, () => frame(view) !== previous);
+    }
+    expect(frame(view)).toContain("start-marker");
     expect(frame(view)).not.toContain("end-marker");
   } finally {
     dispose(view);
@@ -1058,17 +1165,17 @@ test("renders useful compact output without an interactive terminal", () => {
 
   expect(output).toContain("daijob");
   expect(output).toContain("窄终端会话");
-  expect(output).toContain("↑↓ 选择 · Enter 打开 · Tab 输入");
-  expect(output).toContain("Ctrl+C 两次退出");
+  expect(output).toContain("Enter 开始新任务 · Tab 任务捷径");
+  expect(output).toContain("Ctrl+C 退出");
 });
 
 test("adapts the active TUI when the viewport becomes narrow", async () => {
   const { view, props } = renderApp({ viewport: { columns: 90, rows: 24 } });
   try {
-    expect(frame(view)).toContain("Enter/→ 打开");
+    expect(frame(view)).toContain("Enter 开始新任务");
     view.rerender(<App {...props} viewport={{ columns: 40, rows: 16 }} />);
-    await waitFor(() => frame(view).includes("↑↓ 选择 · Enter 打开 · Tab 输入"));
-    expect(frame(view)).toContain("Profile：未选择 Profile");
+    await waitFor(() => frame(view).includes("Enter 开始新任务 · Tab 任务捷径"));
+    expect(frame(view)).toContain("资料：未设置");
   } finally {
     dispose(view);
   }
@@ -1099,7 +1206,7 @@ test("shows the active Profile and a persisted Agent welcome message", async () 
     initialSessionId: agentSession.id,
   });
   try {
-    expect(frame(view)).toContain("Profile：张三 / TypeScript 工程师");
+    expect(frame(view)).toContain("我的资料：已设置");
     await writeAndWait(view, keys.enter, () => frame(view).includes("你想完成什么"));
     expect(frame(view)).not.toContain("你：");
   } finally {
@@ -1111,7 +1218,7 @@ test("adds a recovery suggestion when the model conversation fails", async () =>
   const conversation: SessionConversation = {
     sessionId: "session-1",
     async *run(): AsyncIterable<AgentEvent> {
-      yield { type: "error", error: new Error("ECONNREFUSED") };
+      yield { type: "error", error: new ModelRequestError("network") };
     },
   };
   const { view } = renderApp({
@@ -1121,8 +1228,8 @@ test("adds a recovery suggestion when the model conversation fails", async () =>
     await writeAndWait(view, keys.enter, () => frame(view).includes("还没有对话"));
     await writeAndWait(view, "hello", () => frame(view).includes("hello"));
     view.stdin.write(keys.enter);
-    await waitFor(() => frame(view).includes("检查模型服务地址、鉴权和网络连接"));
-    expect(frame(view)).toContain("ECONNREFUSED");
+    await waitFor(() => frame(view).includes("无法连接模型服务"));
+    expect(frame(view)).toContain("Ctrl+D 技术详情");
   } finally {
     dispose(view);
   }
@@ -1134,8 +1241,8 @@ test("uses textual selection labels in screen reader mode", () => {
   const { view } = renderApp();
 
   try {
-    expect(frame(view)).toContain("list: 会话列表，当前选择：First");
-    expect(frame(view)).toContain("textbox: (multiline) 消息输入框");
+    expect(frame(view)).toContain("未选择 First");
+    expect(frame(view)).toContain("textbox: (multiline) 新任务输入框");
   } finally {
     if (previousValue === undefined) {
       delete process.env.INK_SCREEN_READER;

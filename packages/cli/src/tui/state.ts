@@ -19,7 +19,8 @@ export interface ConversationTurn {
 
 export interface HomePage {
   kind: "home";
-  focus: "sessions" | "input";
+  focus: "sessions" | "input" | "tasks";
+  history?: boolean;
   selectedIndex: number;
 }
 
@@ -78,6 +79,13 @@ export interface ErrorPage {
   returnPage: NavigationPage;
 }
 
+export interface MessagePage {
+  kind: "message";
+  message: string;
+  scrollOffset: number;
+  returnPage: NavigationPage;
+}
+
 export type PageState =
   | NavigationPage
   | ConfirmPage
@@ -85,13 +93,8 @@ export type PageState =
   | MultiSelectPage
   | FormPage
   | LoadingPage
+  | MessagePage
   | ErrorPage;
-
-export interface GuardState {
-  action: "back" | "delete" | "exit";
-  target: string | undefined;
-  expiresAt: number;
-}
 
 export interface NoticeState {
   tone: "info" | "success" | "warning" | "error";
@@ -104,7 +107,7 @@ export interface AppState {
   page: PageState;
   input: InputEditorState;
   isRunning: boolean;
-  guard: GuardState | undefined;
+  drafts: Record<string, InputEditorState>;
   notice: NoticeState | undefined;
 }
 
@@ -113,6 +116,7 @@ export type AppAction =
   | { type: "focus.toggle" }
   | { type: "conversation.open"; sessionId: string }
   | { type: "home.open" }
+  | { type: "draft.clear"; page: NavigationPage }
   | { type: "page.set"; page: PageState }
   | { type: "overlay.move"; delta: -1 | 1 }
   | { type: "form.move"; delta: -1 | 1 }
@@ -130,8 +134,6 @@ export type AppAction =
     }
   | { type: "scroll.by"; delta: number; maximum: number }
   | { type: "scroll.clamp"; maximum: number }
-  | { type: "guard.arm"; guard: GuardState; notice: NoticeState }
-  | { type: "guard.clear"; action?: GuardState["action"]; target?: string }
   | { type: "session.deleted"; sessionId: string }
   | { type: "sessions.replaced"; sessions: SessionRecord[] }
   | { type: "session.added"; session: SessionRecord }
@@ -210,12 +212,12 @@ export function createInitialAppState(
     ),
     page: {
       kind: "home",
-      focus: sessions.length === 0 ? "input" : "sessions",
+      focus: "input",
       selectedIndex,
     },
     input: createInputEditor(),
     isRunning: false,
-    guard: undefined,
+    drafts: {},
     notice: undefined,
   };
 }
@@ -230,7 +232,7 @@ export function interactionToPage(
       kind: "confirm",
       sessionId,
       interaction,
-      selected: "confirm",
+      selected: interaction.title === "删除会话" ? "cancel" : "confirm",
       returnPage,
     };
   }
@@ -302,35 +304,23 @@ function updateTurn(
   };
 }
 
-export function appReducer(state: AppState, action: AppAction): AppState {
+function reduceState(state: AppState, action: AppAction): AppState {
   switch (action.type) {
+    case "draft.clear":
+      return state;
     case "home.move": {
-      if (state.page.kind !== "home" || state.sessions.length === 0) {
-        return state;
-      }
-
-      if (state.page.focus === "input") {
-        return action.delta < 0
-          ? {
-              ...state,
-              page: {
-                ...state.page,
-                focus: "sessions",
-                selectedIndex: state.sessions.length - 1,
-              },
-            }
-          : state;
-      }
-
-      if (action.delta > 0 && state.page.selectedIndex >= state.sessions.length - 1) {
-        return { ...state, page: { ...state.page, focus: "input" } };
-      }
-
+      if (state.page.kind !== "home" || state.page.focus === "input") return state;
+      const length =
+        state.page.focus === "tasks"
+          ? 4
+          : state.page.history
+            ? state.sessions.length
+            : Math.min(3, state.sessions.length) + 1;
       return {
         ...state,
         page: {
           ...state.page,
-          selectedIndex: moveIndex(state.page.selectedIndex, action.delta, state.sessions.length),
+          selectedIndex: moveIndex(state.page.selectedIndex, action.delta, length),
         },
       };
     }
@@ -341,7 +331,14 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           ...state,
           page: {
             ...state.page,
-            focus: state.page.focus === "input" && state.sessions.length > 0 ? "sessions" : "input",
+            focus: state.page.history
+              ? "sessions"
+              : state.page.focus === "input"
+                ? "tasks"
+                : state.page.focus === "tasks"
+                  ? "sessions"
+                  : "input",
+            selectedIndex: 0,
           },
         };
       }
@@ -368,7 +365,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           focus: "input",
           scrollOffset: 0,
         },
-        guard: undefined,
         notice: undefined,
       };
 
@@ -383,10 +379,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         page: {
           kind: "home",
-          focus: state.sessions.length === 0 ? "input" : "sessions",
+          focus: "input",
           selectedIndex,
         },
-        guard: undefined,
         notice: undefined,
       };
     }
@@ -396,7 +391,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         page: action.page,
         input: editorForPage(action.page),
-        guard: undefined,
         notice: undefined,
       };
 
@@ -485,8 +479,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           ...state.transcripts,
           [action.sessionId]: [...(state.transcripts[action.sessionId] ?? []), action.turn],
         },
-        guard: undefined,
-        notice: { tone: "info", text: "正在生成回复…" },
+        notice: undefined,
       };
 
     case "message.delta":
@@ -526,7 +519,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       };
 
     case "scroll.by": {
-      if (state.page.kind !== "conversation") {
+      if (state.page.kind !== "conversation" && state.page.kind !== "message") {
         return state;
       }
 
@@ -543,26 +536,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
 
     case "scroll.clamp":
-      return state.page.kind === "conversation" && state.page.scrollOffset > action.maximum
+      return (state.page.kind === "conversation" || state.page.kind === "message") &&
+        state.page.scrollOffset > action.maximum
         ? {
             ...state,
             page: { ...state.page, scrollOffset: action.maximum },
           }
         : state;
-
-    case "guard.arm":
-      return { ...state, guard: action.guard, notice: action.notice };
-
-    case "guard.clear": {
-      if (
-        action.action !== undefined &&
-        (state.guard?.action !== action.action || state.guard.target !== action.target)
-      ) {
-        return state;
-      }
-
-      return { ...state, guard: undefined, notice: undefined };
-    }
 
     case "session.deleted": {
       const sessions = state.sessions.filter((session) => session.id !== action.sessionId);
@@ -578,10 +558,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         transcripts,
         page: {
           kind: "home",
-          focus: sessions.length === 0 ? "input" : "sessions",
+          focus: "input",
           selectedIndex,
         },
-        guard: undefined,
         notice: { tone: "success", text: "会话已删除，已导出的文件保持不变。" },
       };
     }
@@ -605,7 +584,8 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ),
         page: {
           kind: "home",
-          focus: action.sessions.length === 0 ? "input" : "sessions",
+          focus: "sessions",
+          history: true,
           selectedIndex,
         },
         input: createInputEditor(),
@@ -632,7 +612,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           scrollOffset: 0,
         },
         input: createInputEditor(),
-        guard: undefined,
         notice: { tone: "success", text: `已创建会话：${action.session.title}` },
       };
     }
@@ -646,7 +625,8 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ],
         transcripts: {
           ...state.transcripts,
-          [action.session.id]: sessionToConversationTurns(action.session),
+          [action.session.id]:
+            state.transcripts[action.session.id] ?? sessionToConversationTurns(action.session),
         },
       };
     }
@@ -699,4 +679,47 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "notice.set":
       return { ...state, notice: action.notice };
   }
+}
+
+function pageKey(page: PageState): string {
+  if (page.kind === "home") return page.history ? "history" : "home";
+  if (page.kind === "conversation") return page.sessionId;
+  if ("interaction" in page) return page.interaction.id;
+  return page.kind;
+}
+
+export function appReducer(state: AppState, action: AppAction): AppState {
+  if (action.type === "draft.clear") {
+    const key = pageKey(action.page);
+    const empty = createInputEditor();
+    return {
+      ...state,
+      drafts: { ...state.drafts, [key]: empty },
+      ...(pageKey(state.page) === key ? { input: empty } : {}),
+    };
+  }
+  let next = reduceState(state, action);
+  const before = pageKey(state.page);
+  const after = pageKey(next.page);
+  const drafts = { ...state.drafts };
+  if (before !== after) {
+    drafts[before] = state.input;
+    if (next.page.kind === "home" || next.page.kind === "conversation")
+      next = { ...next, input: drafts[after] ?? createInputEditor() };
+  }
+  if (action.type === "message.started") {
+    drafts[before] = createInputEditor();
+    drafts[after] = createInputEditor();
+    next = { ...next, input: createInputEditor() };
+  } else if (action.type === "input.set") drafts[after] = action.input;
+  else if (action.type === "message.failed") {
+    const turn = next.transcripts[action.sessionId]?.find(
+      (candidate) => candidate.id === action.turnId,
+    );
+    if (turn) {
+      drafts[action.sessionId] = createInputEditor(turn.input);
+      if (after === action.sessionId) next = { ...next, input: drafts[action.sessionId]! };
+    }
+  }
+  return { ...next, drafts };
 }

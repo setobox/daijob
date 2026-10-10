@@ -1,23 +1,21 @@
-import {
-  Box,
-  measureElement,
-  Text,
-  useApp,
-  useCursor,
-  useInput,
-  useIsScreenReaderEnabled,
-  usePaste,
-  useWindowSize,
-  type DOMElement,
-} from "ink";
+import { Box, Text, useApp, useInput, usePaste, useWindowSize } from "ink";
 import type { AgentToolExecutionResult } from "@daijob/agent";
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
+import type { ProviderService, ProviderResolution } from "../providers/service.js";
+import { ModelRequestError } from "../providers/model-errors.js";
+import { taskEntries, displayTitle, inputTitle } from "./task-entry.js";
+import { ProviderWizard } from "./provider-wizard.js";
+import { InputField } from "./input-field.js";
+import { terminalContentRows } from "./terminal-viewport.js";
+import { layoutInput } from "./input-layout.js";
 import {
   pendingInteractionSchema,
   sessionRecordSchema,
   type SessionRecord,
 } from "../domain/index.js";
 import type { SessionConversation } from "../sessions/index.js";
+import { formatCliError } from "../cli-errors.js";
+import { LlmConfigError } from "../config.js";
 import type {
   ExecuteCommandInput,
   ExecuteSlashCommandInput,
@@ -26,17 +24,14 @@ import type {
 } from "../tools/index.js";
 import {
   createInputEditor,
-  getCursorLayout,
   inputValue,
   insertInput,
   moveInputCursor,
   moveInputCursorTo,
   removeInputBackward,
   removeInputForward,
-  splitInputAtCursor,
-  type InputEditorState,
 } from "./input-editor.js";
-import { createConversationLines, type ConversationLine } from "./conversation-layout.js";
+import { createConversationLines, wrapText, type ConversationLine } from "./conversation-layout.js";
 import {
   appReducer,
   createInitialAppState,
@@ -51,14 +46,16 @@ import { completeSlashCommand } from "./slash-completion.js";
 export type ResolveInteractionInput = ResolveToolInteractionRequest;
 
 export interface AppProps {
+  providers?: ProviderService;
   initialSessions: SessionRecord[];
   initialSessionId: string;
+  createConversation?(this: void, title?: string, introduction?: string): Promise<SessionRecord>;
+  getSession?(this: void, sessionId: string): Promise<SessionRecord>;
   getConversation(this: void, sessionId: string): SessionConversation;
   executeCommand(this: void, input: ExecuteCommandInput): Promise<ToolExecutionResult>;
   executeSlashCommand(this: void, input: ExecuteSlashCommandInput): Promise<ToolExecutionResult>;
   resolveInteraction(this: void, input: ResolveInteractionInput): Promise<ToolExecutionResult>;
   onExit?(this: void): void;
-  guardWindowMs?: number;
   viewport?: {
     columns: number;
     rows: number;
@@ -72,94 +69,15 @@ interface PendingAgentInteraction {
   reject(error: unknown): void;
 }
 
-interface InputFieldProps {
-  editor: InputEditorState;
-  active: boolean;
-  disabled: boolean;
-  width: number;
-  label?: string;
-  height?: number;
-}
-
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 function getConversationErrorMessage(error: unknown): string {
-  return [
-    getErrorMessage(error),
-    "请检查模型服务地址、鉴权和网络连接后重试；也可输入 /help 查看可用操作。",
-  ].join("\n");
-}
-
-function inputWindow(editor: InputEditorState, width: number, height: number): InputEditorState {
-  const capacity = Math.max(1, width * height);
-  let start = Math.max(0, editor.cursor - capacity + 1);
-  let lineBreaks = 0;
-  for (let index = editor.cursor - 1; index >= start; index -= 1) {
-    if (editor.graphemes[index] === "\n" && ++lineBreaks >= height) {
-      start = index + 1;
-      break;
-    }
+  if (error instanceof LlmConfigError) {
+    return error.message;
   }
-  const end = Math.min(editor.graphemes.length, Math.max(editor.cursor + 1, start + capacity));
-  return {
-    graphemes: editor.graphemes.slice(start, end),
-    cursor: editor.cursor - start,
-  };
-}
-
-function InputField({
-  editor,
-  active,
-  disabled,
-  width,
-  label = "消息输入框",
-  height,
-}: InputFieldProps) {
-  const inputBox = useRef<DOMElement | null>(null);
-  const { setCursorPosition } = useCursor();
-  const value = inputValue(editor);
-  const visibleEditor = height ? inputWindow(editor, Math.max(1, width - 2), height) : editor;
-  const { before, cursorCharacter, after } = splitInputAtCursor(visibleEditor);
-
-  useEffect(() => {
-    if (!active || disabled || !inputBox.current) {
-      setCursorPosition(undefined);
-      return;
-    }
-
-    const metrics = measureElement(inputBox.current);
-    const cursor = getCursorLayout(visibleEditor, Math.max(1, metrics.width), 2);
-    setCursorPosition({ x: metrics.x + cursor.column, y: metrics.y + cursor.row });
-
-    return () => setCursorPosition(undefined);
-  }, [active, disabled, editor, height, setCursorPosition, width]);
-
-  return (
-    <Box
-      ref={inputBox}
-      width="100%"
-      minHeight={1}
-      {...(height === undefined ? {} : { height, overflow: "hidden" as const })}
-      aria-role="textbox"
-      aria-label={label}
-      aria-state={{ disabled, multiline: true }}
-    >
-      <Text {...(active ? { color: "cyan" as const } : {})}>› </Text>
-      {active && !disabled ? (
-        <Text>
-          {before}
-          <Text inverse>{cursorCharacter}</Text>
-          {after}
-        </Text>
-      ) : value ? (
-        <Text>{value}</Text>
-      ) : (
-        <Text dimColor>输入消息…</Text>
-      )}
-    </Box>
-  );
+  return getErrorMessage(error);
 }
 
 function Notice({ notice }: { notice: NoticeState | undefined }) {
@@ -178,61 +96,93 @@ function Notice({ notice }: { notice: NoticeState | undefined }) {
   return <Text color={color}>{notice.text}</Text>;
 }
 
-function sessionKindLabel(kind: SessionRecord["kind"]): string {
-  if (kind === "profile") {
-    return "个人信息";
-  }
-
-  if (kind === "job") {
-    return "Job";
-  }
-
-  return "Agent";
-}
-
 interface HomeViewProps {
   sessions: SessionRecord[];
   selectedIndex: number;
-  sessionsFocused: boolean;
-  screenReader: boolean;
+  focus: "input" | "tasks" | "sessions";
+  history: boolean;
+  availableRows: number;
 }
-
-function HomeView({ sessions, selectedIndex, sessionsFocused, screenReader }: HomeViewProps) {
+function HomeView({ sessions, selectedIndex, focus, history, availableRows }: HomeViewProps) {
+  if (!history && availableRows < 6) {
+    const selectedSession = sessions[selectedIndex];
+    return (
+      <Box flexDirection="column" flexShrink={0}>
+        {focus === "sessions" ? (
+          <Text color="cyan" wrap="truncate-end">
+            ›{" "}
+            {selectedIndex === Math.min(3, sessions.length)
+              ? "查看全部"
+              : displayTitle(selectedSession?.title ?? "查看全部")}
+          </Text>
+        ) : (
+          <Text {...(focus === "tasks" ? { color: "cyan" as const } : {})} wrap="truncate-end">
+            {focus === "tasks" ? "› " : "  "}
+            {taskEntries[focus === "tasks" ? selectedIndex : 0]?.title}
+          </Text>
+        )}
+        {availableRows > 1 ? (
+          <Text dimColor wrap="truncate-end">
+            {focus === "sessions" ? "Enter 打开 · Esc 首页" : "Tab 切换任务与最近记录"}
+          </Text>
+        ) : null}
+      </Box>
+    );
+  }
+  const short = availableRows < 10;
+  const recent = history ? sessions : sessions.slice(0, 3);
+  const count = Math.max(1, availableRows - (history ? 1 : short ? 4 : 7));
+  const start = Math.max(0, (focus === "sessions" ? selectedIndex : 0) - count + 1);
+  const visible = recent.slice(start, start + count);
   return (
-    <Box flexDirection="column" flexGrow={1} overflow="hidden">
-      <Text bold>会话</Text>
-      <Text dimColor>选择已有会话继续，或在底部直接输入。</Text>
-      <Text> </Text>
-      {sessions.length === 0 ? (
-        <Text color="yellow">暂无会话。后续可通过 /agent 或 /job 创建。</Text>
-      ) : (
-        <Box
-          flexDirection="column"
-          aria-role="list"
-          aria-label={`会话列表，当前选择：${sessions[selectedIndex]?.title ?? "无"}`}
-        >
-          {sessions.map((session, index) => {
-            const selected = sessionsFocused && index === selectedIndex;
-            return (
-              <Box
-                key={session.id}
-                aria-role="listitem"
-                aria-label={`${sessionKindLabel(session.kind)}：${session.title}`}
-                aria-state={{ selected }}
+    <Box flexDirection="column" overflow="hidden">
+      {!history ? (
+        <>
+          <Text dimColor>任务捷径</Text>
+          {taskEntries.map((task, index) =>
+            !short || (focus === "tasks" ? index === selectedIndex : index === 0) ? (
+              <Text
+                key={task.title}
+                {...(focus === "tasks" && index === selectedIndex
+                  ? { color: "cyan" as const }
+                  : {})}
+                wrap="truncate-end"
               >
-                <Text
-                  {...(selected ? { color: "cyan" as const } : {})}
-                  bold={selected}
-                  wrap="truncate-end"
-                >
-                  {screenReader ? `${selected ? "已选择" : "未选择"} ` : selected ? "› " : "  "}[
-                  {sessionKindLabel(session.kind)}] {session.title}
-                </Text>
-              </Box>
-            );
-          })}
-        </Box>
+                {focus === "tasks" && index === selectedIndex ? "› " : "  "}
+                {task.title}
+              </Text>
+            ) : null,
+          )}
+        </>
+      ) : null}
+      <Text bold>{history ? "历史记录" : "最近记录"}</Text>
+      {recent.length === 0 ? (
+        <Text dimColor>还没有任务，直接输入即可开始。</Text>
+      ) : (
+        visible.map((session, offset) => {
+          const selected = focus === "sessions" && start + offset === selectedIndex;
+          return (
+            <Text
+              key={session.id}
+              {...(selected ? { color: "cyan" as const } : {})}
+              aria-label={`${selected ? "已选择" : "未选择"} ${displayTitle(session.title)}`}
+              wrap="truncate-end"
+            >
+              {selected ? "› " : "  "}
+              {displayTitle(session.title)}
+            </Text>
+          );
+        })
       )}
+      {!history ? (
+        <Text
+          {...(focus === "sessions" && selectedIndex === recent.length
+            ? { color: "cyan" as const }
+            : {})}
+        >
+          {focus === "sessions" && selectedIndex === recent.length ? "› " : "  "}查看全部
+        </Text>
+      ) : null}
     </Box>
   );
 }
@@ -256,7 +206,7 @@ function ConversationView({
 
   return (
     <Box flexDirection="column" flexGrow={1} overflow="hidden">
-      <Text bold>{session?.title ?? "会话"}</Text>
+      <Text bold>{displayTitle(session?.title ?? "对话")}</Text>
       {startIndex > 0 ? <Text dimColor>PageUp 查看更早内容</Text> : null}
       <Text> </Text>
       {visibleLines.length === 0 ? (
@@ -436,31 +386,42 @@ function navigationPageFor(page: PageState): NavigationPage {
 }
 
 export function App({
+  providers,
   initialSessions,
   initialSessionId,
+  createConversation,
+  getSession,
   getConversation,
   executeCommand,
   executeSlashCommand,
   resolveInteraction,
   onExit,
-  guardWindowMs = 2000,
   viewport,
 }: AppProps) {
   const { exit } = useApp();
   const windowSize = useWindowSize();
-  const screenReader = useIsScreenReaderEnabled();
   const columns = Math.max(20, viewport?.columns ?? windowSize.columns ?? 80);
-  const rows = Math.max(10, viewport?.rows ?? windowSize.rows ?? 24);
+  const rows = terminalContentRows(viewport?.rows ?? windowSize.rows ?? 24);
   const compact = columns < 60;
-  const visibleLineCount = Math.max(2, rows - 8);
   const [state, dispatch] = useReducer(
     appReducer,
     createInitialAppState(initialSessions, initialSessionId),
   );
+  const maximumInputRows = Math.max(1, Math.min(state.page.kind === "form" ? 5 : 3, rows - 11));
+  const inputRows = layoutInput(state.input, columns - (compact ? 0 : 2) - 6, maximumInputRows)
+    .lines.length;
+  const visibleLineCount = Math.max(1, rows - (compact ? 12 : 10) - inputRows);
   const activeRequest = useRef<AbortController | undefined>(undefined);
   const pendingAgentInteraction = useRef<PendingAgentInteraction | undefined>(undefined);
   const nextTurnId = useRef(0);
+  const submitting = useRef(false);
+  const [lastModelError, setLastModelError] = useState<ModelRequestError | undefined>();
+  const [providerOpen, setProviderOpen] = useState(false);
+  const [providerReason, setProviderReason] = useState<
+    Exclude<ProviderResolution, { status: "ready" }> | undefined
+  >();
   const inputActive =
+    !providerOpen &&
     !state.isRunning &&
     ((state.page.kind === "home" && state.page.focus === "input") ||
       (state.page.kind === "conversation" && state.page.focus === "input") ||
@@ -477,32 +438,19 @@ export function App({
     [],
   );
 
-  useEffect(() => {
-    if (!state.guard) {
-      return;
-    }
-
-    const guard = state.guard;
-    const timeout = setTimeout(
-      () => {
-        dispatch({
-          type: "guard.clear",
-          action: guard.action,
-          ...(guard.target === undefined ? {} : { target: guard.target }),
-        });
-      },
-      Math.max(0, guard.expiresAt - Date.now()),
-    );
-    return () => clearTimeout(timeout);
-  }, [state.guard]);
-
   const activeConversationTurns =
     state.page.kind === "conversation" ? (state.transcripts[state.page.sessionId] ?? []) : [];
   const activeConversationLines = createConversationLines(
     activeConversationTurns,
     Math.max(1, columns - (compact ? 0 : 2)),
   );
-  const maximumScroll = Math.max(0, activeConversationLines.length - visibleLineCount);
+  const messageLines =
+    state.page.kind === "message" ? wrapText(state.page.message, columns - (compact ? 0 : 2)) : [];
+  const messagePageRows = Math.max(1, rows - (compact ? 6 : 4));
+  const maximumScroll =
+    state.page.kind === "message"
+      ? Math.max(0, messageLines.length - messagePageRows)
+      : Math.max(0, activeConversationLines.length - visibleLineCount);
 
   useEffect(() => {
     dispatch({ type: "scroll.clamp", maximum: maximumScroll });
@@ -514,31 +462,6 @@ export function App({
     },
     { isActive: inputActive },
   );
-
-  function requestGuard(
-    action: "back" | "delete" | "exit",
-    target: string | undefined,
-    text: string,
-    onConfirmed: () => void,
-  ) {
-    const now = Date.now();
-
-    if (
-      state.guard?.action === action &&
-      state.guard.target === target &&
-      state.guard.expiresAt >= now
-    ) {
-      dispatch({ type: "guard.clear" });
-      onConfirmed();
-      return;
-    }
-
-    dispatch({
-      type: "guard.arm",
-      guard: { action, target, expiresAt: now + guardWindowMs },
-      notice: { tone: "warning", text },
-    });
-  }
 
   function openSession(sessionId: string) {
     const session = state.sessions.find((candidate) => candidate.id === sessionId);
@@ -572,6 +495,7 @@ export function App({
     submittedInput: string,
     controller: AbortController,
   ) {
+    setLastModelError(undefined);
     let completedText: string | undefined;
     let completionNotice: NoticeState | undefined;
     try {
@@ -682,16 +606,22 @@ export function App({
           status: controller.signal.aborted ? "cancelled" : "error",
           ...(controller.signal.aborted ? {} : { error: getConversationErrorMessage(event.error) }),
         });
+        if (event.error instanceof ModelRequestError) setLastModelError(event.error);
         return;
       }
 
       if (completedText !== undefined) {
+        if (getSession) {
+          const session = await getSession(sessionId).catch(() => undefined);
+          if (session) dispatch({ type: "session.registered", session });
+        }
         dispatch({ type: "message.completed", sessionId, turnId, text: completedText });
         if (completionNotice) {
           dispatch({ type: "notice.set", notice: completionNotice });
         }
       }
     } catch (error) {
+      if (error instanceof ModelRequestError) setLastModelError(error);
       dispatch({
         type: "message.failed",
         sessionId,
@@ -707,7 +637,46 @@ export function App({
   }
 
   function submitInput() {
-    if (state.isRunning) {
+    if (submitting.current || activeRequest.current) return;
+    submitting.current = true;
+    void executeSubmission()
+      .catch((error: unknown) => showToolError(error, navigationPageFor(state.page)))
+      .finally(() => {
+        submitting.current = false;
+      });
+  }
+  async function newTask(title: string, introduction?: string): Promise<SessionRecord> {
+    if (!createConversation) throw new Error("当前运行环境不能创建任务。");
+    const session = await createConversation(title, introduction);
+    dispatch({ type: "session.registered", session });
+    return session;
+  }
+  function selectHomeEntry() {
+    if (state.page.kind !== "home" || submitting.current) return;
+    if (state.page.focus === "tasks") {
+      const task = taskEntries[state.page.selectedIndex];
+      if (!task) return;
+      submitting.current = true;
+      void newTask(task.title, task.introduction)
+        .then((session) => dispatch({ type: "conversation.open", sessionId: session.id }))
+        .catch((error: unknown) => showToolError(error, navigationPageFor(state.page)))
+        .finally(() => {
+          submitting.current = false;
+        });
+    } else if (state.page.focus === "sessions") {
+      if (!state.page.history && state.page.selectedIndex === Math.min(3, state.sessions.length)) {
+        dispatch({
+          type: "page.set",
+          page: { kind: "home", history: true, focus: "sessions", selectedIndex: 0 },
+        });
+      } else {
+        const session = state.sessions[state.page.selectedIndex];
+        if (session) openSession(session.id);
+      }
+    }
+  }
+  async function executeSubmission() {
+    if (state.isRunning || providerOpen || activeRequest.current) {
       return;
     }
 
@@ -716,23 +685,21 @@ export function App({
       return;
     }
 
-    const sessionId =
-      state.page.kind === "conversation"
-        ? state.page.sessionId
-        : state.page.kind === "home"
-          ? state.sessions[state.page.selectedIndex]?.id
-          : undefined;
-    const session = state.sessions.find((candidate) => candidate.id === sessionId);
-
-    if (!sessionId || !session) {
-      dispatch({
-        type: "notice.set",
-        notice: { tone: "error", text: "暂无可接收消息的会话。" },
-      });
+    const naturalLanguage = !submittedInput.startsWith("/");
+    const resolution = naturalLanguage ? providers?.resolve() : undefined;
+    if (naturalLanguage && resolution && resolution.status !== "ready") {
+      setProviderReason(resolution);
+      setProviderOpen(true);
       return;
     }
+    let sessionId = state.page.kind === "conversation" ? state.page.sessionId : "";
+    if (!sessionId && naturalLanguage) sessionId = (await newTask(inputTitle(submittedInput))).id;
+    if (!sessionId && !/^\/(help|list|provider)(?:\s|$)/iu.test(submittedInput)) {
+      sessionId = (await newTask("自由对话")).id;
+    }
+    const session = state.sessions.find((candidate) => candidate.id === sessionId);
 
-    if (session.pendingInteraction) {
+    if (session?.pendingInteraction && submittedInput.toLowerCase() !== "/provider") {
       openSession(sessionId);
       return;
     }
@@ -741,7 +708,6 @@ export function App({
       const returnPage = navigationPageFor(state.page);
       const controller = new AbortController();
       activeRequest.current = controller;
-      dispatch({ type: "input.set", input: createInputEditor() });
       dispatch({
         type: "page.set",
         page: {
@@ -758,8 +724,31 @@ export function App({
           returnPage,
         },
       });
-      void executeSlashCommand({ command: submittedInput, sessionId, signal: controller.signal })
-        .then((result) => applyToolResult(result, returnPage, sessionId))
+      void Promise.resolve()
+        .then(() =>
+          executeSlashCommand({ command: submittedInput, sessionId, signal: controller.signal }),
+        )
+        .then((result) => {
+          if (
+            !controller.signal.aborted &&
+            result.status === "failed" &&
+            result.error instanceof LlmConfigError &&
+            providers
+          ) {
+            const resolution = providers.resolve();
+            if (resolution.status !== "ready") {
+              dispatch({ type: "page.set", page: returnPage });
+              dispatch({ type: "input.set", input: createInputEditor(submittedInput) });
+              setProviderReason(resolution);
+              setProviderOpen(true);
+              return;
+            }
+          }
+          if (!controller.signal.aborted) {
+            if (result.status === "completed") dispatch({ type: "draft.clear", page: returnPage });
+            applyToolResult(result, returnPage, sessionId);
+          }
+        })
         .catch((error: unknown) => {
           if (controller.signal.aborted) {
             dispatch({ type: "page.set", page: returnPage });
@@ -779,6 +768,11 @@ export function App({
       return;
     }
 
+    if (resolution && resolution.status !== "ready") {
+      setProviderReason(resolution);
+      setProviderOpen(true);
+      return;
+    }
     const turnId = `runtime-${nextTurnId.current}`;
     nextTurnId.current += 1;
     const controller = new AbortController();
@@ -808,14 +802,14 @@ export function App({
       state.page.kind === "multi-select" ||
       state.page.kind === "form" ||
       state.page.kind === "loading" ||
+      state.page.kind === "message" ||
       state.page.kind === "error"
     ) {
       dispatch({ type: "page.set", page: state.page.returnPage });
       return;
     }
 
-    onExit?.();
-    exit();
+    if (state.page.kind === "home" && state.page.history) dispatch({ type: "home.open" });
   }
 
   function abortActiveRequest() {
@@ -827,82 +821,68 @@ export function App({
   }
 
   function handleEscape() {
-    const target =
-      state.page.kind === "conversation"
-        ? state.page.sessionId
-        : state.page.kind === "home"
-          ? "home"
-          : "interaction" in state.page
-            ? state.page.interaction.id
-            : state.page.kind;
-    requestGuard(
-      state.page.kind === "home" ? "exit" : "back",
-      target,
-      state.page.kind === "home" ? "再次按 Esc 退出 daijob。" : "再次按 Esc 返回上一级。",
-      () => {
-        abortActiveRequest();
-        returnFromPage();
-      },
-    );
+    if (activeRequest.current || state.isRunning) {
+      abortActiveRequest();
+      if ("returnPage" in state.page) dispatch({ type: "page.set", page: state.page.returnPage });
+      return;
+    }
+    if (
+      state.page.kind === "confirm" ||
+      state.page.kind === "select" ||
+      state.page.kind === "multi-select" ||
+      state.page.kind === "form"
+    ) {
+      resolveCurrentInteraction(state.page.kind === "confirm" ? false : undefined);
+      return;
+    }
+    returnFromPage();
   }
 
   function handleExit() {
-    requestGuard("exit", undefined, "再次按 Ctrl+C 退出 daijob。", () => {
-      abortActiveRequest();
-      onExit?.();
-      exit();
-    });
+    if (activeRequest.current || state.isRunning) {
+      handleEscape();
+      return;
+    }
+    onExit?.();
+    exit();
   }
 
   function handleDelete() {
-    if (state.page.kind === "confirm") {
-      if (state.page.interaction.title !== "删除会话") {
-        return;
-      }
-      requestGuard("delete", state.page.sessionId, "再次按 Ctrl+X 确认删除该会话。", () =>
-        resolveCurrentInteraction(true),
-      );
+    if (
+      state.page.kind !== "home" ||
+      state.page.focus !== "sessions" ||
+      submitting.current ||
+      state.isRunning ||
+      activeRequest.current
+    )
       return;
-    }
-
-    if (state.page.kind !== "home" || state.page.focus !== "sessions" || state.isRunning) {
-      return;
-    }
     const session = state.sessions[state.page.selectedIndex];
-    if (!session) {
-      return;
-    }
-
-    if (state.guard?.action === "delete" && state.guard.target === session.id) {
-      return;
-    }
-
-    const returnPage = state.page as NavigationPage;
-    dispatch({
-      type: "guard.arm",
-      guard: {
-        action: "delete",
-        target: session.id,
-        expiresAt: Date.now() + guardWindowMs,
-      },
-      notice: { tone: "warning", text: `再次按 Ctrl+X 删除会话「${session.title}」。` },
-    });
-    void executeCommand({
-      entryPoint: "tui",
-      sessionId: session.id,
-      toolId: "session.delete",
-      input: { sessionId: session.id },
-    })
+    if (!session || (!state.page.history && state.page.selectedIndex >= 3)) return;
+    const returnPage = state.page;
+    submitting.current = true;
+    void Promise.resolve()
+      .then(() =>
+        executeCommand({
+          entryPoint: "tui",
+          sessionId: session.id,
+          toolId: "session.delete",
+          input: { sessionId: session.id },
+        }),
+      )
       .then((result) => applyToolResult(result, returnPage, session.id))
-      .catch((error: unknown) => showToolError(error, returnPage));
+      .catch((error: unknown) => showToolError(error, returnPage))
+      .finally(() => {
+        submitting.current = false;
+      });
   }
 
   function showToolError(error: unknown, returnPage: NavigationPage) {
+    if (error instanceof ModelRequestError) setLastModelError(error);
     dispatch({
       type: "page.set",
       page: {
         kind: "error",
-        message: getErrorMessage(error),
+        message: formatCliError(error),
         returnPage,
       },
     });
@@ -925,6 +905,12 @@ export function App({
 
     if (result.status === "completed") {
       const presentation = result.presentation;
+      if (presentation.kind === "provider-open") {
+        dispatch({ type: "page.set", page: returnPage });
+        setProviderReason(undefined);
+        setProviderOpen(true);
+        return;
+      }
       if (presentation.kind === "session-list") {
         dispatch({ type: "sessions.replaced", sessions: presentation.sessions });
         return;
@@ -1001,6 +987,14 @@ export function App({
         return;
       }
 
+      if (presentation.kind === "message" && presentation.message.includes("\n")) {
+        dispatch({
+          type: "page.set",
+          page: { kind: "message", message: presentation.message, scrollOffset: 0, returnPage },
+        });
+        dispatch({ type: "notice.set", notice: undefined });
+        return;
+      }
       dispatch({ type: "page.set", page: returnPage });
       dispatch({
         type: "notice.set",
@@ -1021,10 +1015,21 @@ export function App({
       return;
     }
 
+    if (result.status === "failed" && result.error instanceof ModelRequestError)
+      setLastModelError(result.error);
     const message =
       result.status === "unavailable"
         ? [result.reason, result.suggestion].filter(Boolean).join("\n")
         : result.message;
+    if (result.status === "failed" && result.error instanceof LlmConfigError && providers) {
+      const resolution = providers.resolve();
+      if (resolution.status !== "ready") {
+        dispatch({ type: "page.set", page: returnPage });
+        setProviderReason(resolution);
+        setProviderOpen(true);
+        return;
+      }
+    }
     dispatch({
       type: "page.set",
       page: { kind: "error", message, returnPage },
@@ -1046,11 +1051,14 @@ export function App({
       type: "page.set",
       page: { kind: "loading", message: "正在确认选择…", returnPage: page.returnPage },
     });
-    void resolveInteraction({
-      sessionId: page.sessionId,
-      interactionId: page.interaction.id,
-      value,
-    })
+    void Promise.resolve()
+      .then(() =>
+        resolveInteraction({
+          sessionId: page.sessionId,
+          interactionId: page.interaction.id,
+          value,
+        }),
+      )
       .then((result) => {
         dispatch({
           type: "interaction.resolved",
@@ -1141,195 +1149,236 @@ export function App({
     }
   }
 
-  useInput((character, key) => {
-    if (key.ctrl && character.toLowerCase() === "c") {
-      handleExit();
-      return;
-    }
-
-    if (key.ctrl && character.toLowerCase() === "x") {
-      handleDelete();
-      return;
-    }
-
-    if (key.escape) {
-      handleEscape();
-      return;
-    }
-
-    if (state.page.kind === "loading") {
-      return;
-    }
-
-    if (state.page.kind === "error") {
-      if (key.return || key.leftArrow) {
-        dispatch({ type: "page.set", page: state.page.returnPage });
+  useInput(
+    (character, key) => {
+      if (key.ctrl && character === "p" && !activeRequest.current && providers) {
+        setProviderOpen(true);
+        return;
       }
-      return;
-    }
+      if (key.ctrl && character === "d" && !activeRequest.current && lastModelError) {
+        dispatch({
+          type: "page.set",
+          page: {
+            kind: "message",
+            message: lastModelError.details,
+            scrollOffset: 0,
+            returnPage: navigationPageFor(state.page),
+          },
+        });
+        return;
+      }
+      if (key.ctrl && character.toLowerCase() === "c") {
+        handleExit();
+        return;
+      }
 
-    if (state.page.kind === "form") {
-      if (key.upArrow || key.downArrow) {
-        dispatch({ type: "form.move", delta: key.upArrow ? -1 : 1 });
-      } else if (key.return) {
-        submitOverlay();
-      } else if (key.leftArrow || key.rightArrow) {
+      if (key.ctrl && character.toLowerCase() === "x") {
+        handleDelete();
+        return;
+      }
+
+      if (key.escape) {
+        handleEscape();
+        return;
+      }
+
+      if (state.page.kind === "loading") {
+        return;
+      }
+
+      if (state.page.kind === "message") {
+        if (key.pageUp || key.pageDown || key.upArrow || key.downArrow) {
+          dispatch({
+            type: "scroll.by",
+            delta: key.pageUp
+              ? -messagePageRows
+              : key.pageDown
+                ? messagePageRows
+                : key.upArrow
+                  ? -1
+                  : 1,
+            maximum: maximumScroll,
+          });
+        } else if (key.return || key.leftArrow)
+          dispatch({ type: "page.set", page: state.page.returnPage });
+        return;
+      }
+
+      if (state.page.kind === "error") {
+        if (key.return || key.leftArrow) {
+          dispatch({ type: "page.set", page: state.page.returnPage });
+        }
+        return;
+      }
+
+      if (state.page.kind === "form") {
+        if (key.upArrow || key.downArrow) {
+          dispatch({ type: "form.move", delta: key.upArrow ? -1 : 1 });
+        } else if (key.return) {
+          submitOverlay();
+        } else if (key.leftArrow || key.rightArrow) {
+          dispatch({
+            type: "input.set",
+            input: moveInputCursor(state.input, key.leftArrow ? -1 : 1),
+          });
+        } else if (key.home || key.end) {
+          dispatch({
+            type: "input.set",
+            input: moveInputCursorTo(state.input, key.home ? "start" : "end"),
+          });
+        } else if (key.backspace || key.delete) {
+          dispatch({
+            type: "input.set",
+            input: key.backspace
+              ? removeInputBackward(state.input)
+              : removeInputForward(state.input),
+          });
+        } else if (character && !key.ctrl && !key.meta) {
+          dispatch({ type: "input.set", input: insertInput(state.input, character) });
+        }
+        return;
+      }
+
+      if (
+        state.page.kind === "confirm" ||
+        state.page.kind === "select" ||
+        state.page.kind === "multi-select"
+      ) {
+        if (key.upArrow || key.downArrow) {
+          dispatch({ type: "overlay.move", delta: key.upArrow ? -1 : 1 });
+        } else if (state.page.kind === "multi-select" && character === " ") {
+          dispatch({ type: "multi-select.toggle" });
+        } else if (key.return || key.rightArrow) {
+          submitOverlay();
+        } else if (key.leftArrow) {
+          resolveCurrentInteraction(state.page.kind === "confirm" ? false : undefined);
+        }
+        return;
+      }
+
+      if (state.page.kind === "conversation" && (key.pageUp || key.pageDown)) {
         dispatch({
-          type: "input.set",
-          input: moveInputCursor(state.input, key.leftArrow ? -1 : 1),
+          type: "scroll.by",
+          delta: key.pageUp ? visibleLineCount : -visibleLineCount,
+          maximum: maximumScroll,
         });
-      } else if (key.home || key.end) {
-        dispatch({
-          type: "input.set",
-          input: moveInputCursorTo(state.input, key.home ? "start" : "end"),
-        });
-      } else if (key.backspace || key.delete) {
-        dispatch({
-          type: "input.set",
-          input: key.backspace ? removeInputBackward(state.input) : removeInputForward(state.input),
-        });
-      } else if (character && !key.ctrl && !key.meta) {
+        return;
+      }
+
+      if (key.tab) {
+        if (inputActive) {
+          const completion = completeSlashCommand(inputValue(state.input));
+          if (completion) {
+            dispatch({ type: "input.set", input: createInputEditor(completion.value) });
+            dispatch({
+              type: "notice.set",
+              notice: {
+                tone: completion.candidates.length === 0 ? "warning" : "info",
+                text:
+                  completion.candidates.length === 0
+                    ? "没有匹配的斜杠命令；输入 /help 查看帮助。"
+                    : completion.candidates.join("  "),
+              },
+            });
+            return;
+          }
+        }
+        dispatch({ type: "focus.toggle" });
+        return;
+      }
+
+      if (state.isRunning) {
+        return;
+      }
+
+      if (
+        state.page.kind === "home" &&
+        state.page.focus !== "input" &&
+        (key.upArrow || key.downArrow)
+      ) {
+        dispatch({ type: "home.move", delta: key.upArrow ? -1 : 1 });
+        return;
+      }
+
+      if (key.leftArrow) {
+        if (
+          (state.page.kind === "home" && state.page.focus === "input") ||
+          (state.page.kind === "conversation" && state.page.focus === "input")
+        ) {
+          dispatch({ type: "input.set", input: moveInputCursor(state.input, -1) });
+        } else if (state.page.kind === "conversation") {
+          dispatch({ type: "home.open" });
+        }
+        return;
+      }
+
+      if (key.rightArrow) {
+        if (
+          (state.page.kind === "home" && state.page.focus === "input") ||
+          (state.page.kind === "conversation" && state.page.focus === "input")
+        ) {
+          dispatch({ type: "input.set", input: moveInputCursor(state.input, 1) });
+        } else if (state.page.kind === "home") {
+          selectHomeEntry();
+        } else {
+          dispatch({ type: "focus.toggle" });
+        }
+        return;
+      }
+
+      if (key.home || key.end) {
+        if (inputActive) {
+          dispatch({
+            type: "input.set",
+            input: moveInputCursorTo(state.input, key.home ? "start" : "end"),
+          });
+        }
+        return;
+      }
+
+      if (key.return) {
+        if (state.page.kind === "home" && state.page.focus !== "input") {
+          selectHomeEntry();
+        } else if (state.page.kind === "conversation" && state.page.focus === "transcript") {
+          dispatch({ type: "focus.toggle" });
+        } else {
+          submitInput();
+        }
+        return;
+      }
+
+      if (key.backspace || key.delete) {
+        if (inputActive) {
+          dispatch({
+            type: "input.set",
+            input: key.backspace
+              ? removeInputBackward(state.input)
+              : removeInputForward(state.input),
+          });
+        }
+        return;
+      }
+
+      if (character && !key.ctrl && !key.meta) {
+        if (
+          (state.page.kind === "home" && state.page.focus !== "input") ||
+          (state.page.kind === "conversation" && state.page.focus === "transcript")
+        ) {
+          if (state.page.kind === "home")
+            dispatch({ type: "page.set", page: { ...state.page, history: false, focus: "input" } });
+          else dispatch({ type: "focus.toggle" });
+        }
         dispatch({ type: "input.set", input: insertInput(state.input, character) });
       }
-      return;
-    }
-
-    if (
-      state.page.kind === "confirm" ||
-      state.page.kind === "select" ||
-      state.page.kind === "multi-select"
-    ) {
-      if (key.upArrow || key.downArrow) {
-        dispatch({ type: "overlay.move", delta: key.upArrow ? -1 : 1 });
-      } else if (state.page.kind === "multi-select" && character === " ") {
-        dispatch({ type: "multi-select.toggle" });
-      } else if (key.return || key.rightArrow) {
-        submitOverlay();
-      } else if (key.leftArrow) {
-        resolveCurrentInteraction(state.page.kind === "confirm" ? false : undefined);
-      }
-      return;
-    }
-
-    if (state.page.kind === "conversation" && (key.pageUp || key.pageDown)) {
-      dispatch({
-        type: "scroll.by",
-        delta: key.pageUp ? visibleLineCount : -visibleLineCount,
-        maximum: maximumScroll,
-      });
-      return;
-    }
-
-    if (key.tab) {
-      if (inputActive) {
-        const completion = completeSlashCommand(inputValue(state.input));
-        if (completion) {
-          dispatch({ type: "input.set", input: createInputEditor(completion.value) });
-          dispatch({
-            type: "notice.set",
-            notice: {
-              tone: completion.candidates.length === 0 ? "warning" : "info",
-              text:
-                completion.candidates.length === 0
-                  ? "没有匹配的斜杠命令；输入 /help 查看帮助。"
-                  : completion.candidates.join("  "),
-            },
-          });
-          return;
-        }
-      }
-      dispatch({ type: "focus.toggle" });
-      return;
-    }
-
-    if (state.isRunning) {
-      return;
-    }
-
-    if (state.page.kind === "home" && (key.upArrow || key.downArrow)) {
-      dispatch({ type: "home.move", delta: key.upArrow ? -1 : 1 });
-      return;
-    }
-
-    if (key.leftArrow) {
-      if (
-        (state.page.kind === "home" && state.page.focus === "input") ||
-        (state.page.kind === "conversation" && state.page.focus === "input")
-      ) {
-        dispatch({ type: "input.set", input: moveInputCursor(state.input, -1) });
-      } else if (state.page.kind === "conversation") {
-        dispatch({ type: "home.open" });
-      }
-      return;
-    }
-
-    if (key.rightArrow) {
-      if (
-        (state.page.kind === "home" && state.page.focus === "input") ||
-        (state.page.kind === "conversation" && state.page.focus === "input")
-      ) {
-        dispatch({ type: "input.set", input: moveInputCursor(state.input, 1) });
-      } else if (state.page.kind === "home") {
-        const session = state.sessions[state.page.selectedIndex];
-        if (session) {
-          openSession(session.id);
-        }
-      } else {
-        dispatch({ type: "focus.toggle" });
-      }
-      return;
-    }
-
-    if (key.home || key.end) {
-      if (inputActive) {
-        dispatch({
-          type: "input.set",
-          input: moveInputCursorTo(state.input, key.home ? "start" : "end"),
-        });
-      }
-      return;
-    }
-
-    if (key.return) {
-      if (state.page.kind === "home" && state.page.focus === "sessions") {
-        const session = state.sessions[state.page.selectedIndex];
-        if (session) {
-          openSession(session.id);
-        }
-      } else if (state.page.kind === "conversation" && state.page.focus === "transcript") {
-        dispatch({ type: "focus.toggle" });
-      } else {
-        submitInput();
-      }
-      return;
-    }
-
-    if (key.backspace || key.delete) {
-      if (inputActive) {
-        dispatch({
-          type: "input.set",
-          input: key.backspace ? removeInputBackward(state.input) : removeInputForward(state.input),
-        });
-      }
-      return;
-    }
-
-    if (character && !key.ctrl && !key.meta) {
-      if (
-        (state.page.kind === "home" && state.page.focus === "sessions") ||
-        (state.page.kind === "conversation" && state.page.focus === "transcript")
-      ) {
-        dispatch({ type: "focus.toggle" });
-      }
-      dispatch({ type: "input.set", input: insertInput(state.input, character) });
-    }
-  });
+    },
+    { isActive: !providerOpen },
+  );
 
   const currentSessionId =
     state.page.kind === "conversation"
       ? state.page.sessionId
       : state.page.kind === "home"
-        ? state.sessions[state.page.selectedIndex]?.id
+        ? undefined
         : navigationPageFor(state.page).kind === "conversation"
           ? (navigationPageFor(state.page) as ConversationPage).sessionId
           : undefined;
@@ -1341,81 +1390,178 @@ export function App({
       session.profileId === currentSession?.profileId,
   );
   const currentProfileLabel =
-    currentProfileSession?.title ?? currentSession?.profileId ?? "未选择 Profile";
-  const showInput =
-    state.page.kind === "home" || state.page.kind === "conversation" || state.page.kind === "form";
+    currentProfileSession?.title ??
+    (currentSession?.profileId
+      ? "已设置"
+      : state.sessions.some((session) => session.profileId)
+        ? "已设置"
+        : "未设置");
+  const showInput = state.page.kind === "conversation" || state.page.kind === "form";
   const helpText =
-    state.page.kind === "home"
-      ? compact
-        ? "↑↓ 选择 · Enter 打开 · Tab 输入"
-        : "↑↓ 选择 · Enter/→ 打开 · Tab 切换焦点 · Ctrl+X 删除"
-      : state.page.kind === "conversation"
-        ? compact
-          ? "PageUp/Down 滚动 · Esc 返回"
-          : "PageUp/PageDown 滚动 · Tab 切换焦点 · Esc 返回"
-        : state.page.kind === "multi-select"
-          ? "↑↓ 选择 · Space 勾选 · Enter/→ 确认 · ← 取消"
-          : state.page.kind === "form"
-            ? "↑↓ 切换字段 · Enter 确认 · Esc 返回"
-            : state.page.kind === "select" || state.page.kind === "confirm"
-              ? "↑↓ 选择 · Enter/→ 确认 · ← 取消"
-              : "Esc 返回";
+    state.page.kind === "message"
+      ? "PageUp/Down 滚动 · Enter/← 返回"
+      : state.page.kind === "home"
+        ? state.page.focus === "input"
+          ? "Enter 开始新任务 · Tab 任务捷径"
+          : "↑↓ 选择 · Enter 打开 · Tab 切换 · Ctrl+X 删除"
+        : state.page.kind === "conversation"
+          ? compact
+            ? "PageUp/Down 滚动 · Esc 返回"
+            : "PageUp/PageDown 滚动 · Tab 切换焦点 · Esc 返回"
+          : state.page.kind === "multi-select"
+            ? "↑↓ 选择 · Space 勾选 · Enter/→ 确认 · ← 取消"
+            : state.page.kind === "form"
+              ? "↑↓ 切换字段 · Enter 确认 · Esc 返回"
+              : state.page.kind === "select" || state.page.kind === "confirm"
+                ? "↑↓ 选择 · Enter/→ 确认 · ← 取消"
+                : "Esc 返回";
 
+  if (providerOpen && providers) {
+    return (
+      <ProviderWizard
+        service={providers}
+        {...(providerReason === undefined ? {} : { reason: providerReason })}
+        {...(viewport === undefined ? {} : { viewport })}
+        onClose={(saved) => {
+          setProviderOpen(false);
+          dispatch({
+            type: "notice.set",
+            notice: {
+              tone: saved ? "success" : "info",
+              text: saved
+                ? "配置已保存并启用；请确认输入后按 Enter 继续原操作。"
+                : "已取消配置，仍可使用本地会话、帮助和导出。",
+            },
+          });
+        }}
+      />
+    );
+  }
   return (
     <Box flexDirection="column" width={columns} height={rows} paddingX={compact ? 0 : 1}>
-      <Box justifyContent="space-between" flexDirection={compact ? "column" : "row"}>
-        <Text bold color="cyan">
-          daijob
-        </Text>
-        <Box flexDirection={compact ? "column" : "row"} gap={compact ? 0 : 2}>
-          <Text dimColor wrap="truncate-end">
-            Profile：{currentProfileLabel}
+      {rows < 16 ? (
+        <Box flexDirection="column" flexShrink={0}>
+          <Text bold color="cyan">
+            daijob
           </Text>
           <Text dimColor wrap="truncate-end">
-            {currentSession ? `当前：${currentSession.title}` : "未选择会话"}
+            资料：{currentProfileLabel} · 模型：{providers?.isConfigured ? "已设置" : "未设置"}
           </Text>
         </Box>
-      </Box>
-      <Text> </Text>
-
-      {state.page.kind === "home" ? (
-        <HomeView
-          sessions={state.sessions}
-          selectedIndex={state.page.selectedIndex}
-          sessionsFocused={state.page.focus === "sessions"}
-          screenReader={screenReader}
-        />
-      ) : state.page.kind === "conversation" ? (
-        <ConversationView
-          session={currentSession}
-          lines={createConversationLines(
-            state.transcripts[state.page.sessionId] ?? [],
-            Math.max(1, columns - (compact ? 0 : 2)),
-          )}
-          scrollOffset={state.page.scrollOffset}
-          visibleLineCount={visibleLineCount}
-        />
       ) : (
-        <OverlayView page={state.page} />
+        <Box
+          flexShrink={0}
+          justifyContent="space-between"
+          flexDirection={compact ? "column" : "row"}
+        >
+          <Text bold color="cyan">
+            daijob
+          </Text>
+          <Box flexDirection={compact ? "column" : "row"} gap={compact ? 0 : 2}>
+            <Text dimColor wrap="truncate-end">
+              我的资料：{currentProfileLabel}
+            </Text>
+            <Text dimColor wrap="truncate-end">
+              {currentSession
+                ? `当前：${displayTitle(currentSession.title)}`
+                : `模型配置：${providers?.isConfigured ? "已设置" : "未设置"}`}
+            </Text>
+          </Box>
+        </Box>
       )}
-
-      <Notice notice={state.notice} />
-      {showInput ? (
-        <InputField
-          editor={state.input}
-          active={inputActive}
-          disabled={state.isRunning}
-          width={columns}
-          {...(state.page.kind === "form" ? { height: compact ? 3 : 5 } : {})}
-          label={
-            state.page.kind === "form"
-              ? `${state.page.interaction.fields[state.page.selectedIndex]?.label ?? "表单"}输入框`
-              : "消息输入框"
-          }
-        />
+      {rows >= 16 ? (
+        <Box height={1} flexShrink={0}>
+          <Text> </Text>
+        </Box>
       ) : null}
-      <Text dimColor>{helpText}</Text>
-      <Text dimColor>Ctrl+C 两次退出</Text>
+
+      {state.page.kind === "home" && !state.page.history ? (
+        <Box flexDirection="column" flexShrink={0}>
+          <Text bold>今天想准备什么？</Text>
+          <InputField
+            editor={state.input}
+            active={inputActive}
+            disabled={state.isRunning}
+            width={columns}
+            height={maximumInputRows}
+            label="新任务输入框"
+            placeholder="描述需求，或粘贴 JD…"
+          />
+        </Box>
+      ) : null}
+      <Box
+        flexDirection="column"
+        flexGrow={state.page.kind === "home" ? 0 : 1}
+        flexShrink={1}
+        minHeight={0}
+        overflow="hidden"
+      >
+        {state.page.kind === "home" ? (
+          <HomeView
+            sessions={state.sessions}
+            selectedIndex={state.page.selectedIndex}
+            focus={state.page.focus}
+            history={state.page.history ?? false}
+            availableRows={Math.max(
+              3,
+              rows -
+                (rows < 16 ? 2 : compact ? 4 : 2) -
+                (state.page.history ? 0 : inputRows + 3) -
+                2,
+            )}
+          />
+        ) : state.page.kind === "conversation" ? (
+          <ConversationView
+            session={currentSession}
+            lines={createConversationLines(
+              state.transcripts[state.page.sessionId] ?? [],
+              Math.max(1, columns - (compact ? 0 : 2)),
+            )}
+            scrollOffset={state.page.scrollOffset}
+            visibleLineCount={visibleLineCount}
+          />
+        ) : state.page.kind === "message" ? (
+          <Box flexDirection="column" flexGrow={1} minHeight={0} overflow="hidden">
+            {messageLines
+              .slice(state.page.scrollOffset, state.page.scrollOffset + messagePageRows)
+              .map((line, index) => (
+                <Text key={index}>{line || " "}</Text>
+              ))}
+          </Box>
+        ) : (
+          <OverlayView page={state.page} />
+        )}
+      </Box>
+
+      <Box flexDirection="column" flexShrink={0}>
+        <Box flexDirection="column" maxHeight={compact ? 2 : 3} overflow="hidden">
+          <Notice notice={state.notice} />
+        </Box>
+        {showInput ? (
+          <InputField
+            editor={state.input}
+            active={inputActive}
+            disabled={state.isRunning}
+            width={columns}
+            height={maximumInputRows}
+            label={
+              state.page.kind === "form"
+                ? `${state.page.interaction.fields[state.page.selectedIndex]?.label ?? "表单"}输入框`
+                : "消息输入框"
+            }
+          />
+        ) : null}
+        <Text dimColor wrap="truncate-end">
+          {helpText}
+        </Text>
+        <Text dimColor wrap="truncate-end">
+          {state.isRunning
+            ? "Esc / Ctrl+C 取消请求"
+            : lastModelError
+              ? "Ctrl+P 模型配置 · Ctrl+D 技术详情 · Ctrl+C 退出"
+              : "Ctrl+C 退出"}
+        </Text>
+      </Box>
     </Box>
   );
 }

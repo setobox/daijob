@@ -75,12 +75,23 @@ export class CommandService {
     const [commandName = "", ...arguments_] = parseSlashArguments(input.command.trim());
     const normalizedName = commandName.toLowerCase();
 
+    if (normalizedName === "/provider") {
+      return this.execute({
+        entryPoint: "slash",
+        sessionId: input.sessionId,
+        toolId: "provider.manage",
+        input: {},
+        approved: true,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+    }
+
     if (normalizedName === "/help") {
       return this.execute({
         entryPoint: "slash",
         sessionId: input.sessionId,
         toolId: "help",
-        input: {},
+        input: { all: arguments_[0] === "all" },
         approved: true,
         ...(input.signal === undefined ? {} : { signal: input.signal }),
       });

@@ -15,14 +15,13 @@ test("reopens the most recent session from the configured data root", async () =
   const dataRootPath = join(temporaryPath, ".daijob");
   try {
     const firstRuntime = await createApplicationRuntime(config, { dataRootPath });
+    expect(firstRuntime.initialSessions).toEqual([]);
+    const session = await firstRuntime.createConversation!("测试任务");
     const restartedRuntime = await createApplicationRuntime(config, { dataRootPath });
 
-    expect(firstRuntime.initialSessions[0]?.kind).toBe("agent");
-    expect(restartedRuntime.initialSessionId).toBe(firstRuntime.initialSessionId);
-    expect(restartedRuntime.initialSessions[0]?.id).toBe(firstRuntime.initialSessionId);
-    expect(restartedRuntime.getConversation(firstRuntime.initialSessionId).sessionId).toBe(
-      firstRuntime.initialSessionId,
-    );
+    expect(restartedRuntime.initialSessionId).toBe(session.id);
+    expect(restartedRuntime.initialSessions[0]?.id).toBe(session.id);
+    expect(restartedRuntime.getConversation(session.id).sessionId).toBe(session.id);
   } finally {
     await rm(temporaryPath, { force: true, recursive: true });
   }

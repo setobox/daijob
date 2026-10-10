@@ -6,6 +6,7 @@ export const slashCommandNames = [
   "/help",
   "/job",
   "/list",
+  "/provider",
   "/refresh",
   "/resume",
 ] as const;

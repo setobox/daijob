@@ -3,6 +3,9 @@ import { z } from "zod";
 const officialBaseURL = "https://api.openai.com/v1";
 
 const urlSchema = z.url().refine((value) => {
+  if (!URL.canParse(value)) {
+    return false;
+  }
   const protocol = new URL(value).protocol;
   return protocol === "http:" || protocol === "https:";
 });

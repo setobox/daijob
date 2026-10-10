@@ -47,12 +47,14 @@ test("filters registered tools by entry point and preserves execution policies",
   const registry = createBuiltinToolRegistry();
 
   expect(registry.list("shell").map((tool) => tool.id)).toEqual([
+    "provider.manage",
     "help",
     "session.list",
     "agent.start",
     "session.delete",
   ]);
   expect(registry.list("slash").map((tool) => tool.id)).toEqual([
+    "provider.manage",
     "help",
     "session.list",
     "agent.start",
@@ -443,7 +445,7 @@ test("selects a Profile before starting Agent and includes current context in he
     expect(help).toMatchObject({
       status: "completed",
       presentation: {
-        message: expect.stringMatching(/Profile：profile-agent[\s\S]*Job：未选择[\s\S]*Ctrl\+C/),
+        message: expect.stringMatching(/我的资料：[\s\S]*当前职位：未选择[\s\S]*Esc/),
       },
     });
   });

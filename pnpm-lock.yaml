@@ -255,6 +255,9 @@ importers:
 
   .:
     devDependencies:
+      '@daijob/cli':
+        specifier: workspace:*
+        version: link:packages/cli
       '@types/node':
         specifier: 'catalog:'
         version: 24.13.3

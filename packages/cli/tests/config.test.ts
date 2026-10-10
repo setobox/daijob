@@ -23,14 +23,17 @@ test("requires an API key for the official OpenAI endpoint", () => {
   );
 });
 
-test("explains how to fix an invalid endpoint", () => {
-  expect(() =>
-    loadLlmConfig({
-      DAIJOB_MODEL: "local-model",
-      DAIJOB_BASE_URL: "localhost:11434",
-    }),
-  ).toThrow("请使用完整的 HTTP 或 HTTPS 地址");
-});
+test.each(["localhost:11434", "invalid", "http://", "file:///tmp/model"])(
+  "explains how to fix an invalid endpoint: %s",
+  (baseURL) => {
+    expect(() =>
+      loadLlmConfig({
+        DAIJOB_MODEL: "local-model",
+        DAIJOB_BASE_URL: baseURL,
+      }),
+    ).toThrow("请使用完整的 HTTP 或 HTTPS 地址");
+  },
+);
 
 test("allows a custom endpoint without an API key", () => {
   expect(

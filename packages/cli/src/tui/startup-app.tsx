@@ -1,28 +1,24 @@
 import { Box, Text, useApp, useInput, useWindowSize } from "ink";
-import { useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { ApplicationRuntime } from "../bootstrap.js";
+import { formatCliError } from "../cli-errors.js";
 import type { DataRootCandidate, DataRootSelection } from "../storage/index.js";
-import { DataStoreError, dataStoreErrorToUserMessage } from "../storage/index.js";
 import { App } from "./app.js";
 
 type StartupChoice = Extract<DataRootSelection, { kind: "none" | "choice" }>;
-type ExitIntent = "escape" | "ctrl-c";
 
-type StartupState = (
+type StartupState =
   | { phase: "select"; selectedIndex: number }
   | { phase: "loading"; selectedIndex: number }
   | { phase: "error"; selectedIndex: number; message: string }
-  | { phase: "ready"; runtime: ApplicationRuntime }
-) & { exitArmed?: ExitIntent };
+  | { phase: "ready"; runtime: ApplicationRuntime };
 
 type StartupAction =
   | { type: "move"; delta: -1 | 1; candidateCount: number }
   | { type: "loading" }
   | { type: "failed"; message: string }
   | { type: "ready"; runtime: ApplicationRuntime }
-  | { type: "retry" }
-  | { type: "exit.arm"; intent: ExitIntent }
-  | { type: "exit.clear" };
+  | { type: "retry" };
 
 function startupReducer(state: StartupState, action: StartupAction): StartupState {
   if (action.type === "ready") {
@@ -44,13 +40,6 @@ function startupReducer(state: StartupState, action: StartupAction): StartupStat
   if (action.type === "retry") {
     return { phase: "select", selectedIndex: state.selectedIndex };
   }
-  if (action.type === "exit.arm") {
-    return { ...state, exitArmed: action.intent };
-  }
-  if (action.type === "exit.clear") {
-    const { exitArmed: _exitArmed, ...nextState } = state;
-    return nextState;
-  }
   if (action.type === "move" && state.phase === "select") {
     return {
       ...state,
@@ -67,60 +56,68 @@ function rootLabel(candidate: DataRootCandidate): string {
   return candidate.scope === "global" ? "用户全局目录" : "当前项目目录";
 }
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof DataStoreError
-    ? dataStoreErrorToUserMessage(error)
-    : error instanceof Error
-      ? error.message
-      : String(error);
-}
-
 export interface StartupAppProps {
-  selection: StartupChoice;
+  selection: DataRootSelection;
   loadRuntime(this: void, candidate: DataRootCandidate): Promise<ApplicationRuntime>;
   onExit?(this: void): void;
-  exitGuardWindowMs?: number;
 }
 
-export function StartupApp({
-  selection,
-  loadRuntime,
-  onExit,
-  exitGuardWindowMs = 2000,
-}: StartupAppProps) {
+export function StartupApp({ selection, loadRuntime, onExit }: StartupAppProps) {
   const { exit } = useApp();
   const windowSize = useWindowSize();
   const [state, dispatch] = useReducer(startupReducer, {
-    phase: "select",
-    selectedIndex: 0,
+    phase: selection.kind === "automatic" ? "loading" : "select",
+    selectedIndex:
+      selection.kind === "automatic"
+        ? selection.candidates.findIndex((candidate) => candidate.path === selection.candidate.path)
+        : 0,
   });
-  const exitGuard = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mounted = useRef(true);
+  const loading = useRef(false);
+  const automaticStarted = useRef(false);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-      if (exitGuard.current) {
-        clearTimeout(exitGuard.current);
+    };
+  }, []);
+
+  const loadCandidate = useCallback(
+    async (candidate: DataRootCandidate) => {
+      if (loading.current) {
+        return;
+      }
+      loading.current = true;
+      dispatch({ type: "loading" });
+      try {
+        // Invoke inside the try: a Promise-returning callback may still throw synchronously.
+        const runtime = await loadRuntime(candidate);
+        if (mounted.current) {
+          dispatch({ type: "ready", runtime });
+        }
+      } catch (error) {
+        if (mounted.current) {
+          dispatch({ type: "failed", message: formatCliError(error) });
+        }
+      } finally {
+        loading.current = false;
       }
     },
-    [],
+    [loadRuntime],
   );
 
-  function requestExit(intent: ExitIntent) {
-    if (state.exitArmed === intent) {
-      if (exitGuard.current) {
-        clearTimeout(exitGuard.current);
-      }
-      onExit?.();
-      exit();
-      return;
+  useEffect(() => {
+    if (selection.kind === "automatic" && !automaticStarted.current) {
+      automaticStarted.current = true;
+      void loadCandidate(selection.candidate);
     }
-    dispatch({ type: "exit.arm", intent });
-    exitGuard.current = setTimeout(() => {
-      dispatch({ type: "exit.clear" });
-      exitGuard.current = undefined;
-    }, exitGuardWindowMs);
+  }, [selection, loadCandidate]);
+
+  function requestExit() {
+    onExit?.();
+    mounted.current = false;
+    exit();
   }
 
   function selectCurrent() {
@@ -131,22 +128,21 @@ export function StartupApp({
     if (!candidate) {
       return;
     }
-    dispatch({ type: "loading" });
-    void loadRuntime(candidate).then(
-      (runtime) => mounted.current && dispatch({ type: "ready", runtime }),
-      (error: unknown) =>
-        mounted.current && dispatch({ type: "failed", message: getErrorMessage(error) }),
-    );
+    void loadCandidate(candidate);
   }
 
   useInput(
     (input, key) => {
       if ((key.ctrl && input.toLowerCase() === "c") || key.escape) {
-        requestExit(key.escape ? "escape" : "ctrl-c");
+        requestExit();
         return;
       }
       if (state.phase === "error" && (key.return || key.leftArrow)) {
-        dispatch({ type: "retry" });
+        if (selection.kind === "automatic") {
+          void loadCandidate(selection.candidate);
+        } else {
+          dispatch({ type: "retry" });
+        }
         return;
       }
       if (state.phase !== "select") {
@@ -173,7 +169,9 @@ export function StartupApp({
   const reason =
     selection.kind === "none"
       ? "首次运行，请选择 daijob 数据保存位置。"
-      : "检测到两处 daijob 数据目录，请选择本次使用的位置。";
+      : selection.kind === "automatic"
+        ? "正在使用已有 daijob 数据目录。"
+        : "检测到两处 daijob 数据目录，请选择本次使用的位置。";
 
   return (
     <Box flexDirection="column" width={columns} paddingX={columns < 60 ? 0 : 1}>
@@ -207,17 +205,14 @@ export function StartupApp({
       {state.phase === "loading" ? <Text color="cyan">正在打开数据目录…</Text> : null}
       {state.phase === "error" ? (
         <>
-          <Text color="red">无法打开数据目录：{state.message}</Text>
-          <Text color="yellow">按 Enter 返回选择。</Text>
+          <Text color="yellow">启动遇到问题：{state.message}</Text>
+          <Text color="yellow">
+            {selection.kind === "automatic" ? "按 Enter 重试。" : "按 Enter 返回选择。"}
+          </Text>
         </>
       ) : null}
       {state.phase === "select" ? <Text dimColor>↑↓ 选择 · Enter/→ 确认</Text> : null}
-      {state.exitArmed ? (
-        <Text color="yellow">
-          请再次按 {state.exitArmed === "escape" ? "Esc" : "Ctrl+C"} 退出。
-        </Text>
-      ) : null}
-      <Text dimColor>Esc 或 Ctrl+C 两次退出</Text>
+      <Text dimColor>Esc 或 Ctrl+C 退出</Text>
     </Box>
   );
 }

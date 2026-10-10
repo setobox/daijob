@@ -8,7 +8,7 @@ export interface ConversationLine {
 
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function wrapText(text: string, width: number): string[] {
+export function wrapText(text: string, width: number): string[] {
   const maximumWidth = Math.max(1, width);
   return text.split("\n").flatMap((paragraph) => {
     if (!paragraph) {
