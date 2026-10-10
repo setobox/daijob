@@ -10,6 +10,7 @@ import { InteractionPlanSchema, type Interaction, validAnswer } from "../interac
 import { TaskSchema } from "../tasks/contracts.ts";
 import { restoreTask } from "../tasks/lifecycle.ts";
 import { graphemes } from "../../terminal/editor.ts";
+import { MessageContentSchema } from "../sources/assets.ts";
 
 const EditorSchema = z
   .strictObject({
@@ -88,15 +89,25 @@ export const SessionSchema = z
     id: IdSchema,
     revision: RevisionSchema,
     workspace: WorkspaceSchema,
-    messages: z.array(
-      z.strictObject({
-        id: IdSchema,
-        role: z.enum(["user", "assistant", "system"]),
-        text: z.string(),
-        inputs: InputSnapshotSchema,
-        discussionId: IdSchema.nullable(),
-      }),
-    ),
+    messages: z
+      .array(
+        z.strictObject({
+          id: IdSchema,
+          role: z.enum(["user", "assistant", "system"]),
+          text: z.string(),
+          inputs: InputSnapshotSchema,
+          discussionId: IdSchema.nullable(),
+          content: MessageContentSchema.optional(),
+        }),
+      )
+      .transform((messages) =>
+        messages.map((message) => ({
+          ...message,
+          content: message.content ?? [
+            { kind: "text" as const, text: message.text, importMethod: "typed" as const },
+          ],
+        })),
+      ),
     tasks: z.array(z.strictObject({ task: TaskSchema, text: z.string(), viewOwner: z.string() })),
     interaction: InteractionSchema.nullable(),
     history: HistorySchema,

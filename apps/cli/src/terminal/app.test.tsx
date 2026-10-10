@@ -73,6 +73,54 @@ async function screen(clipboard?: Clipboard) {
   };
 }
 const paste = (text: string) => `\u001b[200~${text}\u001b[201~`;
+it.each([
+  [120, 36],
+  [80, 24],
+  [60, 18],
+  [24, 12],
+])(
+  "imports ordered text and multiple managed images at %i x %i and preserves them on failed send",
+  async (columns, rows) => {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S8AAAAASUVORK5CYII=",
+      "base64",
+    );
+    const image = join(directory, "中文 图片.png");
+    const text = join(directory, "说明 文件.md");
+    writeFileSync(image, png);
+    writeFileSync(text, "原文\r\n/quit");
+    const app = await screen();
+    await app.resize(columns, rows);
+    await app.key(paste(`"${text}" "${image}" "${image}"`));
+    expect(app.lastFrame()).toContain(columns === 24 ? "ge #3]" : "[Image #2]");
+    await app.key("\r");
+    expect(app.lastFrame()).toContain("未配置模型");
+    expect(store.openGeneralSession().messages).toEqual([]);
+    captureFrame(app, "import-images", columns, rows);
+    await chooseCommand(app, "demo-send");
+    const saved = store.openGeneralSession().messages.at(-1)!;
+    expect(saved.content.map((part) => part.kind)).toEqual(["text", "image", "image"]);
+    expect(saved.content[0]).toMatchObject({ text: "原文\r\n/quit", importMethod: "file" });
+    rmSync(image);
+    for (const part of saved.content)
+      if (part.kind === "image") expect(store.readImage(part.asset.id)).toEqual(png);
+  },
+);
+it("keeps existing input on file import failure and never executes commands from imported text", async () => {
+  const app = await screen();
+  await app.key("现有输入");
+  await app.key(paste('"D:\\不存在 图片.png"'));
+  expect(app.lastFrame()).toContain("现有输入");
+  expect(app.lastFrame()).toContain("文件不可读");
+  await app.key("\u0001");
+  await app.key("\u007f");
+  const path = join(directory, "命令.txt");
+  writeFileSync(path, "/quit");
+  await app.key(paste(`"${path}"`));
+  await app.key("\r");
+  expect(app.lastFrame()).toContain("未配置模型");
+  expect(app.lastFrame()).toContain("/quit");
+});
 
 describe("revised page appearance", () => {
   it.each([

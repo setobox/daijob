@@ -47,7 +47,6 @@ import {
   emptyMessageHistory,
   messageText,
   messageView,
-  insertMessage,
   editMessage,
   navigateMessage,
   recordMessage,
@@ -70,6 +69,8 @@ import {
 import { clamp, contains, fit, linkPositions, workspaceLayout } from "./layout.ts";
 import { Lines, Links, palette, SurfaceTheme, type Line, type Theme } from "./surface.tsx";
 import type { MouseSource, MouseEvent } from "./mouse.ts";
+import { importFiles, looksLikePaths, parsePaths } from "../features/sources/import.ts";
+import { attachImports, attachPaste, messageContent, fromMessageContent } from "./message.ts";
 
 type Page = "chat" | "me" | "jobs" | "resume" | "settings";
 type Focus = "navigation" | "content" | "conversation" | "input";
@@ -176,9 +177,8 @@ function Workspace({ store }: { store: ProfileStore }) {
     if (next)
       setMessage((current) => editPaste(current, next.id, { value: next.value, top: next.top }));
   }
-  const [messages, setMessages] = useState<string[]>(
-    restored.messages.map((message) => message.text),
-  );
+  const [submittedMessages, setSubmittedMessages] = useState(restored.messages);
+  const messages = submittedMessages.map((message) => message.text);
   const [demoOwner, setDemoOwner] = useState(restored.tasks.at(-1)?.viewOwner ?? "");
   const [conversationViews, setConversationViews] = useState<Record<string, ConversationView>>({});
   const [inputTop, setInputTop] = useState<number | undefined>();
@@ -210,16 +210,7 @@ function Workspace({ store }: { store: ProfileStore }) {
       discussionHistories: Object.fromEntries(
         Object.entries(discussionHistories).map(([id, history]) => [id, history.entries]),
       ),
-      messages: messages.map(
-        (text, index) =>
-          previous.messages[index] ?? {
-            id: randomUUID(),
-            role: "user" as const,
-            text,
-            inputs: [],
-            discussionId,
-          },
-      ),
+      messages: submittedMessages,
     };
     if (JSON.stringify(next) === JSON.stringify(previous)) return;
     try {
@@ -232,7 +223,7 @@ function Workspace({ store }: { store: ProfileStore }) {
     interaction,
     demo,
     demoOwner,
-    messages,
+    submittedMessages,
     mainHistory.entries,
     discussionHistories,
     discussionId,
@@ -272,6 +263,21 @@ function Workspace({ store }: { store: ProfileStore }) {
     }));
   }
   function openLongText(id?: number) {
+    const image =
+      message.parts.find((part) => part.kind === "image" && part.id === message.selected) ??
+      [message.parts[message.cursor], message.parts[message.cursor - 1]].find(
+        (part) => part?.kind === "image",
+      );
+    if (image?.kind === "image") {
+      const asset = store.getAsset(image.asset.id);
+      try {
+        store.readImage(image.asset.id);
+        setNotice(`${asset?.filename} · ${asset?.mediaType} · ${asset?.bytes} 字节 · 托管图片`);
+      } catch {
+        setNotice("托管图片缺失或已损坏；请重新导入");
+      }
+      return;
+    }
     const part =
       id === undefined
         ? adjacentPaste(message)
@@ -502,6 +508,19 @@ function Workspace({ store }: { store: ProfileStore }) {
         setDiscussionHistories({});
         setNotice("输入历史已清除；已保存消息与面板仍保留");
         break;
+      case "import":
+        setMessage((current) =>
+          current.parts.length
+            ? current
+            : {
+                ...emptyMessage(),
+                parts: Array.from("/import ", (text) => ({ kind: "text" as const, text })),
+                cursor: 8,
+              },
+        );
+        setFocus("input");
+        setNotice('填写 /import "文件路径"；多个路径用空格分隔，Enter 导入');
+        break;
       case "save-session":
         setSaveAttempt((value) => value + 1);
         setNotice("正在重试保存会话");
@@ -545,7 +564,27 @@ function Workspace({ store }: { store: ProfileStore }) {
           break;
         }
         if (messageText(message).trim()) {
-          setMessages((current) => [...current, messageText(message)]);
+          const content = messageContent(message);
+          const inputs = Array.from(
+            new Map(
+              content.flatMap((part) =>
+                part.kind === "text" && part.source
+                  ? [[part.source.id, { ...part.source, kind: "source" as const }] as const]
+                  : [],
+              ),
+            ).values(),
+          );
+          setSubmittedMessages((current) => [
+            ...current,
+            {
+              id: randomUUID(),
+              role: "user",
+              text: messageText(message),
+              content,
+              inputs,
+              discussionId,
+            },
+          ]);
           setHistory((current) => recordMessage(current, messageText(message)));
           setMessage(emptyMessage());
         }
@@ -630,9 +669,18 @@ function Workspace({ store }: { store: ProfileStore }) {
   function submit() {
     const text = messageText(message);
     if (!text.trim()) return;
+    if (text.startsWith("/import ") && message.parts.every((part) => part.kind === "text")) {
+      importPaths(text.slice(8), true);
+      return;
+    }
     const command = commands.find(
       (item) =>
-        `/${item.id}` === text.trim() && message.parts.every((part) => part.kind === "text"),
+        `/${item.id}` === text.trim() &&
+        message.parts.every(
+          (part) =>
+            part.kind === "text" ||
+            (part.kind === "paste" && part.inline && part.importMethod === "paste"),
+        ),
     );
     if (command) {
       setHistory((current) => recordMessage(current, text));
@@ -644,6 +692,15 @@ function Workspace({ store }: { store: ProfileStore }) {
           ? "未知命令 · Ctrl+P 查看"
           : "未配置模型；输入已保留。模型设置待 P1.14 接入。",
       );
+  }
+  function importPaths(text: string, replace = false) {
+    try {
+      const imported = importFiles(store, parsePaths(text));
+      setMessage((current) => attachImports(replace ? emptyMessage() : current, imported));
+      setNotice(`已导入 ${imported.length} 个文件；内容与图片附件已保留，尚未发送`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "导入失败；原输入已保留");
+    }
   }
   useTerminalInput(
     (text, key) => {
@@ -716,7 +773,17 @@ function Workspace({ store }: { store: ProfileStore }) {
           if (!result) {
             if (key.upArrow) setFocus("content");
           } else {
-            setMessage(result.draft);
+            const target = result.history.index;
+            const stored =
+              target === null || history.edits[target]
+                ? undefined
+                : submittedMessages.findLast(
+                    (item) => item.text === result.history.entries[target],
+                  );
+            const recalled = stored ? fromMessageContent(stored.content) : result.draft;
+            setMessage(
+              stored ? { ...recalled, cursor: key.upArrow ? recalled.parts.length : 0 } : recalled,
+            );
             setHistory(result.history);
             setInputTop(undefined);
           }
@@ -762,7 +829,21 @@ function Workspace({ store }: { store: ProfileStore }) {
       if (overlay === "long-text" && longEdit)
         setLongEdit({ ...longEdit, value: insertText(longEdit.value, text), top: undefined });
       if (!overlay && focus === "input") {
-        setMessage((value) => insertMessage(value, text, true));
+        if (looksLikePaths(text)) importPaths(text);
+        else if (text.trim()) {
+          try {
+            const source = store.saveSource({
+              id: randomUUID(),
+              revision: 1,
+              kind: "source",
+              origin: { kind: "paste" },
+              text,
+            });
+            setMessage((value) => attachPaste(value, source));
+          } catch {
+            setNotice("粘贴来源保存失败；原输入已保留，请检查数据目录后重试");
+          }
+        }
         setInputTop(undefined);
       }
     },
@@ -1122,7 +1203,7 @@ function Workspace({ store }: { store: ProfileStore }) {
                 clipboardFeedback
                   ? clipboardFeedback
                   : message.selected !== null && !overlay
-                    ? "长文本已选中 · Ctrl+O 编辑 · Ctrl+R 移除"
+                    ? "附件已选中 · Ctrl+O 查看 · Ctrl+R 移除"
                     : overlay
                       ? "Esc 返回 · ↑↓ 选择 · Enter 执行"
                       : notice && showConversation && history.index === null

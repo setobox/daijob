@@ -8,11 +8,24 @@ import {
   type Editor,
 } from "./editor.ts";
 import { moveLogicalLine } from "./navigation.ts";
+import type { Imported } from "../features/sources/import.ts";
+import type { Source } from "../features/sources/contracts.ts";
+import type { MessageContent } from "../features/sources/assets.ts";
+import type { RevisionRef } from "../domain/revisions.ts";
 
 export type PasteEdit = { value: Editor; top: number | undefined };
 type Part =
   | { kind: "text"; text: string }
-  | { kind: "paste"; id: number; text: string; editing?: PasteEdit };
+  | {
+      kind: "paste";
+      id: number;
+      text: string;
+      editing?: PasteEdit;
+      source?: RevisionRef;
+      importMethod?: "paste" | "file" | "edited";
+      inline?: boolean;
+    }
+  | { kind: "image"; id: number; text: string; asset: RevisionRef };
 export type MessageDraft = {
   parts: Part[];
   cursor: number;
@@ -29,7 +42,59 @@ export const emptyMessage = (): MessageDraft => ({
 export const messageText = (draft: MessageDraft) => draft.parts.map((part) => part.text).join("");
 export const pasteLabel = (part: Extract<Part, { kind: "paste" }>) =>
   `[Pasted text #${part.id} +${part.text.split("\n").length} lines]`;
-const partText = (part: Part) => (part.kind === "paste" ? pasteLabel(part) : part.text);
+const partText = (part: Part) =>
+  part.kind === "paste" && !part.inline ? pasteLabel(part) : plainText(part.text);
+export function messageContent(draft: MessageDraft): MessageContent {
+  const content: MessageContent = [];
+  for (const part of draft.parts) {
+    if (part.kind === "image") content.push({ kind: "image", asset: part.asset });
+    else if (part.kind === "paste")
+      content.push({
+        kind: "text",
+        text: part.text,
+        ...(part.source ? { source: part.source } : {}),
+        importMethod: part.importMethod ?? "paste",
+      });
+    else {
+      const previous = content.at(-1);
+      if (previous?.kind === "text" && previous.importMethod === "typed")
+        previous.text += part.text;
+      else content.push({ kind: "text", text: part.text, importMethod: "typed" });
+    }
+  }
+  return content;
+}
+export function attachImports(draft: MessageDraft, imports: Imported[]): MessageDraft {
+  const [start, end] = selectionRange(draft);
+  let nextId = draft.nextId;
+  const parts: Part[] = imports.map((value) => {
+    const id = nextId++;
+    if (value.kind === "image")
+      return {
+        kind: "image",
+        id,
+        text: `[Image #${id}]`,
+        asset: { id: value.asset.id, revision: value.asset.revision },
+      };
+    const source = value.source;
+    return {
+      kind: "paste",
+      id,
+      text: source.text,
+      source: { id: source.id, revision: source.revision },
+      importMethod: source.origin.kind === "file" ? "file" : "paste",
+      inline: source.text.split("\n").length < 6 && graphemes(source.text).length <= 500,
+    };
+  });
+  return {
+    parts: [...draft.parts.slice(0, start), ...parts, ...draft.parts.slice(end)],
+    cursor: start + parts.length,
+    nextId,
+    selected: null,
+  };
+}
+export const attachPaste = (draft: MessageDraft, source: Source) =>
+  attachImports(draft, [{ kind: "text", source }]);
 export function messageView(draft: MessageDraft) {
   const text = draft.parts.map(partText).join("");
   const cursor = graphemes(draft.parts.slice(0, draft.cursor).map(partText).join("")).length;
@@ -90,6 +155,21 @@ export function insertMessage(draft: MessageDraft, text: string, paste = false):
 export function fromMessageText(text: string) {
   return insertMessage(emptyMessage(), text, true);
 }
+export function fromMessageContent(content: MessageContent): MessageDraft {
+  const parts: Part[] = content.map((part, index) =>
+    part.kind === "image"
+      ? { kind: "image", id: index + 1, text: `[Image #${index + 1}]`, asset: part.asset }
+      : {
+          kind: "paste",
+          id: index + 1,
+          text: part.text,
+          ...(part.source ? { source: part.source } : {}),
+          importMethod: part.importMethod === "typed" ? "paste" : part.importMethod,
+          inline: part.text.split("\n").length < 6 && graphemes(part.text).length <= 500,
+        },
+  );
+  return { parts, cursor: parts.length, nextId: parts.length + 1, selected: null };
+}
 function cursorFromDisplay(draft: MessageDraft, displayCursor: number) {
   let offset = 0;
   for (const [i, part] of draft.parts.entries()) {
@@ -109,12 +189,12 @@ export function editMessage(draft: MessageDraft, text: string, key: Key): Messag
     (key.backspace || key.delete) &&
     !key.ctrl &&
     !key.meta &&
-    target?.kind === "paste" &&
+    (target?.kind === "paste" || target?.kind === "image") &&
     draft.selected !== target.id
   )
     return { ...draft, selected: target.id };
   const virtual: Editor = {
-    text: draft.parts.map((part) => (part.kind === "paste" ? "\ufffc" : part.text)).join(""),
+    text: draft.parts.map((part) => (part.kind !== "text" ? "\ufffc" : part.text)).join(""),
     cursor: draft.cursor,
     ...(draft.anchor === undefined ? {} : { anchor: draft.anchor }),
   };
@@ -156,7 +236,16 @@ export function replacePaste(draft: MessageDraft, id: number, text: string): Mes
   return {
     ...draft,
     parts: draft.parts.map((part) =>
-      part.kind === "paste" && part.id === id ? { kind: "paste", id, text: plainText(text) } : part,
+      part.kind === "paste" && part.id === id
+        ? (() => {
+            const { editing: _editing, ...rest } = part;
+            return {
+              ...rest,
+              text: plainText(text),
+              ...(part.source ? { importMethod: "edited" as const } : {}),
+            };
+          })()
+        : part,
     ),
   };
 }
@@ -169,7 +258,7 @@ export function editPaste(draft: MessageDraft, id: number, editing: PasteEdit): 
   };
 }
 export function removePaste(draft: MessageDraft, id: number): MessageDraft {
-  const index = draft.parts.findIndex((part) => part.kind === "paste" && part.id === id);
+  const index = draft.parts.findIndex((part) => part.kind !== "text" && part.id === id);
   if (index < 0) return draft;
   return {
     ...draft,
@@ -205,7 +294,12 @@ export function clickMessage(draft: MessageDraft, columns: number, x: number, y:
   const cursor = cursorFromDisplay(draft, displayCursor);
   const part = draft.parts[cursor];
   return {
-    draft: { ...draft, cursor, anchor: cursor, selected: part?.kind === "paste" ? part.id : null },
+    draft: {
+      ...draft,
+      cursor,
+      anchor: cursor,
+      selected: part && part.kind !== "text" ? part.id : null,
+    },
     paste: part?.kind === "paste" ? part : undefined,
   };
 }

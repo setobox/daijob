@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { resolve, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ConfirmedFactSchema, ProfileContentSchema, type ConfirmedFact } from "./contracts.ts";
 import { SourceSchema, resolveCitation, type Source } from "../sources/contracts.ts";
 import { describeContent } from "./forms.ts";
 import { newSession, restoreSession, SessionSchema, type Session } from "../sessions/contracts.ts";
+import { AssetSchema, manageImage, readManagedImage, type Asset } from "../sources/assets.ts";
+import type { Imported } from "../sources/import.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 2;
+const schemaVersion = 3;
 type Table = "source_revisions" | "fact_revisions";
 const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.string() });
 
@@ -43,7 +45,7 @@ export class ProfileStore {
             CREATE TABLE fact_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0), payload TEXT NOT NULL, PRIMARY KEY (id, revision));
             PRAGMA application_id = ${applicationId}; PRAGMA user_version = 1;
           `);
-        } else if (identity !== applicationId || (version !== 1 && version !== schemaVersion)) {
+        } else if (identity !== applicationId || ![1, 2, schemaVersion].includes(Number(version))) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
         // Validate legacy data before committing schema changes; failures roll back everything.
@@ -53,11 +55,27 @@ export class ProfileStore {
           this.validateFact(this.decode(row, ConfirmedFactSchema));
         if (this.db.prepare("PRAGMA user_version").get()?.user_version === 1) {
           this.db.exec(
-            `CREATE TABLE sessions (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version = ${schemaVersion};`,
+            `CREATE TABLE sessions (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version = 2;`,
           );
         }
-        for (const row of this.db.prepare("SELECT * FROM sessions").all())
-          this.decode(row, SessionSchema);
+        const sessions = this.db
+          .prepare("SELECT * FROM sessions")
+          .all()
+          .map((row) => this.decode(row, SessionSchema));
+        if (this.db.prepare("PRAGMA user_version").get()?.user_version === 2) {
+          this.db.exec(
+            `CREATE TABLE assets (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version = ${schemaVersion};`,
+          );
+          for (const session of sessions)
+            this.db
+              .prepare("UPDATE sessions SET payload = ? WHERE id = ?")
+              .run(JSON.stringify(session), session.id);
+        }
+        for (const row of this.db.prepare("SELECT * FROM assets").all())
+          this.decode(row, AssetSchema);
+        for (const row of this.db.prepare("SELECT * FROM source_revisions").all())
+          this.validateSource(this.decode(row, SourceSchema));
+        for (const session of sessions) this.validateMessageSources(session);
       });
     } catch (cause) {
       this.db.close();
@@ -91,7 +109,10 @@ export class ProfileStore {
 
   getSession(id: string): Session | undefined {
     const row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id);
-    return row ? this.decode(row, SessionSchema) : undefined;
+    if (!row) return undefined;
+    const session = this.decode(row, SessionSchema);
+    this.validateMessageSources(session);
+    return session;
   }
 
   saveSession(input: unknown): Session {
@@ -100,12 +121,55 @@ export class ProfileStore {
   }
 
   private writeSession(session: Session): Session {
+    this.validateMessageSources(session);
     const next = SessionSchema.parse({ ...session, revision: session.revision + 1 });
     const result = this.db
       .prepare("UPDATE sessions SET revision = ?, payload = ? WHERE id = ? AND revision = ?")
       .run(next.revision, JSON.stringify(next), session.id, session.revision);
     if (result.changes !== 1) throw new Error("会话已被其他进程修改；本次未覆盖，请重新打开");
     return next;
+  }
+
+  private validateMessageSources(session: Session): void {
+    for (const message of session.messages)
+      for (const part of message.content) {
+        if (part.kind === "image") {
+          if (!this.getAsset(part.asset.id, part.asset.revision))
+            throw new Error("消息附件引用无效");
+        } else if (part.source && !this.getSource(part.source.id, part.source.revision))
+          throw new Error("消息来源引用无效");
+      }
+  }
+
+  prepareImage(path: string): Asset {
+    return manageImage(dirname(this.filename), path);
+  }
+  getAsset(id: string, revision = 1): Asset | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM assets WHERE id = ? AND revision = ?")
+      .get(id, revision);
+    return row ? this.decode(row, AssetSchema) : undefined;
+  }
+  readImage(id: string): Buffer {
+    const asset = this.getAsset(id);
+    if (!asset) throw new Error("图片附件不存在");
+    return readManagedImage(dirname(this.filename), asset);
+  }
+  saveImports(imports: Imported[]): void {
+    const values = imports.map((value) =>
+      value.kind === "text"
+        ? { kind: "text" as const, source: SourceSchema.parse(value.source) }
+        : { kind: "image" as const, asset: AssetSchema.parse(value.asset) },
+    );
+    this.transaction(() => {
+      for (const value of values) {
+        if (value.kind === "text") this.insert("source_revisions", value.source);
+        else
+          this.db
+            .prepare("INSERT INTO assets VALUES (?, ?, ?)")
+            .run(value.asset.id, value.asset.revision, JSON.stringify(value.asset));
+      }
+    });
   }
 
   private transaction<T>(operation: () => T): T {
@@ -147,6 +211,13 @@ export class ProfileStore {
     const row = this.read("source_revisions", id, revision);
     return row ? this.decode(row, SourceSchema) : undefined;
   }
+  private validateSource(source: Source): void {
+    if (
+      source.origin.kind === "image-transcription" &&
+      !this.getAsset(source.origin.asset.id, source.origin.asset.revision)
+    )
+      throw new Error("识别文本的图片来源无效");
+  }
 
   private validateFact(fact: ConfirmedFact): ConfirmedFact {
     for (const citation of fact.sources) {
@@ -173,6 +244,7 @@ export class ProfileStore {
   saveSource(input: unknown): Source {
     const source = SourceSchema.parse(input);
     return this.transaction(() => {
+      this.validateSource(source);
       const previous = this.getSource(source.id);
       if (source.revision !== (previous?.revision ?? 0) + 1) throw new Error("来源修订冲突");
       this.insert("source_revisions", source);

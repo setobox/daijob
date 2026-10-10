@@ -108,7 +108,7 @@ it("migrates legacy v1 atomically, preserving facts and citations; validation or
     first.close();
     const filename = join(path, "profile.sqlite3");
     const db = new DatabaseSync(filename);
-    db.exec("DROP TABLE sessions; PRAGMA user_version = 1");
+    db.exec("DROP TABLE sessions; DROP TABLE assets; PRAGMA user_version = 1");
     if (failure === "corrupt") db.exec("UPDATE fact_revisions SET payload = '{}'");
     if (failure === "table-conflict") db.exec("CREATE TABLE sessions (broken TEXT)");
     db.close();

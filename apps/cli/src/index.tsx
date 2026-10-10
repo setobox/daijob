@@ -11,6 +11,9 @@ Ctrl+P 命令面板。Ctrl+A 全选输入，Ctrl+Backspace 删词；Ctrl+C 复�
 输入可拖选、右键粘贴；整页复制用 Shift+拖选及终端复制。输入上下键：逻辑行 → 历史 → 区域。
 聊天 Enter 发送，Shift+Enter / Ctrl+J 换行；表单 Ctrl+S 保存。
 长粘贴折叠但保留全文，Ctrl+O 展开；未配置模型时保留输入。
+粘贴图片／TXT／Markdown 文件路径，或 /import "路径"；多图保存托管副本。
+纯截图若宿主不产生输入事件请改用图片路径；WSL／容器需要当前环境可读路径。
+会话、面板进度和已提交输入历史可重开；/clear-history 清除输入历史。
 无需 Provider 即可新增、编辑基本信息、任职、项目和技能自评。
 /demo 仅模拟流式输出，/cancel 或 Ctrl+X 取消，不调用网络。
 /demo-fail、/demo-interrupt 模拟当前任务失败或中断，保留部分输出。

@@ -6,6 +6,7 @@ export const SourceSchema = RevisionRefSchema.extend({
   origin: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("user-statement") }),
     z.strictObject({ kind: z.literal("paste") }),
+    z.strictObject({ kind: z.literal("image-transcription"), asset: RevisionRefSchema }),
     z.strictObject({
       kind: z.literal("file"),
       filename: TextSchema,
