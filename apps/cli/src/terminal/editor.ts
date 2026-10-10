@@ -26,6 +26,29 @@ export function insertText(state: Editor, input: string): Editor {
   return { text: prefix + chars.slice(state.cursor).join(""), cursor: graphemes(prefix).length };
 }
 
+export function moveEditorLine(state: Editor, direction: -1 | 1): Editor {
+  const chars = graphemes(state.text);
+  const start = chars.slice(0, state.cursor).lastIndexOf("\n") + 1;
+  const nextBreak = chars.indexOf("\n", state.cursor);
+  const end = nextBreak === -1 ? chars.length : nextBreak;
+  const column = stringWidth(chars.slice(start, state.cursor).join(""));
+  const targetStart =
+    direction < 0
+      ? start === 0
+        ? 0
+        : chars.slice(0, start - 1).lastIndexOf("\n") + 1
+      : Math.min(chars.length, end + 1);
+  const targetEndIndex = chars.indexOf("\n", targetStart);
+  const targetEnd = targetEndIndex === -1 ? chars.length : targetEndIndex;
+  let cursor = targetStart;
+  let width = 0;
+  while (cursor < targetEnd && width + stringWidth(chars[cursor] ?? "") <= column) {
+    width += stringWidth(chars[cursor] ?? "");
+    cursor++;
+  }
+  return { ...state, cursor };
+}
+
 /** Logical line movement; wrapped visual rows are only a presentation concern. */
 export function editKey(state: Editor, input: string, key: Key): Editor {
   const chars = graphemes(state.text);
@@ -36,23 +59,7 @@ export function editKey(state: Editor, input: string, key: Key): Editor {
   if (key.rightArrow) return { ...state, cursor: Math.min(chars.length, state.cursor + 1) };
   if (key.home || (key.ctrl && input === "a")) return { ...state, cursor: start };
   if (key.end || (key.ctrl && input === "e")) return { ...state, cursor: end };
-  if (key.upArrow || key.downArrow) {
-    const column = stringWidth(chars.slice(start, state.cursor).join(""));
-    const targetStart = key.upArrow
-      ? start === 0
-        ? 0
-        : chars.slice(0, start - 1).lastIndexOf("\n") + 1
-      : Math.min(chars.length, end + 1);
-    const targetEndIndex = chars.indexOf("\n", targetStart);
-    const targetEnd = targetEndIndex === -1 ? chars.length : targetEndIndex;
-    let cursor = targetStart;
-    let width = 0;
-    while (cursor < targetEnd && width + stringWidth(chars[cursor] ?? "") <= column) {
-      width += stringWidth(chars[cursor] ?? "");
-      cursor++;
-    }
-    return { ...state, cursor };
-  }
+  if (key.upArrow || key.downArrow) return moveEditorLine(state, key.upArrow ? -1 : 1);
   if (key.backspace && state.cursor > 0) {
     chars.splice(state.cursor - 1, 1);
     return { text: chars.join(""), cursor: state.cursor - 1 };
@@ -110,14 +117,20 @@ export function layoutText(
   return { lines, positions };
 }
 
-export function editorView(state: Editor, columns: number, rows: number) {
+export function editorView(state: Editor, columns: number, rows: number, requestedTop?: number) {
   // Reserve a cell so the cursor before a newline never lands beyond the viewport.
   const layout = layoutText(state.text, columns - 1);
   const cursor = layout.positions[state.cursor] ?? { x: 0, y: 0 };
-  const top = Math.max(0, cursor.y - Math.max(1, rows) + 1);
+  const maxTop = Math.max(0, layout.lines.length - rows);
+  const top =
+    requestedTop === undefined
+      ? Math.max(0, cursor.y - Math.max(1, rows) + 1)
+      : Math.max(0, Math.min(maxTop, requestedTop));
   return {
     lines: layout.lines.slice(top, top + rows),
     cursor: { x: cursor.x, y: cursor.y - top },
     top,
+    maxTop,
+    cursorVisible: cursor.y >= top && cursor.y < top + rows,
   };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Box, Text, useApp, useWindowSize } from "ink";
 import type { ProfileStore } from "../features/profile/store.ts";
 import type { ConfirmedFact, ProfileContent } from "../features/profile/contracts.ts";
@@ -6,9 +6,12 @@ import { describeContent, factTitle, labels } from "../features/profile/forms.ts
 import { ProfileForm } from "../features/profile/form.tsx";
 import { advanceDemo, cancelDemo, createDemo, type Demo } from "../features/tasks/demo.ts";
 import { commands, matchingCommands, nextRegion, type CommandId, type Region } from "./commands.ts";
-import { editor, editKey, insertText, layoutText, plainText } from "./editor.ts";
+import { editor, editorView, editKey, insertText, layoutText, plainText } from "./editor.ts";
 import { EditorView } from "./editor-view.tsx";
 import { TerminalInput, useTerminalInput } from "./input.tsx";
+import { adjacentRegion, emptyHistory, navigateInput, recordInput } from "./navigation.ts";
+import { contains, workspaceLayout, type Rect } from "./layout.ts";
+import type { MouseEvent, MouseSource } from "./mouse.ts";
 
 type Overlay =
   | { kind: "commands" }
@@ -20,15 +23,43 @@ const statusLabels: Record<string, string> = {
   succeeded: "完成",
   cancelled: "已取消",
 };
+const regionLabels: Record<Region, string> = { list: "列表", detail: "详情", input: "输入" };
+const clamp = (value: number, max: number) => Math.max(0, Math.min(Math.max(0, max), value));
 
-export function App({ store }: { store: ProfileStore }) {
+function Panel({
+  rect,
+  active,
+  title,
+  children,
+}: {
+  rect: Rect;
+  active: boolean;
+  title: string;
+  children: ReactNode;
+}) {
   return (
-    <TerminalInput>
+    <Box
+      width={rect.width}
+      height={rect.height}
+      flexDirection="column"
+      borderStyle="single"
+      borderColor={active ? "cyan" : "gray"}
+    >
+      <Text bold={active} wrap="truncate">
+        {active ? "▶ 当前 · " : ""}
+        {title}
+      </Text>
+      {children}
+    </Box>
+  );
+}
+export function App({ store, mouse }: { store: ProfileStore; mouse?: MouseSource }) {
+  return (
+    <TerminalInput {...(mouse ? { mouse } : {})}>
       <Workspace store={store} />
     </TerminalInput>
   );
 }
-
 function Workspace({ store }: { store: ProfileStore }) {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
@@ -38,17 +69,16 @@ function Workspace({ store }: { store: ProfileStore }) {
   const [listTop, setListTop] = useState(0);
   const [scrolls, setScrolls] = useState<Record<string, number>>({});
   const [input, setInput] = useState(editor());
+  const [history, setHistory] = useState(emptyHistory);
+  const [inputTop, setInputTop] = useState<number | undefined>();
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [commandIndex, setCommandIndex] = useState(0);
+  const [commandTop, setCommandTop] = useState(0);
   const [demo, setDemo] = useState<Demo | null>(null);
-  const [notice, setNotice] = useState("无需 Provider 即可维护资料 · Ctrl+P 打开命令面板");
+  const [notice, setNotice] = useState("无需 Provider 即可维护资料 · Ctrl+P 命令面板");
+  const layout = workspaceLayout(columns, rows);
   const selected = facts[selection];
   const detailId = selected?.id ?? "demo";
-  const inputRows = rows < 18 ? 2 : 4;
-  const bodyRows = Math.max(3, rows - inputRows - 5);
-  const wide = columns >= 80;
-  const listWidth = wide ? Math.floor(columns * 0.34) : columns;
-  const detailWidth = wide ? columns - listWidth - 1 : columns;
   const detailText = selected
     ? `${labels[selected.content.type]} · 修订 ${selected.revision}\n${describeContent(selected.content)}\n\nID：${selected.id}\n来源：\n${selected.sources
         .map((citation) => {
@@ -58,16 +88,15 @@ function Workspace({ store }: { store: ProfileStore }) {
           return `${origin} · ${citation.source.id} r${citation.source.revision} [${citation.start}, ${citation.end})\n${citation.quote}`;
         })
         .join("\n")}`
-    : demo?.text ||
-      "本地模拟输出：Ctrl+P → demo\n不调用模型，不写入资料。\n新增资料：Ctrl+P → 选择资料类型";
-  const detailLines = layoutText(plainText(detailText), detailWidth).lines;
-  const maxScroll = Math.max(0, detailLines.length - bodyRows + 1);
-  const scroll = Math.min(scrolls[detailId] ?? 0, maxScroll);
-  const visibleCount = bodyRows - 1;
-  const visibleTop = Math.max(0, Math.min(listTop, selection, facts.length + 1 - visibleCount));
-  const actualTop =
-    selection >= visibleTop + visibleCount ? selection - visibleCount + 1 : visibleTop;
+    : demo?.text || "本地模拟：Ctrl+P → demo\n不调用模型，不写入资料。\n鼠标滚轮可直接滚动详情。";
+  const detailLines = layoutText(plainText(detailText), layout.detailContent.width).lines;
+  const maxScroll = Math.max(0, detailLines.length - layout.detailContent.height);
+  const scroll = clamp(scrolls[detailId] ?? 0, maxScroll);
+  const visibleCount = layout.listContent.height;
+  const actualTop = clamp(listTop, facts.length + 1 - visibleCount);
   const suggestions = input.text.startsWith("/") ? matchingCommands(input.text) : [];
+  const commandCount = Math.max(1, rows - 5);
+  const visibleCommandTop = clamp(commandTop, commands.length - commandCount);
 
   useEffect(() => {
     if (!demo || !["queued", "running"].includes(demo.task.state.status)) return;
@@ -78,6 +107,11 @@ function Workspace({ store }: { store: ProfileStore }) {
     return () => clearInterval(timer);
   }, [demo?.task.id, demo?.task.state.status]);
 
+  function openCommands() {
+    setCommandIndex(0);
+    setCommandTop(0);
+    setOverlay({ kind: "commands" });
+  }
   function runCommand(id: CommandId) {
     switch (id) {
       case "personal":
@@ -86,15 +120,15 @@ function Workspace({ store }: { store: ProfileStore }) {
       case "skill":
         setOverlay({ kind: "form", type: id });
         break;
-      case "edit":
-        if (selected) {
-          const fresh = store.getFact(selected.id);
-          if (fresh) setOverlay({ kind: "form", type: fresh.content.type, fact: fresh });
-        } else {
+      case "edit": {
+        const fresh = selected && store.getFact(selected.id);
+        if (fresh) setOverlay({ kind: "form", type: fresh.content.type, fact: fresh });
+        else {
           setOverlay(null);
           setNotice("请先在资料列表选择一条资料");
         }
         break;
+      }
       case "demo":
         setOverlay(null);
         if (demo && ["queued", "running"].includes(demo.task.state.status)) {
@@ -102,7 +136,7 @@ function Workspace({ store }: { store: ProfileStore }) {
           break;
         }
         setDemo(createDemo());
-        setNotice("本地模拟已开始 · 选择列表的「模拟输出」查看");
+        setNotice("本地模拟已开始 · 选择「模拟输出」查看");
         break;
       case "cancel":
         setOverlay(null);
@@ -118,6 +152,7 @@ function Workspace({ store }: { store: ProfileStore }) {
     }
   }
   function submit() {
+    setHistory((current) => recordInput(current, input.text));
     const command = commands.find((item) => `/${item.id}` === input.text.trim());
     if (command) {
       setInput(editor());
@@ -126,12 +161,64 @@ function Workspace({ store }: { store: ProfileStore }) {
       setNotice(
         input.text.startsWith("/")
           ? "未知命令 · Tab 补全，Ctrl+P 查看命令"
-          : "文本已保留；当前尚未接入 Provider。用命令面板手动新增资料。",
+          : "文本已保留；尚未接入 Provider。可手动新增资料。",
       );
+  }
+  function scrollDetail(next: number) {
+    setScrolls((current) => ({ ...current, [detailId]: clamp(next, maxScroll) }));
+  }
+  function onMouse(event: MouseEvent) {
+    if (overlay?.kind === "help") {
+      if (event.kind === "click" && event.y === rows - 2) setOverlay(null);
+      return;
+    }
+    if (overlay?.kind === "commands") {
+      if (event.kind === "wheel")
+        setCommandTop(
+          clamp(visibleCommandTop + event.direction * 3, commands.length - commandCount),
+        );
+      else {
+        const index = visibleCommandTop + event.y - 3;
+        if (event.y >= 3 && event.y < 3 + commandCount && event.x > 0 && event.x < columns - 1) {
+          const command = commands[index];
+          if (command) runCommand(command.id);
+        }
+      }
+      return;
+    }
+    if (overlay) return;
+    if (!layout.wide && event.kind === "click") {
+      if (contains(layout.listTab, event.x, event.y)) {
+        setRegion("list");
+        return;
+      }
+      if (contains(layout.detailTab, event.x, event.y)) {
+        setRegion("detail");
+        return;
+      }
+    }
+    if (contains(layout.input, event.x, event.y)) {
+      if (event.kind === "click") setRegion("input");
+      else {
+        const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
+        setInputTop(clamp(view.top + event.direction * 3, view.maxTop));
+      }
+    } else if ((layout.wide || region === "list") && contains(layout.list, event.x, event.y)) {
+      if (event.kind === "wheel")
+        setListTop(clamp(actualTop + event.direction * 3, facts.length + 1 - visibleCount));
+      else {
+        setRegion("list");
+        const index = actualTop + event.y - layout.listContent.y;
+        if (contains(layout.listContent, event.x, event.y) && index <= facts.length)
+          setSelection(index);
+      }
+    } else if (contains(layout.detail, event.x, event.y)) {
+      if (event.kind === "click") setRegion("detail");
+      else scrollDetail(scroll + event.direction * 3);
+    }
   }
   useTerminalInput(
     (text, key) => {
-      if (key.eventType === "release" || overlay?.kind === "form") return;
       if (overlay) {
         if (key.escape || (key.ctrl && text === "p")) {
           setOverlay(null);
@@ -142,9 +229,16 @@ function Workspace({ store }: { store: ProfileStore }) {
           return;
         }
         if (key.upArrow || key.downArrow || key.tab) {
-          const back = key.upArrow || (key.tab && key.shift);
-          setCommandIndex(
-            (current) => (current + (back ? commands.length - 1 : 1)) % commands.length,
+          const next =
+            (commandIndex + (key.upArrow || (key.tab && key.shift) ? commands.length - 1 : 1)) %
+            commands.length;
+          setCommandIndex(next);
+          setCommandTop(
+            next < visibleCommandTop
+              ? next
+              : next >= visibleCommandTop + commandCount
+                ? next - commandCount + 1
+                : visibleCommandTop,
           );
         } else if (key.return) {
           const command = commands[commandIndex];
@@ -153,8 +247,7 @@ function Workspace({ store }: { store: ProfileStore }) {
         return;
       }
       if (key.ctrl && text === "p") {
-        setCommandIndex(0);
-        setOverlay({ kind: "commands" });
+        openCommands();
         return;
       }
       if (key.ctrl && text === "x") {
@@ -165,10 +258,11 @@ function Workspace({ store }: { store: ProfileStore }) {
         if (
           region === "input" &&
           !key.shift &&
-          suggestions.length > 0 &&
+          suggestions.length &&
           !commands.some((command) => `/${command.id}` === input.text)
         ) {
           setInput(editor(`/${suggestions[0]?.id}`));
+          setInputTop(undefined);
           return;
         }
         setRegion((current) => nextRegion(current, key.shift));
@@ -179,8 +273,20 @@ function Workspace({ store }: { store: ProfileStore }) {
         return;
       }
       if (region === "input") {
-        if (key.ctrl && text === "s") submit();
-        else setInput((current) => editKey(current, text, key));
+        if (key.upArrow || key.downArrow) {
+          const direction = key.upArrow ? -1 : 1;
+          const result = navigateInput(input, history, direction);
+          if (result.kind === "boundary") setRegion(adjacentRegion(region, direction));
+          else {
+            setInput(result.value.editor);
+            setHistory(result.value.history);
+            setInputTop(undefined);
+          }
+        } else {
+          setInputTop(undefined);
+          if (key.ctrl && text === "s") submit();
+          else setInput((current) => editKey(current, text, key));
+        }
         return;
       }
       if (text === "q") {
@@ -188,8 +294,7 @@ function Workspace({ store }: { store: ProfileStore }) {
         return;
       }
       if (text === "n") {
-        setCommandIndex(0);
-        setOverlay({ kind: "commands" });
+        openCommands();
         return;
       }
       if (text === "e") {
@@ -200,70 +305,77 @@ function Workspace({ store }: { store: ProfileStore }) {
         runCommand("demo");
         return;
       }
+      if (layout.wide && region === "list" && key.rightArrow) {
+        setRegion("detail");
+        return;
+      }
+      if (layout.wide && region === "detail" && key.leftArrow) {
+        setRegion("list");
+        return;
+      }
       if (region === "list") {
         if (key.return) {
           setRegion("detail");
           return;
         }
-        const next = key.home
-          ? 0
-          : key.end
-            ? facts.length
-            : Math.max(
-                0,
-                Math.min(
-                  facts.length,
+        if (key.upArrow || key.downArrow || key.pageUp || key.pageDown || key.home || key.end) {
+          const next = key.home
+            ? 0
+            : key.end
+              ? facts.length
+              : clamp(
                   selection +
                     (key.upArrow
                       ? -1
                       : key.downArrow
                         ? 1
-                        : key.pageDown
-                          ? visibleCount
-                          : key.pageUp
-                            ? -visibleCount
-                            : 0),
-                ),
-              );
-        setSelection(next);
-        setListTop(
-          Math.max(
-            0,
+                        : key.pageUp
+                          ? -visibleCount
+                          : visibleCount),
+                  facts.length,
+                );
+          if (next === selection && (key.upArrow || key.downArrow))
+            setRegion(adjacentRegion(region, key.upArrow ? -1 : 1));
+          else setSelection(next);
+          setListTop(
             next < actualTop
               ? next
               : next >= actualTop + visibleCount
                 ? next - visibleCount + 1
                 : actualTop,
-          ),
-        );
+          );
+        }
       } else {
         const next = key.home
           ? 0
           : key.end
             ? maxScroll
-            : Math.max(
-                0,
-                Math.min(
-                  maxScroll,
-                  scroll +
-                    (key.upArrow
-                      ? -1
-                      : key.downArrow
-                        ? 1
-                        : key.pageDown
-                          ? visibleCount
-                          : key.pageUp
-                            ? -visibleCount
-                            : 0),
-                ),
+            : clamp(
+                scroll +
+                  (key.upArrow
+                    ? -1
+                    : key.downArrow
+                      ? 1
+                      : key.pageDown
+                        ? layout.detailContent.height
+                        : key.pageUp
+                          ? -layout.detailContent.height
+                          : 0),
+                maxScroll,
               );
-        setScrolls((current) => ({ ...current, [detailId]: next }));
+        if (next === scroll && (key.upArrow || key.downArrow))
+          setRegion(adjacentRegion(region, key.upArrow ? -1 : 1));
+        else scrollDetail(next);
       }
     },
     (text) => {
-      if (!overlay && region === "input") setInput((current) => insertText(current, text));
+      if (!overlay && region === "input") {
+        setInput((current) => insertText(current, text));
+        setInputTop(undefined);
+      }
     },
     overlay?.kind !== "form" && columns >= 24 && rows >= 12,
+    onMouse,
   );
 
   if (overlay?.kind === "form")
@@ -279,7 +391,9 @@ function Workspace({ store }: { store: ProfileStore }) {
             const fact = store.saveManual(content, overlay.fact);
             const nextFacts = store.listFacts();
             setFacts(nextFacts);
-            setSelection(nextFacts.findIndex((item) => item.id === fact.id));
+            const next = nextFacts.findIndex((item) => item.id === fact.id);
+            setSelection(next);
+            setListTop(clamp(next - visibleCount + 1, nextFacts.length + 1 - visibleCount));
             setOverlay(null);
             setNotice(`已保存${labels[content.type]} · 修订 ${fact.revision} · 来源：用户自述`);
           } catch (cause) {
@@ -290,99 +404,118 @@ function Workspace({ store }: { store: ProfileStore }) {
       />
     );
   if (columns < 24 || rows < 12) return <Text>请放大终端至 24×12。Ctrl+C 退出。</Text>;
-  if (overlay?.kind === "commands") {
-    const start = Math.max(0, commandIndex - (rows - 5));
+  if (overlay?.kind === "commands")
     return (
-      <Box flexDirection="column" width={columns} height={rows}>
-        <Text bold>命令面板</Text>
-        <Text wrap="truncate">↑/↓ 或 Tab 选择 · Enter 执行 · Esc 返回</Text>
-        {commands.slice(start, start + rows - 3).map((command) => (
-          <Text
-            key={command.id}
-            wrap="truncate"
-            {...(commands[commandIndex]?.id === command.id ? { color: "cyan" } : {})}
-          >
-            {commands[commandIndex]?.id === command.id ? "▶ " : "  "}/{command.id}　{command.label}
+      <Box
+        width={columns}
+        height={rows}
+        flexDirection="column"
+        borderStyle="single"
+        borderColor="cyan"
+      >
+        <Text bold>▶ 当前 · 命令面板</Text>
+        <Text wrap="truncate">↑/↓ 选择 · 点击/Enter 执行</Text>
+        {commands.slice(visibleCommandTop, visibleCommandTop + commandCount).map((command) => (
+          <Text key={command.id} wrap="truncate">
+            {commands[commandIndex]?.id === command.id ? "▶ " : "  "}/{command.id} {command.label}
           </Text>
         ))}
       </Box>
     );
-  }
   if (overlay?.kind === "help")
     return (
-      <Box flexDirection="column" width={columns} height={rows}>
-        <Text bold>快捷键</Text>
-        <Text wrap="truncate">Tab / Shift+Tab：切换区域</Text>
-        <Text wrap="truncate">列表 ↑/↓ 选择，Enter 详情</Text>
-        <Text wrap="truncate">详情 ↑/↓、PgUp/PgDn 滚动</Text>
+      <Box
+        width={columns}
+        height={rows}
+        flexDirection="column"
+        borderStyle="single"
+        borderColor="cyan"
+      >
+        <Text bold>▶ 当前 · 快捷键</Text>
+        <Text wrap="truncate">↑/↓ 区域内移动，边界切区</Text>
+        <Text wrap="truncate">←/→ 切换并排列表与详情</Text>
+        <Text wrap="truncate">输入：逻辑行 → 历史 → 区域</Text>
+        <Text wrap="truncate">点击聚焦，滚轮就地滚动</Text>
         <Text wrap="truncate">Enter 换行，Ctrl+S 提交</Text>
-        <Text wrap="truncate">Ctrl+A/E 行首尾，U/K 删除</Text>
-        <Text wrap="truncate">Ctrl+P 命令，Ctrl+X 取消</Text>
-        <Text wrap="truncate">n 新增、e 编辑、d 模拟</Text>
-        <Text wrap="truncate">Ctrl+C 退出，Esc 关闭帮助</Text>
+        <Text wrap="truncate">Tab 切区或补全，Ctrl+P 命令</Text>
+        <Text wrap="truncate">Ctrl+X 取消，Ctrl+C 退出</Text>
+        <Box flexGrow={1} />
+        <Text>关闭帮助（点击 / Esc）</Text>
       </Box>
     );
-
+  const titles = [
+    ...facts.map((fact) => factTitle(fact.content)),
+    `模拟输出 · ${demo ? statusLabels[demo.task.state.status] : "未开始"}`,
+  ];
   return (
     <Box flexDirection="column" width={columns} height={rows}>
-      <Text bold wrap="truncate">
-        DAIJOB · 本地资料 · 焦点：
-        {region === "list" ? "列表" : region === "detail" ? "详情" : "输入"}
-      </Text>
-      <Box height={bodyRows} flexDirection="row">
-        {(wide || region === "list") && (
-          <Box width={listWidth} flexDirection="column" aria-role="list">
-            <Text bold>资料 ({facts.length})</Text>
-            {[
-              ...facts.map((fact) => factTitle(fact.content)),
-              `模拟输出 · ${demo ? statusLabels[demo.task.state.status] : "未开始"}`,
-            ]
-              .slice(actualTop, actualTop + visibleCount)
-              .map((title, i) => (
-                <Text
-                  key={facts[actualTop + i]?.id ?? "demo"}
-                  wrap="truncate"
-                  {...(actualTop + i === selection ? { color: "cyan" } : {})}
-                >
-                  {actualTop + i === selection ? "▶ " : "  "}
-                  {plainText(title).replaceAll("\n", " ")}
-                </Text>
-              ))}
+      {layout.wide ? (
+        <Text bold wrap="truncate">
+          DAIJOB · 本地资料 · 焦点：{regionLabels[region]}
+        </Text>
+      ) : (
+        <Box height={1}>
+          <Box width={8}>
+            <Text>[列表]</Text>
           </Box>
-        )}
-        {wide && (
-          <Box width={1}>
-            <Text>│</Text>
+          <Box width={8}>
+            <Text>[详情]</Text>
           </Box>
+          <Text wrap="truncate">{regionLabels[region]}</Text>
+        </Box>
+      )}
+      <Box height={layout.list.height}>
+        {(layout.wide || region === "list") && (
+          <Panel rect={layout.list} active={region === "list"} title={`资料 (${facts.length})`}>
+            {titles.slice(actualTop, actualTop + visibleCount).map((title, i) => (
+              <Text key={facts[actualTop + i]?.id ?? "demo"} wrap="truncate">
+                {actualTop + i === selection ? "▶ " : "  "}
+                {plainText(title).replaceAll("\n", " ")}
+              </Text>
+            ))}
+          </Panel>
         )}
-        {(wide || region !== "list") && (
-          <Box width={detailWidth} flexDirection="column">
-            <Text bold wrap="truncate">
-              详情 · 行 {scroll + 1}/{detailLines.length} · {selected ? "e 编辑" : "模拟"}
+        {(layout.wide || region !== "list") && (
+          <Panel
+            rect={layout.detail}
+            active={region === "detail"}
+            title={`详情 · 行 ${scroll + 1}/${detailLines.length}`}
+          >
+            <Text>
+              {detailLines.slice(scroll, scroll + layout.detailContent.height).join("\n")}
             </Text>
-            <Text>{detailLines.slice(scroll, scroll + visibleCount).join("\n")}</Text>
-          </Box>
+          </Panel>
         )}
       </Box>
-      <Text {...(region === "input" ? { color: "cyan" } : {})} wrap="truncate">
-        输入 · Enter 换行 · Ctrl+S 提交 · Tab 补全或切区
-      </Text>
-      <EditorView
-        value={input}
-        columns={columns}
-        rows={inputRows}
-        top={bodyRows + 2}
+      <Panel
+        rect={layout.input}
         active={region === "input"}
-      />
-      <Text wrap="truncate">
-        {suggestions.length ? suggestions.map((command) => `/${command.id}`).join("  ") : " "}
-      </Text>
+        title={`输入 · Enter 换行 · Ctrl+S 提交${history.index === null ? "" : ` · 历史 ${history.index + 1}/${history.entries.length}`}`}
+      >
+        <EditorView
+          value={input}
+          columns={layout.editor.width}
+          rows={layout.editor.height}
+          left={layout.editor.x}
+          top={layout.editor.y}
+          active={region === "input"}
+          {...(inputTop === undefined ? {} : { viewportTop: inputTop })}
+        />
+        <Text wrap="truncate">
+          {suggestions.map((command) => `/${command.id}`).join(" ") || " "}
+        </Text>
+      </Panel>
       <Text wrap="truncate">
         {demo ? `模拟${statusLabels[demo.task.state.status]} · ` : ""}
         {notice}
       </Text>
       <Text dimColor wrap="truncate">
-        Tab 切区 · Ctrl+P 命令 · Ctrl+X 取消 · Ctrl+C 退出
+        {region === "input"
+          ? "↑/↓ 行→历史→区域"
+          : region === "detail"
+            ? "↑/↓ 滚动，边界切区"
+            : "↑/↓ 选择，边界切区"}{" "}
+        · 点击聚焦 · Ctrl+P 命令
       </Text>
     </Box>
   );
