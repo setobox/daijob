@@ -1,6 +1,9 @@
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
+  test: {
+    include: ["apps/*/{src,tests}/**/*.{test,spec}.{ts,tsx}"],
+  },
   staged: {
     "*": "vp check --fix",
   },
