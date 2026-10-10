@@ -6,6 +6,17 @@ import { useColors } from "./surface.tsx";
 
 export type ConversationView = { mode: "auto" | "reading" | "collapsed"; top: number | null };
 export const emptyConversationView = (): ConversationView => ({ mode: "collapsed", top: null });
+const phases = {
+  connecting: "连接中",
+  receiving: "接收回复",
+  validating: "校验结果",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已停止",
+  timeout: "超时",
+  expired: "已过期",
+  interrupted: "已中断",
+};
 export const demoStatus = (demo: Demo | null) =>
   !demo
     ? "尚未开始"
@@ -31,7 +42,9 @@ export function splitConversation(rect: Rect, expanded: boolean) {
 export function conversationLines(demo: Demo | null, messages: readonly string[], width: number) {
   const text = [
     ...messages.map((text) => `› ${text}`),
-    demo ? `本地模拟 · ${demoStatus(demo)}\n${demo.text}` : "尚无回复；未配置模型。",
+    demo
+      ? `${demo.execution ? `真实任务 · ${phases[demo.execution.phase]} · ${(demo.execution.elapsedMs / 1000).toFixed(1)} 秒` : "本地模拟"} · ${demoStatus(demo)}\n${demo.execution && demo.task.state.status === "succeeded" ? "" : demo.text}`
+      : "尚无回复；未配置模型。",
   ].join("\n\n");
   return layoutText(plainText(text).trimEnd(), width).lines;
 }

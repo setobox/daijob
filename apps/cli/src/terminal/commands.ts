@@ -19,7 +19,8 @@ export const commands = [
   { id: "demo-send", label: "以当前草稿测试全文发送（本地模拟）" },
   { id: "demo-fail", label: "当前模拟任务失败（不联网）" },
   { id: "demo-interrupt", label: "当前模拟任务中断（不重启）" },
-  { id: "cancel", label: "取消模拟任务" },
+  { id: "cancel", label: "停止当前任务" },
+  { id: "retry", label: "显式重试原输入与配置快照" },
   { id: "help", label: "快捷键帮助" },
   { id: "quit", label: "退出" },
 ] as const;

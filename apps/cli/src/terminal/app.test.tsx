@@ -11,8 +11,50 @@ import type { MouseEvent } from "./mouse.ts";
 import { workspaceLayout } from "./layout.ts";
 import type { Clipboard } from "./clipboard.ts";
 import type { ConnectionProbe } from "../features/providers/settings.ts";
+import type { ProviderStream } from "../features/providers/compatible.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+it("executes real-contract requests, persists snapshots and preserves drafts and navigation across completion", async () => {
+  store.saveProvider({
+    type: "openai-compatible",
+    endpoint: "https://example.test/v1",
+    model: "test",
+    credential: { kind: "none" },
+    sendingScope: "conversation",
+    capabilities: {
+      streaming: "supported",
+      structuredOutput: "supported",
+      cancellation: "supported",
+      imageInput: "unknown",
+    },
+  });
+  let release: (() => void) | undefined;
+  const stream: ProviderStream = async function* () {
+    yield { type: "delta", text: '{"kind":"message","text":"部分回复' };
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    yield { type: "result", result: { kind: "message", text: "真实契约回复" } };
+  };
+  const sessionId = store.openGeneralSession().id;
+  const app = await screen(undefined, undefined, stream);
+  await app.key("整理经历");
+  await app.key("\r");
+  expect(store.getSession(sessionId)?.tasks[0]?.execution?.request.messages.at(-1)?.text).toBe(
+    "整理经历",
+  );
+  await app.key("新的编辑");
+  await app.key("\t");
+  await act(async () => {
+    release?.();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(app.lastFrame()).toContain("基本信息");
+  const session = store.getSession(sessionId)!;
+  expect(session.tasks[0]?.task.state.status).toBe("succeeded");
+  expect(session.messages.at(-1)?.text).toBe("真实契约回复");
+  expect(app.lastFrame()).toContain("新的编辑");
+});
 let directory: string;
 let store: ProfileStore;
 beforeEach(() => {
@@ -28,7 +70,11 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
   vi.useRealTimers();
 });
-async function screen(clipboard?: Clipboard, connectionProbe?: ConnectionProbe) {
+async function screen(
+  clipboard?: Clipboard,
+  connectionProbe?: ConnectionProbe,
+  providerStream?: ProviderStream,
+) {
   const mouseHandlers = new Set<(event: MouseEvent) => void>();
   const mouse = {
     subscribe(handler: (event: MouseEvent) => void) {
@@ -46,6 +92,7 @@ async function screen(clipboard?: Clipboard, connectionProbe?: ConnectionProbe) 
         mouse={mouse}
         {...(clipboard ? { clipboard } : {})}
         {...(connectionProbe ? { connectionProbe } : {})}
+        {...(providerStream ? { providerStream } : {})}
       />,
     );
   });

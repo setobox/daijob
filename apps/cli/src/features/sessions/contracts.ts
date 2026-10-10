@@ -11,6 +11,7 @@ import { TaskSchema } from "../tasks/contracts.ts";
 import { restoreTask } from "../tasks/lifecycle.ts";
 import { graphemes } from "../../terminal/editor.ts";
 import { MessageContentSchema } from "../sources/assets.ts";
+import { ExecutionMetadataSchema } from "../tasks/execution.ts";
 
 const EditorSchema = z
   .strictObject({
@@ -108,7 +109,14 @@ export const SessionSchema = z
           ],
         })),
       ),
-    tasks: z.array(z.strictObject({ task: TaskSchema, text: z.string(), viewOwner: z.string() })),
+    tasks: z.array(
+      z.strictObject({
+        task: TaskSchema,
+        text: z.string(),
+        viewOwner: z.string(),
+        execution: ExecutionMetadataSchema.optional(),
+      }),
+    ),
     interaction: InteractionSchema.nullable(),
     history: HistorySchema,
     discussionHistories: z.record(IdSchema, HistorySchema),
@@ -141,6 +149,12 @@ export function newSession(): Session {
 export function restoreSession(session: Session): Session {
   return {
     ...session,
-    tasks: session.tasks.map((value) => ({ ...value, task: restoreTask(value.task) })),
+    tasks: session.tasks.map((value) => ({
+      ...value,
+      task: restoreTask(value.task),
+      ...(value.execution && ["queued", "running"].includes(value.task.state.status)
+        ? { execution: { ...value.execution, phase: "interrupted" as const } }
+        : {}),
+    })),
   };
 }
