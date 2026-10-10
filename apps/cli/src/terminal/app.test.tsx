@@ -408,3 +408,201 @@ it.each([
   await app.tick(700);
   captureFrame(app, "conversation", columns, rows);
 });
+
+async function clickText(app: Awaited<ReturnType<typeof screen>>, text: string) {
+  const lines = (app.lastFrame() ?? "").split("\n");
+  const y = lines.findIndex((line) => line.includes(text));
+  if (y < 0) throw new Error(`Missing visible action ${text}\n${app.lastFrame()}`);
+  const line = lines[y] ?? "";
+  await app.mouse({ kind: "click", x: stringWidth(line.slice(0, line.indexOf(text))), y });
+}
+describe("generic interaction panel", () => {
+  it("handles single, multiple, self-writing and 8 changes then confirms only the simulation", async () => {
+    const app = await screen();
+    await app.key("/demo-panel");
+    await app.key("\r");
+    expect(app.lastFrame()).toContain("本地测试面板");
+    await app.key("\r");
+    await app.key("\r");
+    await app.key("\u001b[B");
+    await app.key("\r");
+    await app.key("\u001b[B");
+    await app.key("\u001b[B");
+    await app.key("\r");
+    await app.key("只突出真实贡献");
+    await app.key("\n");
+    await app.key("不补造事实");
+    await app.key("\r");
+    for (let i = 1; i <= 8; i++) {
+      if (i === 2) {
+        await app.key("\u001b[B");
+        await app.key("\r");
+        await app.key("\u0015");
+        await app.key("本人编辑后的建议");
+        await app.key("\r");
+      } else if (i >= 6) {
+        await app.key("\u001b[B");
+        await app.key("\u001b[B");
+        await app.key("\r");
+      } else await app.key("\r");
+    }
+    expect(app.lastFrame()).toContain("保留 5 项修改");
+    expect(app.lastFrame()).toContain("排除 3 项");
+    expect(app.lastFrame()).toContain("本人编辑后的建议");
+    expect(store.listFacts()).toHaveLength(0);
+    await clickText(app, "确认模拟");
+    await clickText(app, "返回页面");
+    expect(app.lastFrame()).toContain("已完成（模拟）");
+    expect(store.listFacts()).toHaveLength(0);
+  });
+  it("keeps ordinary and discussion drafts separate and preserves progress through revised plans", async () => {
+    const app = await screen();
+    await app.key("普通草稿");
+    await chooseCommand(app, "demo-panel");
+    await app.key("\r");
+    await clickText(app, "讨论");
+    expect(app.lastFrame()).not.toContain("› 普通草稿");
+    await app.key("讨论草稿");
+    await chooseCommand(app, "demo-revise");
+    expect(app.lastFrame()).toContain("新版本");
+    await clickText(app, "返回问题");
+    expect(app.lastFrame()).toContain("v2");
+    await app.key("\u001b[D");
+    expect(app.lastFrame()).toContain("✓ 项目选择与排序");
+    await app.key("\u001b[C");
+    expect(app.lastFrame()).toContain("内容变化，待核对");
+    await app.key("\u001b");
+    expect(app.lastFrame()).toContain("普通草稿");
+    await chooseCommand(app, "demo-panel");
+    await clickText(app, "讨论");
+    expect(app.lastFrame()).toContain("讨论草稿");
+  });
+  it("isolates background mouse/keys, preserves text edits across switching and small windows", async () => {
+    const app = await screen();
+    await app.key("底部原草稿");
+    await chooseCommand(app, "demo-panel");
+    await app.mouse({ kind: "click", x: 9, y: 1 });
+    expect(app.lastFrame()).toContain("本地测试面板");
+    await app.key("\u001b[C");
+    await app.key("\u001b[C");
+    await app.key("未记录回答👩‍💻");
+    await app.resize(20, 10);
+    await app.key("不会输入");
+    await app.resize(24, 12);
+    expect(app.lastFrame()).toContain("未记录回答👩‍💻");
+    await app.key("\u001b");
+    await app.key("\u001b[D");
+    await app.key("\u001b[C");
+    await clickText(app, "编辑回答");
+    expect(app.lastFrame()).toContain("未记录回答👩‍💻");
+    await app.resize(100, 24);
+    await app.key("\u001b");
+    await app.key("\u001b");
+    expect(app.lastFrame()).toContain("底部原草稿");
+    expect(app.lastFrame()).not.toContain("不会输入");
+  });
+  it("blocks incomplete final submission and separates returning from abandoning", async () => {
+    const app = await screen();
+    await app.key("/demo-panel");
+    await app.key("\r");
+    await app.key("\u0013");
+    await clickText(app, "确认模拟");
+    expect(app.lastFrame()).toContain("仍有待回答");
+    await clickText(app, "放弃本次计划");
+    expect(app.lastFrame()).toContain("放弃整份计划？");
+    await app.key("\u001b");
+    expect(app.lastFrame()).toContain("确认模拟");
+    await clickText(app, "放弃本次计划");
+    await clickText(app, "确认放弃");
+    expect(app.lastFrame()).toContain("已放弃");
+    expect(store.listFacts()).toHaveLength(0);
+  });
+  it.each([
+    [120, 36],
+    [80, 24],
+    [60, 18],
+    [24, 12],
+  ])("keeps question navigation and final actions within %ix%i", async (columns, rows) => {
+    const app = await screen();
+    await app.resize(columns, rows);
+    await app.key("/demo-panel");
+    await app.key("\r");
+    captureFrame(app, "panel", columns, rows);
+    await app.key("\u0013");
+    captureFrame(app, "summary", columns, rows);
+    expect(app.lastFrame()).toContain("确认模拟");
+    expect(app.lastFrame()).toContain("放弃本次计划");
+  });
+});
+
+it("keeps a live form and conversation usable together at minimum size", async () => {
+  const app = await screen();
+  await app.resize(24, 12);
+  await app.key("/project");
+  await app.key("\r");
+  await app.key("最小项目");
+  await chooseCommand(app, "demo");
+  captureFrame(app, "form-conversation", 24, 12);
+  expect(app.lastFrame()).toContain("保存修改");
+  await app.key("\r");
+  await app.key("\r");
+  await app.key("本人贡献");
+  await app.key("\u0013");
+  expect(store.listFacts()[0]?.content).toMatchObject({
+    name: "最小项目",
+    contribution: "本人贡献",
+  });
+});
+it("returns from an expanded source to the same panel question and selection", async () => {
+  const app = await screen();
+  await app.key("/demo-panel");
+  await app.key("\r");
+  await app.key("\u001b[C");
+  await app.key("\u001b[C");
+  await app.key("\u001b");
+  await app.key("\u001b[C");
+  await clickText(app, "查看来源片段");
+  expect(app.lastFrame()).toContain("原文片段");
+  await app.key("\u001b");
+  expect(app.lastFrame()).toContain("修改 1：精简项目表述");
+  expect(app.lastFrame()).toContain("接受建议");
+});
+
+it("keeps the selected business action when a completed reply inserts its summary", async () => {
+  const app = await screen();
+  await app.key("/me");
+  await app.key("\r");
+  await chooseCommand(app, "demo");
+  await app.key("\u001b[H");
+  await app.key("\u001b[B");
+  await app.key("\u001b[B");
+  expect(app.lastFrame()).toContain("› 新增任职");
+  await app.tick(5000);
+  await app.key("\r");
+  expect(app.lastFrame()).toContain("新增任职 · 未保存");
+});
+
+it("executes a form button on the first click while chat has focus", async () => {
+  const app = await screen();
+  await app.key("/skill");
+  await app.key("\r");
+  await app.key("一次点击");
+  await app.key("\r");
+  await app.key("自评");
+  await app.mouse({ kind: "click", x: 4, y: 21 });
+  await app.key("聊天草稿");
+  await clickText(app, "保存修改");
+  expect(store.listFacts()[0]?.content).toMatchObject({ name: "一次点击", selfAssessment: "自评" });
+  expect(app.lastFrame()).toContain("聊天草稿");
+});
+it("locates a long-text click in the manually scrolled viewport", async () => {
+  const app = await screen();
+  await app.key(
+    paste(Array.from({ length: 20 }, (_, i) => `行${String(i + 1).padStart(2, "0")}`).join("\n")),
+  );
+  await app.key("\u000f");
+  await app.mouse({ kind: "wheel", x: 3, y: 3, direction: -1 });
+  await app.mouse({ kind: "click", x: 2, y: 3 });
+  await app.key("X");
+  expect(app.lastFrame()).toContain("X行02");
+});

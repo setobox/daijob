@@ -1,5 +1,5 @@
 import stringWidth from "string-width";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, type Ref } from "react";
 import { Box, Text } from "ink";
 import { ProfileContentSchema, type ConfirmedFact, type ProfileContent } from "./contracts.ts";
 import { contentFromFields, describeContent, formFields, labels, personalFields } from "./forms.ts";
@@ -59,7 +59,9 @@ const multiline = new Set([
   "teamOutcome",
   "selfAssessment",
 ]);
+export type ProfileFormHandle = { onMouse: (event: MouseEvent) => void };
 export function ProfileForm({
+  ref,
   type,
   fact,
   latest,
@@ -72,6 +74,7 @@ export function ProfileForm({
   onOutsideMouse,
   active = true,
 }: {
+  ref?: Ref<ProfileFormHandle>;
   type: ProfileContent["type"];
   fact?: ConfirmedFact;
   latest?: ConfirmedFact;
@@ -87,11 +90,12 @@ export function ProfileForm({
   const fields = formFields[type];
   const field = fields[draft.index];
   const value = (field && draft.values[field]) || editor();
-  const areaHeight = Math.max(1, rect.height - 3);
+  const auxiliaryRows = rect.height >= 5 ? 2 : 0;
+  const areaHeight = Math.max(1, rect.height - 1 - auxiliaryRows);
   const narrow = rect.width < 38;
   const labelWidth = 14;
   const conflict = Boolean(fact && latest && fact.revision !== latest.revision);
-  const actionRect = { ...rect, y: rect.y + rect.height - 3, height: 1 };
+  const actionRect = { ...rect, y: rect.y + areaHeight, height: 1 };
   const actions = [
     { id: "save", label: "保存修改" },
     { id: "cancel", label: "取消修改" },
@@ -268,80 +272,81 @@ export function ProfileForm({
       if (!draft.conflictOpen && field && field !== "field") edit(insertText(value, text));
     },
     active,
-    (event) => {
-      if (!contains(rect, event.x, event.y)) {
-        onOutsideMouse(event);
-        return;
-      }
-      if (event.kind === "wheel") {
-        if (editorStart >= 0 && contains(editorRect, event.x, event.y)) {
-          const view = editorView(
-            value,
-            editorRect.width,
-            editorRect.height,
-            draft.editorTop ?? undefined,
-          );
-          update({ editorTop: clamp(view.top + event.direction * 3, view.maxTop) });
-          return;
-        }
-        update({ top: Math.max(0, draft.top + event.direction * 3) });
-        return;
-      }
-      if (draft.conflictOpen) {
-        if (event.y === actionRect.y) update({ conflictOpen: false, top: 0 });
-        return;
-      }
-      const action = linkPositions(actions, actionRect).find((item) =>
-        contains(item.rect, event.x, event.y),
-      );
-      if (action) {
-        if (action.id === "save") save();
-        else onClose(true);
-        return;
-      }
-      if (event.y === rect.y + rect.height - 2 && conflict) {
-        update({ conflictOpen: true, top: 0 });
-        return;
-      }
-      if (event.y === rect.y + rect.height - 1) {
-        update({ expanded: !draft.expanded });
-        return;
-      }
-      const row = visible[event.y - rect.y];
-      if (row) {
-        if (row.editor && contains(editorRect, event.x, event.y)) {
-          const view = editorView(
-            value,
-            editorRect.width,
-            editorRect.height,
-            draft.editorTop ?? undefined,
-          );
-          edit({
-            ...value,
-            cursor: cursorAt(
-              value,
-              editorRect.width,
-              event.x - editorRect.x,
-              event.y - editorRect.y + view.top,
-            ),
-          });
-          return;
-        }
-        if (fields[row.field] === "field" && row.field === draft.index)
-          edit(
-            editor(
-              personalFields[
-                (personalFields.findIndex((name) => name === value.text) + 1) %
-                  personalFields.length
-              ],
-            ),
-          );
-        else if (row.field === draft.index && multiline.has(field ?? ""))
-          update({ expanded: !draft.expanded });
-        else focus(row.field);
-      }
-    },
+    onMouse,
   );
+  useImperativeHandle(ref, () => ({ onMouse }));
+  function onMouse(event: MouseEvent) {
+    if (!contains(rect, event.x, event.y)) {
+      onOutsideMouse(event);
+      return;
+    }
+    if (event.kind === "wheel") {
+      if (editorStart >= 0 && contains(editorRect, event.x, event.y)) {
+        const view = editorView(
+          value,
+          editorRect.width,
+          editorRect.height,
+          draft.editorTop ?? undefined,
+        );
+        update({ editorTop: clamp(view.top + event.direction * 3, view.maxTop) });
+        return;
+      }
+      update({ top: Math.max(0, draft.top + event.direction * 3) });
+      return;
+    }
+    if (draft.conflictOpen) {
+      if (event.y === actionRect.y) update({ conflictOpen: false, top: 0 });
+      return;
+    }
+    const action = linkPositions(actions, actionRect).find((item) =>
+      contains(item.rect, event.x, event.y),
+    );
+    if (action) {
+      if (action.id === "save") save();
+      else onClose(true);
+      return;
+    }
+    if (event.y === rect.y + rect.height - 2 && conflict) {
+      update({ conflictOpen: true, top: 0 });
+      return;
+    }
+    if (event.y === rect.y + rect.height - 1) {
+      update({ expanded: !draft.expanded });
+      return;
+    }
+    const row = visible[event.y - rect.y];
+    if (row) {
+      if (row.editor && contains(editorRect, event.x, event.y)) {
+        const view = editorView(
+          value,
+          editorRect.width,
+          editorRect.height,
+          draft.editorTop ?? undefined,
+        );
+        edit({
+          ...value,
+          cursor: cursorAt(
+            value,
+            editorRect.width,
+            event.x - editorRect.x,
+            event.y - editorRect.y + view.top,
+          ),
+        });
+        return;
+      }
+      if (fields[row.field] === "field" && row.field === draft.index)
+        edit(
+          editor(
+            personalFields[
+              (personalFields.findIndex((name) => name === value.text) + 1) % personalFields.length
+            ],
+          ),
+        );
+      else if (row.field === draft.index && multiline.has(field ?? ""))
+        update({ expanded: !draft.expanded });
+      else focus(row.field);
+    }
+  }
   if (draft.conflictOpen) {
     const diff = layoutText(
       `原修订 ${fact?.revision}\n${fact ? describeContent(fact.content) : ""}\n最新修订 ${latest?.revision}\n${latest ? describeContent(latest.content) : ""}\n本次输入仍保留；不会覆盖新修订。`,
@@ -405,19 +410,25 @@ export function ProfileForm({
           draft.index === fields.length ? "save" : draft.index === fields.length + 1 ? "cancel" : ""
         }
       />
-      <Text wrap="truncate" {...(draft.error ? { color: "red" } : {})}>
-        {fit(
-          draft.error ||
-            (conflict ? "资料已变更 · 点击查看差异 / Ctrl+O" : "未知可选项留空；保存为用户自述"),
-          rect.width,
-        )}
-      </Text>
-      <Text wrap="truncate">
-        {fit(
-          draft.expanded ? "Esc 收起 · Ctrl+S 保存" : "Ctrl+O 展开 · Ctrl+S 保存 · Esc 暂离",
-          rect.width,
-        )}
-      </Text>
+      {auxiliaryRows > 0 && (
+        <>
+          <Text wrap="truncate" {...(draft.error ? { color: "red" } : {})}>
+            {fit(
+              draft.error ||
+                (conflict
+                  ? "资料已变更 · 点击查看差异 / Ctrl+O"
+                  : "未知可选项留空；保存为用户自述"),
+              rect.width,
+            )}
+          </Text>
+          <Text wrap="truncate">
+            {fit(
+              draft.expanded ? "Esc 收起 · Ctrl+S 保存" : "Ctrl+O 展开 · Ctrl+S 保存 · Esc 暂离",
+              rect.width,
+            )}
+          </Text>
+        </>
+      )}
     </Box>
   );
 }
