@@ -122,7 +122,7 @@ it.each(
     await key("/skill");
     await key("\r");
     await key("\u0013");
-    expect(app!.lastFrame()).toContain("请填写有效的名称");
+    expect(app!.lastFrame()).toContain("请填写有效的技能名称");
     assertColor(app!.lastFrame() ?? "", theme);
     assertContentStyle(app!.lastFrame() ?? "", theme, columns, rows);
     capture("profile-error");
@@ -153,6 +153,7 @@ it.each(
       await vi.advanceTimersByTimeAsync(30);
     });
     expect(app!.lastFrame()).toBe(prior);
+    await key("\u001b");
     await key("\u001b");
     await key("/demo-panel");
     await key("\r");

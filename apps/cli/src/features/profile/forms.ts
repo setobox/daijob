@@ -1,6 +1,13 @@
 import { ProfileContentSchema, type ProfileContent } from "./contracts.ts";
 
 export const personalFields = ["name", "email", "phone", "location", "summary"] as const;
+export const personalFieldLabels: Record<(typeof personalFields)[number], string> = {
+  name: "姓名",
+  email: "邮箱",
+  phone: "电话",
+  location: "所在地",
+  summary: "个人简介",
+};
 export const labels: Record<string, string> = {
   personal: "基本信息",
   employment: "任职",

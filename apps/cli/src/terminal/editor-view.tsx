@@ -16,6 +16,9 @@ export function EditorView({
   active,
   left = 0,
   viewportTop,
+  placeholder,
+  label = "多行输入",
+  muted = true,
 }: {
   value: Editor;
   columns: number;
@@ -24,20 +27,27 @@ export function EditorView({
   active: boolean;
   left?: number;
   viewportTop?: number;
+  placeholder?: string;
+  label?: string;
+  muted?: boolean;
 }) {
   const view = editorView(value, columns, rows, viewportTop);
   const colors = useColors();
   return (
-    <Box height={rows} flexDirection="column" aria-role="textbox" aria-label="多行输入">
+    <Box height={rows} flexDirection="column" aria-role="textbox" aria-label={label}>
       {view.selection.map((line, row) => (
-        <Text key={row} {...(colors.muted ? { color: colors.muted } : {})}>
-          {line.length
-            ? line.map((part, index) => (
-                <Text key={index} inverse={part.selected}>
-                  {part.text}
-                </Text>
-              ))
-            : " "}
+        <Text key={row} {...(muted && colors.muted ? { color: colors.muted } : {})}>
+          {!value.text && row === 0 && placeholder ? (
+            <Text dimColor>{placeholder}</Text>
+          ) : line.length ? (
+            line.map((part, index) => (
+              <Text key={index} inverse={part.selected}>
+                {part.text}
+              </Text>
+            ))
+          ) : (
+            " "
+          )}
         </Text>
       ))}
       {active && view.cursorVisible && <Cursor x={left + view.cursor.x} y={top + view.cursor.y} />}

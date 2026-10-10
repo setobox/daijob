@@ -4,6 +4,8 @@
 
 沿用 Ink 8、TypeScript strict、SQLite schema 7、pnpm 和 Vite+，未修改产品行为、数据库版本或依赖。所有写入均在独立临时数据目录，未打开个人默认数据库。检查时未发现已有 DAIJOB 交互进程；没有启动开发服务或另开交互终端。HTTP 测试服务仅在测试期间绑定 `127.0.0.1` 的随机端口，结束即关闭。
 
+交付后的用户体验反馈另见[手动资料维护修复](p1-profile-maintenance.md)：字段切换、填写位置、保存状态和资料列表已补充回归与画面诊断；本页数字记录原 P1.21 验收当时结果，不将后续修复视为用户实机验收已通过。
+
 ## 本轮串联证据
 
 新增 [`apps/cli/tests/milestone-two.test.tsx`](../apps/cli/tests/milestone-two.test.tsx) 的 7 项测试。只模拟外部服务响应，使用实际 `fetch`、HTTP/SSE 适配器、TaskRunner、Ink 输入及面板、文件导入和 SQLite 存储，不注入 Provider 的最终结果。测试服务只接受测试凭据和合成材料，不访问外部模型；不能据此证明 OCR 准确率或模型效果。

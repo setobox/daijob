@@ -3,7 +3,13 @@ import { randomUUID } from "node:crypto";
 import { Box, Text, useApp, useWindowSize } from "ink";
 import type { ProfileStore } from "../features/profile/store.ts";
 import type { ConfirmedFact, ProfileContent } from "../features/profile/contracts.ts";
-import { describeContent, factTitle, labels } from "../features/profile/forms.ts";
+import {
+  describeContent,
+  factTitle,
+  labels,
+  personalFields,
+  personalFieldLabels,
+} from "../features/profile/forms.ts";
 import { InteractionPanel } from "../features/interaction/panel.tsx";
 import {
   createInteraction,
@@ -122,6 +128,45 @@ type Form = {
   draft: FormDraft;
   importMaterial?: MessageContent;
 };
+function formSubject(form: Form): string {
+  if (form.type === "personal") {
+    const field = personalFields.find((key) => key === form.draft.values.field?.text) ?? "name";
+    return personalFieldLabels[field];
+  }
+  return labels[form.type]!;
+}
+function formLabel(form: Form): string {
+  if (form.type === "personal") return `基本信息 / ${formSubject(form)}`;
+  const title = form.draft.values.name?.text || form.draft.values.employer?.text;
+  return `${labels[form.type]}${title ? ` / ${title}` : ""}`;
+}
+function hasFormChanges(form: Form): boolean {
+  if (form.importMaterial) return true;
+  const saved = createFormDraft(form.type, form.fact);
+  return Object.entries(form.draft.values).some(
+    ([key, value]) =>
+      !(form.type === "personal" && key === "field") && value.text !== saved.values[key]?.text,
+  );
+}
+function profileTitle(content: ProfileContent): string {
+  return content.type === "personal"
+    ? `${personalFieldLabels[content.field]}：${content.value}`
+    : factTitle(content);
+}
+function profileDescription(content: ProfileContent): string {
+  return content.type === "personal" ? profileTitle(content) : describeContent(content);
+}
+function profileSummary(content: ProfileContent): string {
+  const preview =
+    content.type === "skill"
+      ? content.selfAssessment
+      : content.type === "project"
+        ? content.contribution
+        : "";
+  return `${profileTitle(content)} · ${labels[content.type]} · 已保存${preview ? ` · ${preview}` : ""}`
+    .replace(/\s+/gu, " ")
+    .trim();
+}
 const navigation = [
   { id: "chat", label: "对话" },
   { id: "me", label: "资料" },
@@ -250,7 +295,16 @@ function Workspace({
   const [conversationViews, setConversationViews] = useState<Record<string, ConversationView>>({});
   const [inputTop, setInputTop] = useState<number | undefined>();
   const [overlay, setOverlay] = useState<
-    "commands" | "help" | "more" | "long-text" | "extraction" | "organize" | null
+    | "commands"
+    | "help"
+    | "more"
+    | "long-text"
+    | "extraction"
+    | "organize"
+    | "profile-new"
+    | "profile-category"
+    | "profile-drafts"
+    | null
   >(null);
   const [forms, setForms] = useState<Record<string, Form>>({});
   const formHandle = useRef<ProfileFormHandle>(null);
@@ -477,7 +531,7 @@ function Workspace({
   const layout = workspaceLayout(
     columns,
     rows,
-    layoutText(input.text, Math.max(2, columns - 7)).lines.length,
+    formVisible ? 1 : layoutText(input.text, Math.max(2, columns - 7)).lines.length,
   );
   const colors = palette(theme);
   const owner = `${page}/${selectedId ?? "list"}/${formVisible ? formId : ""}`;
@@ -542,6 +596,25 @@ function Workspace({
         action: `command:${command.id}`,
       })),
     );
+  } else if (overlay === "profile-new") {
+    addText("新增资料 · 选择类型");
+    for (const type of ["personal", "employment", "project", "skill"] as const)
+      lines.push({ text: `新增${labels[type]}`, action: `command:${type}` });
+    lines.push({ text: "返回资料库", action: "back" });
+  } else if (overlay === "profile-category") {
+    addText("查看资料 · 选择分类");
+    for (const id of ["all", "personal", "employment", "project", "skill"] as const)
+      lines.push({
+        text: id === "all" ? "全部资料" : labels[id]!,
+        checked: category === id,
+        action: `category:${id}`,
+      });
+    lines.push({ text: "返回资料库", action: "back" });
+  } else if (overlay === "profile-drafts") {
+    addText("未保存草稿 · 本次运行保留");
+    for (const [id, saved] of Object.entries(forms).filter(([, saved]) => hasFormChanges(saved)))
+      lines.push({ text: `继续填写：${formLabel(saved)} · 未保存`, action: `form:${id}` });
+    lines.push({ text: "返回资料库", action: "back" });
   } else if (overlay === "organize") {
     addText("手动整理 · 选择类型");
     for (const type of ["personal", "employment", "project", "skill"] as const)
@@ -608,32 +681,39 @@ function Workspace({
           { text: "查看来源", action: "source" },
         );
         addText(
-          `${labels[selected.content.type]} · 已确认 · 修订 ${selected.revision}\n${describeContent(selected.content)}`,
+          `${labels[selected.content.type]} · 已保存${bodyRect.width < 38 ? "" : ` · 修订 ${selected.revision}`}\n${profileDescription(selected.content)}`,
         );
       }
     } else {
-      lines.push(
-        ...(["personal", "employment", "project", "skill"] as const).map((type) => ({
-          text: `新增${labels[type]}`,
-          action: `command:${type}`,
-        })),
-      );
-      for (const [id, saved] of Object.entries(forms))
-        lines.push({ text: `继续未保存表单 · ${labels[saved.type]}`, action: `form:${id}` });
-      for (const id of ["all", "personal", "employment", "project", "skill"] as const)
-        lines.push({
-          text: id === "all" ? "全部资料" : (labels[id] ?? id),
-          checked: category === id,
-          action: `category:${id}`,
-        });
-      if (!facts.length) addText("资料为空；无需模型即可手动新增。");
-      lines.push(
-        ...facts
-          .filter((fact) => category === "all" || fact.content.type === category)
-          .map((fact) => ({
-            text: `${factTitle(fact.content)} · ${labels[fact.content.type]}`,
-            action: `fact:${fact.id}`,
+      const shown = facts.filter((fact) => category === "all" || fact.content.type === category);
+      addText(`资料库 · ${facts.length} 项已保存`);
+      if (facts.length) lines.push({ text: "新增资料 · 选择类型", action: "profile:new" });
+      else
+        lines.push(
+          ...(["personal", "employment", "project", "skill"] as const).map((type) => ({
+            text: `新增${labels[type]}`,
+            action: `command:${type}`,
           })),
+        );
+      lines.push({
+        text: `查看：${category === "all" ? "全部资料" : labels[category]} · 切换分类`,
+        action: "profile:category",
+      });
+      const drafts = Object.values(forms).filter(hasFormChanges).length;
+      if (drafts)
+        lines.push({ text: `未保存草稿 · ${drafts} 项 · 继续填写`, action: "profile:drafts" });
+      addText(`已保存资料 · ${shown.length} 项`);
+      if (!shown.length)
+        addText(
+          facts.length
+            ? "此分类还没有资料；可新增或切换分类。"
+            : "还没有保存资料；选择上方新增入口填写。无需模型。",
+        );
+      lines.push(
+        ...shown.map((fact) => ({
+          text: profileSummary(fact.content),
+          action: `fact:${fact.id}`,
+        })),
       );
     }
   } else if (page === "settings") {
@@ -685,7 +765,15 @@ function Workspace({
   const anchored = position.action
     ? lines.findIndex((line) => line.action === position.action)
     : -1;
-  const index = anchored >= 0 ? anchored : clamp(position.index, lines.length - 1);
+  const initialIndex =
+    (page === "me" && !overlay) || overlay?.startsWith("profile-")
+      ? Math.max(
+          0,
+          lines.findIndex((line) => line.action),
+        )
+      : 0;
+  const index =
+    anchored >= 0 ? anchored : clamp(positions[viewId]?.index ?? initialIndex, lines.length - 1);
   const displayed = lines.map((line, i) => ({
     ...line,
     selected: focus === "content" && i === index,
@@ -733,6 +821,7 @@ function Workspace({
     setFocus("navigation");
   }
   function go(next: Page) {
+    if (next === "me") setFacts(store.listFacts());
     setPage(next);
     setOverlay(null);
     setFormVisible(false);
@@ -758,21 +847,41 @@ function Workspace({
     type: ProfileContent["type"],
     fact?: ConfirmedFact,
     importMaterial?: MessageContent,
+    personalField?: (typeof personalFields)[number],
   ) {
-    const id = importMaterial ? `import:${type}` : (fact?.id ?? `new:${type}`);
+    const field =
+      personalField ?? (fact?.content.type === "personal" ? fact.content.field : "name");
+    const target =
+      type === "personal" && !importMaterial
+        ? fact?.content.type === "personal" && fact.content.field === field
+          ? fact
+          : store
+              .listFacts()
+              .find((item) => item.content.type === "personal" && item.content.field === field)
+        : fact;
+    const id = importMaterial
+      ? `import:${type}`
+      : (target?.id ?? `new:${type}${type === "personal" ? `:${field}` : ""}`);
+    const draft = createFormDraft(type, target);
+    if (type === "personal") draft.values.field = editor(field);
     setForms((current) => ({
       ...current,
-      [id]: current[id] ?? {
-        type,
-        ...(fact ? { fact } : {}),
-        ...(importMaterial ? { importMaterial } : {}),
-        draft: createFormDraft(type, fact),
-      },
+      [id]:
+        current[id] && hasFormChanges(current[id])
+          ? current[id]
+          : {
+              type,
+              ...(target ? { fact: target } : {}),
+              ...(importMaterial ? { importMaterial } : {}),
+              draft,
+            },
     }));
     setFormId(id);
     setFormVisible(true);
     setFocus("content");
     setPage("me");
+    setSelectedId(target?.id ?? null);
+    setSourceOpen(false);
     setNotice("");
   }
   function closeForm(discard: boolean) {
@@ -1018,6 +1127,17 @@ function Workspace({
   }
   function action(id: string | undefined) {
     if (!id) return;
+    if (id.startsWith("profile:")) {
+      setOverlay(
+        id === "profile:new"
+          ? "profile-new"
+          : id === "profile:drafts"
+            ? "profile-drafts"
+            : "profile-category",
+      );
+      setFocus("content");
+      return;
+    }
     if (id.startsWith("organize:")) {
       const type = id.slice(9);
       if (type === "personal" || type === "employment" || type === "project" || type === "skill") {
@@ -1066,8 +1186,10 @@ function Workspace({
       if (item) setTheme(item.id);
     } else if (id === "source") setSourceOpen(true);
     else if (id.startsWith("form:")) {
+      setOverlay(null);
       setFormId(id.slice(5));
       setFormVisible(true);
+      setSelectedId(forms[id.slice(5)]?.fact?.id ?? null);
       setFocus("content");
     } else if (id.startsWith("category:")) {
       const next = id.slice(9);
@@ -1077,8 +1199,12 @@ function Workspace({
         next === "employment" ||
         next === "project" ||
         next === "skill"
-      )
+      ) {
         setCategory(next);
+        setOverlay(null);
+        setSelectedId(null);
+        setFacts(store.listFacts());
+      }
     } else if (id === "back") back();
   }
   function submit() {
@@ -1631,6 +1757,10 @@ function Workspace({
         action(lines[next]?.action);
       }
     } else if (!overlay && contains(layout.input, event.x, event.y)) {
+      if (formVisible) {
+        if (event.kind === "click") setFocus("content");
+        return;
+      }
       if (event.kind === "click") {
         setFocus("input");
         const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
@@ -1911,7 +2041,7 @@ function Workspace({
               <Box height={bodyRect.height} flexDirection="column">
                 <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
                   {fit(
-                    `${form.importMaterial ? "手动整理候选" : form.fact ? "编辑" : "新增"}${labels[form.type]} · 未保存`,
+                    `${bodyRect.width < 38 ? formSubject(form) : `${form.importMaterial ? "手动整理" : form.fact ? "编辑" : "填写"} ${formLabel(form)}`} · ${form.fact && !hasFormChanges(form) ? "已保存" : "未保存"}`,
                     bodyRect.width,
                   )}
                 </Text>
@@ -1929,12 +2059,22 @@ function Workspace({
                   active={focus === "content"}
                   draft={form.draft}
                   onChange={(draft) => {
+                    const next = draft.values.field?.text;
+                    if (
+                      form.type === "personal" &&
+                      !form.importMaterial &&
+                      next !== form.draft.values.field?.text
+                    ) {
+                      const field = personalFields.find((field) => field === next);
+                      if (field) openForm("personal", undefined, undefined, field);
+                      return;
+                    }
                     if (formId)
                       setForms((current) => ({ ...current, [formId]: { ...form, draft } }));
                   }}
                   onClose={(discard) => {
                     closeForm(discard);
-                    setFocus("input");
+                    setFocus("content");
                   }}
                   onCommands={() => setOverlay("commands")}
                   onOutsideMouse={onMouse}
@@ -1961,10 +2101,14 @@ function Workspace({
                       setFacts(store.listFacts());
                       setSelectedId(saved.id);
                       setSourceOpen(false);
+                      setPositions((current) => ({
+                        ...current,
+                        [`me/${saved.id}/false/${category}`]: { top: 0, index: 0, action: "back" },
+                      }));
                       closeForm(true);
                       setFocus("content");
                       setNotice(
-                        `已保存${labels[content.type]} · 修订 ${saved.revision} · 用户自述`,
+                        `已保存：${bodyRect.width < 38 ? formSubject(form) : profileTitle(saved.content)} · 已生效`,
                       );
                     } catch (cause) {
                       if (cause instanceof Error && cause.message.startsWith("资料已变更"))
@@ -2004,21 +2148,39 @@ function Workspace({
               </>
             )}
             <Text {...(colors.muted ? { color: colors.muted } : {})}>
-              {"─".repeat(layout.input.width)}
+              {formVisible && !overlay
+                ? fit(
+                    "── 资料填写 · Ctrl+S 保存 " + "─".repeat(layout.input.width),
+                    layout.input.width,
+                  )
+                : page === "chat" || overlay
+                  ? "─".repeat(layout.input.width)
+                  : fit(
+                      "── 通用对话（各页共用） " + "─".repeat(layout.input.width),
+                      layout.input.width,
+                    )}
             </Text>
             <Box height={layout.editor.height}>
-              <Text bold {...(colors.muted ? { color: colors.muted } : {})}>
-                ❯{" "}
-              </Text>
-              <EditorView
-                value={input}
-                columns={layout.editor.width}
-                rows={layout.editor.height}
-                left={layout.editor.x}
-                top={layout.editor.y}
-                active={focus === "input" && !overlay}
-                {...(inputTop === undefined ? {} : { viewportTop: inputTop })}
-              />
+              {formVisible && form && !overlay ? (
+                <Text wrap="truncate">
+                  {fit(`输入在上方：${formSubject(form)}`, layout.editor.width)}
+                </Text>
+              ) : (
+                <>
+                  <Text bold {...(colors.muted ? { color: colors.muted } : {})}>
+                    ❯{" "}
+                  </Text>
+                  <EditorView
+                    value={input}
+                    columns={layout.editor.width}
+                    rows={layout.editor.height}
+                    left={layout.editor.x}
+                    top={layout.editor.y}
+                    active={focus === "input" && !overlay}
+                    {...(inputTop === undefined ? {} : { viewportTop: inputTop })}
+                  />
+                </>
+              )}
             </Box>
             <Text {...(colors.muted ? { color: colors.muted } : {})}>
               {"─".repeat(layout.input.width)}
@@ -2046,8 +2208,8 @@ function Workspace({
                       ? "Esc 返回 · ↑↓ 选择 · Enter 执行"
                       : notice && showConversation && history.index === null
                         ? notice
-                        : formVisible && focus === "content"
-                          ? "/ 命令 · Ctrl+S 保存 · Esc 暂离"
+                        : formVisible
+                          ? "Ctrl+S 保存资料 · Esc 暂离 · Tab 切页"
                           : focus === "input"
                             ? `/ 命令 · Enter 发送 · Ctrl+J 换行${history.index === null ? (provider ? " · 模型已配置" : " · 未配置模型") : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
                             : "/ 命令 · Tab 切页 · ←→ 导航",

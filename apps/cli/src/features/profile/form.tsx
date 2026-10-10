@@ -2,7 +2,14 @@ import stringWidth from "string-width";
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, type Ref } from "react";
 import { Box, Text } from "ink";
 import { ProfileContentSchema, type ConfirmedFact, type ProfileContent } from "./contracts.ts";
-import { contentFromFields, describeContent, formFields, labels, personalFields } from "./forms.ts";
+import {
+  contentFromFields,
+  describeContent,
+  formFields,
+  labels,
+  personalFields,
+  personalFieldLabels,
+} from "./forms.ts";
 import {
   editor,
   editorView,
@@ -99,6 +106,16 @@ export function ProfileForm({
   const pointer = usePointer();
   const dragging = useRef(false);
   const field = fields[draft.index];
+  const fieldLabel = (name: string) =>
+    name === "value" && type === "personal"
+      ? personalFieldLabels[
+          personalFields.find((key) => key === draft.values.field?.text) ?? "name"
+        ]
+      : name === "name" && (type === "skill" || type === "project")
+        ? type === "skill"
+          ? "技能名称"
+          : "项目名称"
+        : (labels[name]?.replace(/（.*）/, "") ?? name);
   const value = (field && draft.values[field]) || editor();
   const auxiliaryRows = rect.height >= 5 ? 2 : 0;
   const areaHeight = Math.max(1, rect.height - 1 - auxiliaryRows);
@@ -115,9 +132,17 @@ export function ProfileForm({
   for (const [i, name] of fields.entries()) {
     const current = draft.values[name] ?? editor();
     const active = i === draft.index;
-    const label = labels[name]?.replace(/（.*）/, "") ?? name;
-    const display = name === "field" ? `${labels[current.text]} ←→` : current.text || "（未填写）";
-    if (narrow || (active && draft.expanded)) {
+    const label = fieldLabel(name);
+    const display =
+      name === "field"
+        ? `${personalFieldLabels[personalFields.find((key) => key === current.text) ?? "name"]} ←→`
+        : current.text || "（未填写）";
+    if (narrow && type === "personal" && (name === "field" || !active)) {
+      fieldRows.push({
+        field: i,
+        text: `${active ? "› " : "  "}${label}：${display}`,
+      });
+    } else if (narrow || (active && draft.expanded)) {
       fieldRows.push({
         field: i,
         text: `${active ? "› " : "  "}${label}${draft.invalidField === name ? " · 必填" : ""}`,
@@ -172,7 +197,12 @@ export function ProfileForm({
     revealOnResize();
   }, [rect.width, rect.height, draft.index, value.text]);
   function edit(next: Editor) {
-    if (field) update({ values: { ...draft.values, [field]: next }, editorTop: null });
+    if (field)
+      update({
+        values: { ...draft.values, [field]: next },
+        editorTop: null,
+        ...(draft.invalidField === field ? { invalidField: null, error: "" } : {}),
+      });
   }
   function focus(index: number) {
     const next = clamp(index, fields.length + 1);
@@ -202,7 +232,7 @@ export function ProfileForm({
           fieldRows.findIndex((row) => row.field === index),
         ),
         invalidField: key,
-        error: `请填写有效的${labels[key] ?? "内容"}`,
+        error: `请填写有效的${fieldLabel(key)}`,
       });
       return;
     }
@@ -420,10 +450,10 @@ export function ProfileForm({
             if (i !== editorStart) return null;
             return (
               <Box key={`editor-${field}`} height={editorRows}>
-                <Text {...(colors.muted ? { color: colors.muted } : {})}>
+                <Text bold>
                   {narrow || draft.expanded
                     ? "  "
-                    : padCells(`› ${labels[field ?? ""]?.replace(/（.*）/, "") ?? ""}`, labelWidth)}
+                    : padCells(`› ${fieldLabel(field ?? "")}`, labelWidth)}
                 </Text>
                 <EditorView
                   value={value}
@@ -432,6 +462,9 @@ export function ProfileForm({
                   left={editorRect.x}
                   top={editorRect.y}
                   active={active}
+                  muted={false}
+                  label={fieldLabel(field ?? "")}
+                  placeholder={fit(`填写${fieldLabel(field ?? "")}…`, editorRect.width)}
                   {...(draft.editorTop === null ? {} : { viewportTop: draft.editorTop })}
                 />
               </Box>
@@ -440,6 +473,7 @@ export function ProfileForm({
           return (
             <Text
               key={i}
+              bold={row?.field === draft.index}
               wrap="truncate"
               {...(colors.muted
                 ? {
@@ -488,13 +522,15 @@ export function ProfileForm({
               draft.error ||
                 (conflict
                   ? "资料已变更 · 点击查看差异 / Ctrl+O"
-                  : "未知可选项留空；保存为用户自述"),
+                  : type === "personal"
+                    ? "←→ 切换信息；每项分别填写、保存"
+                    : "填写上方字段；可选项可留空"),
               rect.width,
             )}
           </Text>
           <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
             {fit(
-              draft.expanded ? "Esc 收起 · Ctrl+S 保存" : "Ctrl+O 展开 · Ctrl+S 保存 · Esc 暂离",
+              draft.expanded ? "Esc 收起 · Ctrl+S 保存" : "↑↓ 切字段 · Ctrl+S 保存 · Esc 暂离",
               rect.width,
             )}
           </Text>

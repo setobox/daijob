@@ -914,13 +914,9 @@ describe("page shell", () => {
     await app.key("\r");
     await app.key("草稿技能");
     await app.key("\u001b");
-    await app.key("/me");
-    await app.key("\r");
-    await app.key("\u001b[B");
-    await app.key("\u001b[B");
-    await app.key("\u001b[B");
-    await app.key("\u001b[B");
-    await app.key("\r");
+    await chooseCommand(app, "me");
+    await clickText(app, "未保存草稿");
+    await clickText(app, "继续填写：技能自评 / 草稿技能");
     await app.key("\u001b[B");
     await app.key("只有自评");
     await app.key("\u0013");
@@ -932,8 +928,8 @@ describe("page shell", () => {
     await app.mouse({ kind: "click", x: layout.editor.x, y: layout.editor.y });
     await app.key("新草稿");
     await app.key("\u001b[A");
-    expect(app.lastFrame()).toContain("历史 2/2");
-    expect(app.lastFrame()).toContain("/me");
+    expect(app.lastFrame()).toContain("历史 1/1");
+    expect(app.lastFrame()).toContain("/skill");
     await app.key("\u001b[B");
     expect(app.lastFrame()).toContain("新草稿");
     await app.key("\u0010");
@@ -955,6 +951,208 @@ describe("page shell", () => {
 });
 
 describe("compact local profile forms", () => {
+  it.each(
+    (["dark", "light", "none"] as const).flatMap((theme) =>
+      [
+        [120, 36],
+        [80, 24],
+        [60, 18],
+        [24, 12],
+      ].map(([columns, rows]) => [columns!, rows!, theme] as const),
+    ),
+  )(
+    "keeps personal values separate and confirms saving at %ix%i in %s",
+    async (columns, rows, theme) => {
+      const app = await screen();
+      await app.resize(columns, rows);
+      if (theme !== "dark") {
+        await chooseCommand(app, "settings");
+        await clickText(app, theme === "light" ? "浅色" : "无彩色");
+      }
+      await chooseCommand(app, "personal");
+      expect(app.lastFrame()).toContain("姓名");
+      await app.key("\r");
+      expect(app.lastFrame()).toContain("填写姓名");
+      await app.key("姓名草稿");
+      await app.key("\u001b[A");
+      await app.key("\u001b[C");
+      expect(app.lastFrame()).toContain("邮箱");
+      expect(app.lastFrame()).not.toContain("姓名草稿");
+      await app.key("\r");
+      expect(app.lastFrame()).toContain("填写邮箱");
+      captureFrame(app, `personal-empty-${theme}`, columns, rows);
+      await app.key("mail@test.cn");
+      await app.key("\u001b[A");
+      await app.key("\u001b[C");
+      expect(app.lastFrame()).toContain("电话");
+      expect(app.lastFrame()).not.toContain("mail@test.cn");
+      await app.key("\u001b[D");
+      expect(app.lastFrame()).toContain("mail@test.cn");
+      await app.key("\u001b[D");
+      expect(app.lastFrame()).toContain("姓名草稿");
+      expect(store.listFacts()).toHaveLength(0);
+      await app.key("\u0013");
+      expect(store.listFacts().map((fact) => fact.content)).toEqual([
+        { type: "personal", field: "name", value: "姓名草稿" },
+      ]);
+      expect(app.lastFrame()).toContain("已保存");
+      expect(app.lastFrame()).toContain("姓名草稿");
+      captureFrame(app, `personal-saved-${theme}`, columns, rows);
+      await chooseCommand(app, "personal");
+      expect(app.lastFrame()).toContain("姓名草稿");
+      await app.key("\u001b[C");
+      expect(app.lastFrame()).toContain("mail@test.cn");
+      await app.key("\u0013");
+      expect(store.listFacts().map((fact) => fact.content)).toEqual([
+        { type: "personal", field: "name", value: "姓名草稿" },
+        { type: "personal", field: "email", value: "mail@test.cn" },
+      ]);
+      await act(async () => cleanup());
+      store.close();
+      store = new ProfileStore(directory);
+      const reopened = await screen();
+      await chooseCommand(reopened, "personal");
+      expect(reopened.lastFrame()).toContain("姓名草稿");
+      await reopened.key("\u001b[C");
+      expect(reopened.lastFrame()).toContain("mail@test.cn");
+    },
+  );
+  it("loads saved personal fields independently and edits only the selected fact", async () => {
+    const name = store.saveManual({ type: "personal", field: "name", value: "原姓名" });
+    const email = store.saveManual({ type: "personal", field: "email", value: "old@test.cn" });
+    const app = await screen();
+    await chooseCommand(app, "personal");
+    expect(app.lastFrame()).toContain("编辑 基本信息 / 姓名");
+    expect(app.lastFrame()).toContain("原姓名");
+    await app.key("\u001b[C");
+    expect(app.lastFrame()).toContain("old@test.cn");
+    expect(app.lastFrame()).not.toContain("原姓名");
+    await app.key("\r");
+    await app.key("\u0001");
+    await app.key("new@test.cn");
+    await app.key("\u001b[A");
+    await app.key("\u001b[D");
+    expect(app.lastFrame()).toContain("原姓名");
+    await app.key("\u001b[C");
+    expect(app.lastFrame()).toContain("new@test.cn");
+    await app.key("\u0013");
+    expect(store.listFacts()).toHaveLength(2);
+    expect(store.getFact(name.id)).toEqual(name);
+    expect(store.getFact(email.id)).toMatchObject({
+      revision: 2,
+      content: { type: "personal", field: "email", value: "new@test.cn" },
+    });
+    expect(app.lastFrame()).toContain("已保存：邮箱：new@test.cn · 已生效");
+    expect(app.lastFrame()).not.toContain("old@test.cn");
+    await clickText(app, "返回资料列表");
+    expect(app.lastFrame()).toContain("邮箱：new@test.cn");
+  });
+  it("names the missing personal value and clears its error when the value is filled", async () => {
+    const app = await screen();
+    await chooseCommand(app, "personal");
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("请填写有效的姓名");
+    expect(app.lastFrame()).toContain("填写姓名");
+    expect(app.lastFrame()).not.toContain("已生效");
+    expect(store.listFacts()).toHaveLength(0);
+    await app.key("已补姓名");
+    expect(app.lastFrame()).not.toContain("请填写有效的姓名");
+    await app.key("\u0013");
+    expect(store.listFacts()[0]?.content).toEqual({
+      type: "personal",
+      field: "name",
+      value: "已补姓名",
+    });
+    expect(app.lastFrame()).toContain("已生效");
+  });
+  it("does not count untouched fields as drafts and reloads their latest saved values", async () => {
+    const name = store.saveManual({ type: "personal", field: "name", value: "旧姓名" });
+    const app = await screen();
+    await chooseCommand(app, "personal");
+    expect(app.lastFrame()).toContain("编辑 基本信息 / 姓名 · 已保存");
+    await app.key("\u001b[C");
+    await app.key("\u001b");
+    expect(app.lastFrame()).not.toContain("未保存草稿");
+    await chooseCommand(app, "jobs");
+    store.saveManual({ type: "personal", field: "name", value: "最新姓名" }, name);
+    await chooseCommand(app, "personal");
+    expect(app.lastFrame()).toContain("最新姓名");
+    expect(app.lastFrame()).not.toContain("旧姓名");
+    await app.key("\r");
+    await app.key("未保存");
+    expect(app.lastFrame()).toContain("编辑 基本信息 / 姓名 · 未保存");
+    await app.key("\u001b");
+    await clickText(app, "返回资料列表");
+    expect(app.lastFrame()).toContain("未保存草稿 · 1 项");
+    await clickText(app, "未保存草稿");
+    expect(app.lastFrame()).toContain("继续填写：基本信息 / 姓名");
+    expect(app.lastFrame()).not.toContain("继续填写：基本信息 / 邮箱");
+    await clickText(app, "继续填写：基本信息 / 姓名");
+    expect(app.lastFrame()).toContain("最新姓名未保存");
+    expect(store.getFact(name.id)?.content).toMatchObject({ value: "最新姓名" });
+  });
+  it("keeps multiline saved previews in one list row and opens the complete detail", async () => {
+    store.saveManual({
+      type: "project",
+      name: "多行项目",
+      contribution: "第一行贡献\n第二行贡献\n第三行贡献",
+    });
+    const app = await screen();
+    await app.resize(24, 12);
+    await chooseCommand(app, "me");
+    await app.key("\u001b[F");
+    const frame = app.lastFrame() ?? "";
+    expect(frame.split("\n")).toHaveLength(12);
+    expect(frame).toContain("多行项目");
+    await app.key("\r");
+    await app.resize(80, 24);
+    expect(app.lastFrame()).toContain("第一行贡献");
+    expect(app.lastFrame()).toContain("第二行贡献");
+    expect(app.lastFrame()).toContain("第三行贡献");
+  });
+  it("refreshes saved contents on page changes and separates category, add and draft choices", async () => {
+    const skill = store.saveManual({ type: "skill", name: "Vue", selfAssessment: "旧自评" });
+    store.saveManual({ type: "personal", field: "name", value: "姓名" });
+    const app = await screen();
+    await chooseCommand(app, "me");
+    expect(app.lastFrame()).toContain("资料库 · 2 项已保存");
+    expect(app.lastFrame()).toContain("旧自评");
+    await chooseCommand(app, "jobs");
+    store.saveManual({ type: "skill", name: "Vue", selfAssessment: "新自评" }, skill);
+    await chooseCommand(app, "me");
+    expect(app.lastFrame()).toContain("新自评");
+    expect(app.lastFrame()).not.toContain("旧自评");
+    await clickText(app, "切换分类");
+    expect(app.lastFrame()).toContain("查看资料 · 选择分类");
+    await clickText(app, "技能自评");
+    expect(app.lastFrame()).toContain("查看：技能自评");
+    expect(app.lastFrame()).toContain("新自评");
+    expect(app.lastFrame()).not.toContain("姓名：姓名");
+    await clickText(app, "新增资料");
+    expect(app.lastFrame()).toContain("新增资料 · 选择类型");
+    await clickText(app, "新增项目");
+    await app.key("项目草稿");
+    await app.key("\u001b");
+    expect(app.lastFrame()).toContain("未保存草稿 · 1 项");
+    expect(store.listFacts()).toHaveLength(2);
+    await clickText(app, "未保存草稿");
+    expect(app.lastFrame()).toContain("本次运行保留");
+    await clickText(app, "继续填写：项目 / 项目草稿");
+    expect(app.lastFrame()).toContain("项目草稿");
+    await app.key("\u001b[B");
+    await app.key("\u001b[B");
+    await app.key("本人贡献");
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("已保存：项目草稿 · 已生效");
+    expect(app.lastFrame()).toContain("本人贡献");
+    captureFrame(app, "profile-detail", 100, 24);
+    await clickText(app, "返回资料列表");
+    expect(app.lastFrame()).not.toContain("未保存草稿");
+    await clickText(app, "切换分类");
+    await clickText(app, "全部资料");
+    expect(app.lastFrame()).toContain("项目草稿 · 项目 · 已保存 · 本人贡献");
+    captureFrame(app, "profile-library", 100, 24);
+  });
   it.each([
     ["personal", ["姓名值"], { field: "name", value: "姓名值" }],
     ["employment", ["公司", "工程师", "任职描述"], { employer: "公司", role: "工程师" }],
@@ -1046,7 +1244,7 @@ describe("compact local profile forms", () => {
     await app.key("/skill");
     await app.key("\r");
     await app.key("\u0013");
-    expect(app.lastFrame()).toContain("请填写有效的名称");
+    expect(app.lastFrame()).toContain("请填写有效的技能名称");
     await app.key("测试");
     await app.key("\r");
     await app.key(paste("仅自评\n/quit\n不执行"));
@@ -1401,24 +1599,30 @@ it("keeps the selected business action when a completed reply inserts its summar
   await app.key("\u001b[H");
   await app.key("\u001b[B");
   await app.key("\u001b[B");
+  await app.key("\u001b[B");
   expect(app.lastFrame()).toContain("› 新增任职");
   await app.tick(5000);
   await app.key("\r");
-  expect(app.lastFrame()).toContain("新增任职 · 未保存");
+  expect(app.lastFrame()).toContain("填写 任职 · 未保存");
 });
 
-it("executes a form button on the first click while chat has focus", async () => {
+it("saves on the first click and keeps a chat draft separate from profile inputs", async () => {
   const app = await screen();
-  await app.key("/skill");
-  await app.key("\r");
+  await app.key("聊天草稿");
+  await chooseCommand(app, "skill");
   await app.key("一次点击");
   await app.key("\r");
   await app.key("自评");
-  await app.mouse({ kind: "click", x: 4, y: 21 });
-  await app.key("聊天草稿");
+  expect(app.lastFrame()).not.toContain("聊天草稿");
+  expect(app.lastFrame()).toContain("输入在上方：技能自评");
   await clickText(app, "保存修改");
   expect(store.listFacts()[0]?.content).toMatchObject({ name: "一次点击", selfAssessment: "自评" });
   expect(app.lastFrame()).toContain("聊天草稿");
+  for (const page of ["jobs", "resume", "settings", "me"]) {
+    await chooseCommand(app, page);
+    expect(app.lastFrame()).toContain("通用对话（各页共用）");
+    expect(app.lastFrame()).toContain("聊天草稿");
+  }
 });
 it("locates a long-text click in the manually scrolled viewport", async () => {
   const app = await screen();
