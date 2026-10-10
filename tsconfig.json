@@ -1,5 +1,7 @@
 {
   "compilerOptions": {
+    "strict": true,
+    "target": "ES2023",
     "noEmit": true,
     "module": "nodenext",
     "moduleResolution": "nodenext",

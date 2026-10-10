@@ -1,0 +1,20 @@
+<!-- Adapted from shadcn-vue (MIT): theme styles and Iconify icons. -->
+<script setup lang="ts">
+import type { ComboboxAnchorProps } from "reka-ui";
+import type { HTMLAttributes } from "vue";
+import { reactiveOmit } from "@vueuse/core";
+import { ComboboxAnchor, useForwardProps } from "reka-ui";
+import { cn, definedProps } from "../../../lib/utils";
+
+const props = defineProps<ComboboxAnchorProps & { class?: HTMLAttributes["class"] }>();
+
+const delegatedProps = reactiveOmit(props, "class");
+
+const forwarded = useForwardProps(delegatedProps);
+</script>
+
+<template>
+  <ComboboxAnchor v-bind="definedProps(forwarded)" :class="cn('ui-combobox-anchor', props.class)">
+    <slot />
+  </ComboboxAnchor>
+</template>

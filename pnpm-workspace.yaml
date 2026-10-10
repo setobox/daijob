@@ -5,17 +5,17 @@ packages:
 
 catalogMode: prefer
 
+allowBuilds:
+  better-sqlite3: true
+  vue-demi: true
+
 catalog:
   "@ai-sdk/openai-compatible": ^3.0.43
+  "@iconify/json": ^2.2.538
   "@types/node": ^24.13.3
-  "@types/react": ^19.2.18
   ai: ^7.0.90
-  citty: ^0.2.2
-  ink: ^7.1.1
-  ink-testing-library: ^4.0.0
   mammoth: ^1.12.2
-  react: ^19.2.8
-  string-width: ^8.2.2
+  reka-ui: ^2.10.5
   typescript: ^7.0.2
   unpdf: ^1.8.1
   vite: npm:@voidzero-dev/vite-plus-core@0.2.8

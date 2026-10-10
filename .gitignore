@@ -8,6 +8,9 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+test-results/
+playwright-report/
+.artifacts/
 .daijob/
 dist
 dist-ssr
@@ -32,6 +35,20 @@ dist-ssr
 
 # AI agent worktrees
 .claude/worktrees/
+
+# Local AI assistant instructions and planning documents
+[Aa][Gg][Ee][Nn][Tt][Ss].md
+[Aa][Gg][Ee][Nn][Tt][Ss].local.md
+[Cc][Ll][Aa][Uu][Dd][Ee].md
+[Cc][Ll][Aa][Uu][Dd][Ee].local.md
+[Gg][Ee][Mm][Ii][Nn][Ii].md
+[Gg][Ee][Mm][Ii][Nn][Ii].local.md
+.github/copilot-instructions.md
+.cursorrules
+.windsurfrules
+/IMPLEMENTATION_ROADMAP.md
+/MVP_ACCEPTANCE_CHECKLIST.md
+/docs/agent-flow-screens.md
 !.vscode/
 !.vscode/settings.json
 !.vscode/extensions.json
