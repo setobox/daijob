@@ -13,7 +13,7 @@ import type { Imported } from "../sources/import.ts";
 import { ProviderConfigSchema, type ProviderConfig } from "../providers/settings.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 4;
+const schemaVersion = 5;
 type Table = "source_revisions" | "fact_revisions";
 const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.string() });
 
@@ -48,7 +48,7 @@ export class ProfileStore {
           `);
         } else if (
           identity !== applicationId ||
-          ![1, 2, 3, schemaVersion].includes(Number(version))
+          ![1, 2, 3, 4, schemaVersion].includes(Number(version))
         ) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
@@ -82,7 +82,7 @@ export class ProfileStore {
         for (const session of sessions) this.validateMessageSources(session);
         if (this.db.prepare("PRAGMA user_version").get()?.user_version === 3) {
           this.db.exec(
-            `CREATE TABLE provider_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (id, revision)); PRAGMA user_version = ${schemaVersion};`,
+            `CREATE TABLE provider_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (id, revision)); PRAGMA user_version = 4;`,
           );
           for (const session of sessions)
             this.db
@@ -91,6 +91,13 @@ export class ProfileStore {
         }
         for (const row of this.db.prepare("SELECT * FROM provider_revisions").all())
           this.decode(row, ProviderConfigSchema);
+        if (this.db.prepare("PRAGMA user_version").get()?.user_version === 4) {
+          for (const session of sessions)
+            this.db
+              .prepare("UPDATE sessions SET payload = ? WHERE id = ?")
+              .run(JSON.stringify(session), session.id);
+          this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
+        }
       });
     } catch (cause) {
       this.db.close();
@@ -176,7 +183,11 @@ export class ProfileStore {
   }
 
   private validateMessageSources(session: Session): void {
-    for (const message of session.messages)
+    const messages = [
+      ...session.messages,
+      ...session.tasks.flatMap((value) => value.execution?.request.messages ?? []),
+    ];
+    for (const message of messages)
       for (const part of message.content) {
         if (part.kind === "image") {
           if (!this.getAsset(part.asset.id, part.asset.revision))
@@ -206,6 +217,13 @@ export class ProfileStore {
           if (!source || resolveCitation(citation, source) === null)
             throw new Error("提取候选引用无效");
         }
+    }
+    for (const item of session.profileReview?.changes ?? []) {
+      for (const citation of item.change.sources) {
+        const source = this.getSource(citation.source.id, citation.source.revision);
+        if (!source || resolveCitation(citation, source) === null)
+          throw new Error("计划来源引用无效");
+      }
     }
   }
 
