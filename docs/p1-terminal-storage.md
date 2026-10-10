@@ -1,5 +1,7 @@
 # P1.3～P1.7：终端工作区与手动资料
 
+> 编号说明：本文按旧版计划记录 P1.3～P1.7 的交付事实。文中尚未接入的旧 P1.8（Provider 配置）现对应新 P1.14；新 P1.8 改为页面骨架与导航。后续范围以[重建计划及旧编号映射](rebuild.md#旧编号映射)为准，本文不改写当时实现与验收。
+
 2026-10-10 交付实现。沿用 TypeScript strict、React 19.3、Ink 8、pnpm 和 Vite+；SQLite 使用现有 Node.js 基线支持的内置 `node:sqlite`，未升级或增加依赖。使用方式见 [CLI README](../apps/cli/README.md)。本轮不接入 P1.8 及后续 Provider、AI 提案、导入或会话恢复。
 
 ## 交付范围
