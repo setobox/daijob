@@ -9,13 +9,36 @@ import { commands, matchingCommands, type CommandId } from "./commands.ts";
 import { editor, editorView, editKey, insertText, layoutText, plainText } from "./editor.ts";
 import { EditorView } from "./editor-view.tsx";
 import { TerminalInput, useTerminalInput } from "./input.tsx";
-import { emptyHistory, navigateInput, recordInput } from "./navigation.ts";
+import {
+  emptyMessage,
+  emptyMessageHistory,
+  messageText,
+  messageView,
+  insertMessage,
+  editMessage,
+  navigateMessage,
+  recordMessage,
+  fromMessageText,
+  clickMessage,
+  adjacentPaste,
+  replacePaste,
+  removePaste,
+  cursorAt,
+} from "./message.ts";
+import {
+  Conversation,
+  splitConversation,
+  conversationLines,
+  emptyConversationView,
+  demoStatus,
+  type ConversationView,
+} from "./conversation.tsx";
 import { clamp, contains, fit, linkPositions, workspaceLayout } from "./layout.ts";
 import { Lines, Links, palette, type Line, type Theme } from "./surface.tsx";
 import type { MouseSource, MouseEvent } from "./mouse.ts";
 
 type Page = "chat" | "me" | "jobs" | "resume" | "settings";
-type Focus = "navigation" | "content" | "input";
+type Focus = "navigation" | "content" | "conversation" | "input";
 type Form = { type: ProfileContent["type"]; fact?: ConfirmedFact; draft: FormDraft };
 const navigation = [
   { id: "chat", label: "对话" },
@@ -47,10 +70,18 @@ function Workspace({ store }: { store: ProfileStore }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [positions, setPositions] = useState<Record<string, { top: number; index: number }>>({});
-  const [input, setInput] = useState(editor());
-  const [history, setHistory] = useState(emptyHistory);
+  const [message, setMessage] = useState(emptyMessage);
+  const input = messageView(message);
+  const [history, setHistory] = useState(emptyMessageHistory);
+  const [longEdit, setLongEdit] = useState<{ id: number; value: ReturnType<typeof editor> } | null>(
+    null,
+  );
+  const [longTop, setLongTop] = useState<number | undefined>();
+  const [messages, setMessages] = useState<string[]>([]);
+  const [demoOwner, setDemoOwner] = useState("");
+  const [conversationViews, setConversationViews] = useState<Record<string, ConversationView>>({});
   const [inputTop, setInputTop] = useState<number | undefined>();
-  const [overlay, setOverlay] = useState<"commands" | "help" | "more" | null>(null);
+  const [overlay, setOverlay] = useState<"commands" | "help" | "more" | "long-text" | null>(null);
   const [forms, setForms] = useState<Record<string, Form>>({});
   const [formId, setFormId] = useState<string | null>(null);
   const form = formId ? forms[formId] : undefined;
@@ -65,6 +96,34 @@ function Workspace({ store }: { store: ProfileStore }) {
     layoutText(input.text, Math.max(2, columns - 7)).lines.length,
   );
   const colors = palette(theme);
+  const owner = `${page}/${selectedId ?? "list"}/${formVisible ? formId : ""}`;
+  const chatView = conversationViews[owner] ?? emptyConversationView();
+  const running = Boolean(demo && ["queued", "running"].includes(demo.task.state.status));
+  const expanded =
+    !overlay &&
+    page !== "chat" &&
+    (chatView.mode === "reading" || (chatView.mode === "auto" && running && demoOwner === owner));
+  const split = splitConversation(layout.content, expanded);
+  const bodyRect = split.business;
+  const showConversation = page === "chat" && !overlay;
+  function updateChat(change: Partial<ConversationView>) {
+    setConversationViews((current) => ({
+      ...current,
+      [owner]: { ...(current[owner] ?? emptyConversationView()), ...change },
+    }));
+  }
+  function openLongText(id?: number) {
+    const part =
+      id === undefined
+        ? adjacentPaste(message)
+        : message.parts.find((part) => part.kind === "paste" && part.id === id);
+    if (part?.kind === "paste") {
+      setLongEdit((current) =>
+        current?.id === part.id ? current : { id: part.id, value: editor(part.text) },
+      );
+      setOverlay("long-text");
+    }
+  }
   const selected = facts.find((fact) => fact.id === selectedId);
   const nav =
     columns < 40 ? [...navigation.slice(0, 3), { id: "more", label: "更多" }] : [...navigation];
@@ -72,9 +131,7 @@ function Workspace({ store }: { store: ProfileStore }) {
   const position = positions[viewId] ?? { top: 0, index: 0 };
   const lines: Line[] = [];
   const addText = (text: string) =>
-    lines.push(
-      ...layoutText(plainText(text), layout.content.width).lines.map((text) => ({ text })),
-    );
+    lines.push(...layoutText(plainText(text), bodyRect.width).lines.map((text) => ({ text })));
   if (overlay === "commands") {
     lines.push(
       ...commands.map((command) => ({
@@ -84,7 +141,7 @@ function Workspace({ store }: { store: ProfileStore }) {
     );
   } else if (overlay === "help") {
     addText(
-      "聊天：Enter 换行 · Ctrl+S 提交\nTab 切区 · 方向键移动\nCtrl+P 命令 · Esc 返回\nCtrl+X 停止 · Ctrl+C 退出\n滚轮只滚动指针所在区域\n草稿仅在本次运行保留",
+      "聊天：Enter 发送 · Shift+Enter / Ctrl+J 换行\n长文本：Ctrl+O 展开 · 两次退格删除\n表单：Ctrl+S 保存 · Esc 暂离\nTab 切区 · 方向键移动\nCtrl+P 命令 · Esc 返回\nCtrl+X 停止 · Ctrl+C 退出\n滚轮只滚动指针所在区域\n草稿仅在本次运行保留",
     );
     lines.push({ text: "关闭帮助", action: "back" });
   } else if (overlay === "more") {
@@ -93,10 +150,13 @@ function Workspace({ store }: { store: ProfileStore }) {
       { text: "设置", action: "page:settings" },
     );
   } else if (page === "chat") {
-    addText("通用对话 · 未配置模型");
-    lines.push({ text: "整理我的经历 · 手动维护资料", action: "page:me" });
-    if (demo) addText(`本地模拟 · ${demo.task.state.status}\n${demo.text}`);
-    else addText("输入消息开始；未配置模型时保留草稿。\n/demo 可检查本地模拟输出，不调用网络。");
+    if (!demo && !messages.length) {
+      addText("通用对话 · 未配置模型");
+      lines.push({ text: "整理我的经历 · 手动维护资料", action: "page:me" });
+      addText(
+        "Enter 发送；未配置模型时保留输入。\n/demo 是本地流式测试；/demo-send 以当前草稿测试全文发送。",
+      );
+    } else addText(conversationLines(demo, messages, bodyRect.width).join("\n"));
   } else if (page === "me") {
     if (selected) {
       lines.push({ text: "返回资料列表", action: "back" });
@@ -152,16 +212,28 @@ function Workspace({ store }: { store: ProfileStore }) {
     lines.push({ text: "快捷键帮助", action: "command:help" });
   } else
     addText(`${page === "jobs" ? "岗位" : "简历"}功能待 P2 实现。\n可先在资料页维护真实经历。`);
+  if (page !== "chat" && (demo || messages.length) && !expanded && !overlay)
+    lines.unshift({ text: `对话 · ${demoStatus(demo)} · 查看回复`, action: "conversation:open" });
   if (notice && !overlay)
-    lines.unshift(...layoutText(notice, layout.content.width).lines.map((text) => ({ text })));
-  const top = clamp(position.top, lines.length - layout.content.height);
+    lines.unshift(...layoutText(notice, bodyRect.width).lines.map((text) => ({ text })));
+  const top = clamp(
+    showConversation && demo
+      ? (chatView.top ?? Math.max(0, lines.length - bodyRect.height))
+      : position.top,
+    lines.length - bodyRect.height,
+  );
   const index = clamp(position.index, lines.length - 1);
   const displayed = lines.map((line, i) => ({
     ...line,
     selected: focus === "content" && i === index,
   }));
   const context = overlay
-    ? { commands: "命令面板", help: "快捷键", more: "更多页面" }[overlay]
+    ? {
+        commands: "命令面板",
+        help: "快捷键",
+        more: "更多页面",
+        "long-text": "长文本编辑 · 保存不发送",
+      }[overlay]
     : page === "me" && selected
       ? `资料 / ${labels[selected.content.type]} / ${factTitle(selected.content)}${sourceOpen ? " / 来源" : ""}`
       : (navigation.find((item) => item.id === page)?.label ?? "通用对话");
@@ -175,17 +247,18 @@ function Workspace({ store }: { store: ProfileStore }) {
   }, [demo?.task.id, demo?.task.state.status]);
   function locate(nextIndex: number, nextTop?: number) {
     const next = clamp(nextIndex, lines.length - 1);
+    if (showConversation && demo)
+      updateChat({
+        mode: "reading",
+        top: nextTop ?? Math.max(0, Math.min(next, lines.length - bodyRect.height)),
+      });
     setPositions((current) => ({
       ...current,
       [viewId]: {
         index: next,
         top:
           nextTop ??
-          (next < top
-            ? next
-            : next >= top + layout.content.height
-              ? next - layout.content.height + 1
-              : top),
+          (next < top ? next : next >= top + bodyRect.height ? next - bodyRect.height + 1 : top),
       },
     }));
   }
@@ -219,6 +292,7 @@ function Workspace({ store }: { store: ProfileStore }) {
     }));
     setFormId(id);
     setFormVisible(true);
+    setFocus("content");
     setPage("me");
     setNotice("");
   }
@@ -252,11 +326,28 @@ function Workspace({ store }: { store: ProfileStore }) {
       case "help":
         setOverlay("help");
         break;
+      case "demo-send":
+        if (running) {
+          setNotice("模拟正在进行，请先停止");
+          break;
+        }
+        if (messageText(message).trim()) {
+          setMessages((current) => [...current, messageText(message)]);
+          setHistory((current) => recordMessage(current, messageText(message)));
+          setMessage(emptyMessage());
+        }
+        setDemo(createDemo());
+        setDemoOwner(owner);
+        updateChat({ mode: "auto", top: null });
+        setNotice("本地模拟测试 · 不调用模型、不写资料");
+        break;
       case "demo":
         if (demo && ["queued", "running"].includes(demo.task.state.status))
           setNotice("模拟正在进行，可用 Ctrl+X 停止");
         else {
           setDemo(createDemo());
+          setDemoOwner(owner);
+          updateChat({ mode: "auto", top: null });
           setNotice("本地模拟已开始；不会写入资料");
         }
         break;
@@ -271,6 +362,11 @@ function Workspace({ store }: { store: ProfileStore }) {
   }
   function action(id: string | undefined) {
     if (!id) return;
+    if (id === "conversation:open") {
+      updateChat({ mode: "reading" });
+      setFocus("conversation");
+      return;
+    }
     if (id.startsWith("command:")) {
       const command = commands.find((item) => item.id === id.slice(8));
       if (command) runCommand(command.id);
@@ -289,6 +385,7 @@ function Workspace({ store }: { store: ProfileStore }) {
     else if (id.startsWith("form:")) {
       setFormId(id.slice(5));
       setFormVisible(true);
+      setFocus("content");
     } else if (id.startsWith("category:")) {
       const next = id.slice(9);
       if (
@@ -302,11 +399,15 @@ function Workspace({ store }: { store: ProfileStore }) {
     } else if (id === "back") back();
   }
   function submit() {
-    if (!input.text.trim()) return;
-    const command = commands.find((item) => `/${item.id}` === input.text.trim());
+    const text = messageText(message);
+    if (!text.trim()) return;
+    const command = commands.find(
+      (item) =>
+        `/${item.id}` === text.trim() && message.parts.every((part) => part.kind === "text"),
+    );
     if (command) {
-      setHistory((current) => recordInput(current, input.text));
-      setInput(editor());
+      setHistory((current) => recordMessage(current, text));
+      if (command.id !== "demo-send") setMessage(emptyMessage());
       runCommand(command.id);
     } else
       setNotice(
@@ -323,6 +424,17 @@ function Workspace({ store }: { store: ProfileStore }) {
       }
       if (key.escape) {
         back();
+        return;
+      }
+      if (overlay === "long-text" && longEdit) {
+        if (key.ctrl && text === "s") {
+          setMessage((current) => replacePaste(current, longEdit.id, longEdit.value.text));
+          setLongEdit(null);
+          setOverlay(null);
+        } else {
+          setLongEdit({ ...longEdit, value: editKey(longEdit.value, text, key) });
+          setLongTop(undefined);
+        }
         return;
       }
       if (overlay) {
@@ -343,26 +455,62 @@ function Workspace({ store }: { store: ProfileStore }) {
           suggestions.length &&
           !commands.some((item) => `/${item.id}` === input.text)
         ) {
-          setInput(editor(`/${suggestions[0]?.id}`));
+          setMessage(fromMessageText(`/${suggestions[0]?.id}`));
           return;
         }
-        const order: Focus[] = ["navigation", "content", "input"];
-        setFocus(order[(order.indexOf(focus) + (key.shift ? 2 : 1)) % 3] ?? "input");
+        const order: Focus[] = expanded
+          ? ["navigation", "content", "conversation", "input"]
+          : ["navigation", "content", "input"];
+        setFocus(
+          order[(order.indexOf(focus) + (key.shift ? order.length - 1 : 1)) % order.length] ??
+            "input",
+        );
+        return;
+      }
+      if (focus === "conversation") {
+        if (key.upArrow || key.downArrow || key.pageUp || key.pageDown || key.home || key.end) {
+          const max = Math.max(
+            0,
+            conversationLines(demo, messages, split.conversation.width).length -
+              split.conversation.height,
+          );
+          updateChat({
+            mode: "reading",
+            top: key.home
+              ? 0
+              : key.end
+                ? null
+                : clamp(
+                    (chatView.top ?? max) +
+                      (key.upArrow
+                        ? -1
+                        : key.downArrow
+                          ? 1
+                          : key.pageUp
+                            ? -split.conversation.height
+                            : split.conversation.height),
+                    max,
+                  ),
+          });
+        } else if (key.return) updateChat({ mode: "collapsed" });
         return;
       }
       if (focus === "input") {
         if (key.upArrow || key.downArrow) {
-          const result = navigateInput(input, history, key.upArrow ? -1 : 1);
-          if (result.kind === "boundary") {
+          const result = navigateMessage(message, history, key.upArrow ? -1 : 1);
+          if (!result) {
             if (key.upArrow) setFocus("content");
           } else {
-            setInput(result.value.editor);
-            setHistory(result.value.history);
+            setMessage(result.draft);
+            setHistory(result.history);
             setInputTop(undefined);
           }
-        } else if (key.ctrl && text === "s") submit();
+        } else if (key.return && !key.shift && !key.ctrl && !key.meta) submit();
+        else if (key.ctrl && text === "o") openLongText();
+        else if (key.ctrl && text === "r" && message.selected !== null)
+          setMessage(removePaste(message, message.selected));
         else {
-          setInput((current) => editKey(current, text, key));
+          setMessage((current) => editMessage(current, text, key));
           setInputTop(undefined);
         }
         return;
@@ -389,23 +537,80 @@ function Workspace({ store }: { store: ProfileStore }) {
                 : key.downArrow
                   ? 1
                   : key.pageUp
-                    ? -layout.content.height
-                    : layout.content.height);
+                    ? -bodyRect.height
+                    : bodyRect.height);
         if (next < 0) setFocus("navigation");
         else if (next >= lines.length) setFocus("input");
         else locate(next);
       }
     },
     (text) => {
+      if (overlay === "long-text" && longEdit)
+        setLongEdit({ ...longEdit, value: insertText(longEdit.value, text) });
       if (!overlay && focus === "input") {
-        setInput((value) => insertText(value, text));
+        setMessage((value) => insertMessage(value, text, true));
         setInputTop(undefined);
       }
     },
-    (Boolean(overlay) || !formVisible) && columns >= 24 && rows >= 12,
+    (Boolean(overlay) || !formVisible || focus !== "content") && columns >= 24 && rows >= 12,
     onMouse,
   );
   function onMouse(event: MouseEvent) {
+    if (overlay === "long-text" && longEdit) {
+      if (event.kind === "wheel") {
+        const view = editorView(
+          longEdit.value,
+          layout.content.width,
+          layout.content.height - 1,
+          longTop,
+        );
+        setLongTop(clamp(view.top + event.direction * 3, view.maxTop));
+        return;
+      }
+      if (event.kind === "click" && event.y === layout.content.y + layout.content.height - 1) {
+        setMessage((current) => replacePaste(current, longEdit.id, longEdit.value.text));
+        setLongEdit(null);
+        setOverlay(null);
+      } else if (event.kind === "click" && contains(bodyRect, event.x, event.y)) {
+        const view = editorView(longEdit.value, layout.content.width, layout.content.height - 1);
+        setLongEdit({
+          ...longEdit,
+          value: {
+            ...longEdit.value,
+            cursor: cursorAt(
+              longEdit.value,
+              layout.content.width,
+              event.x - layout.content.x,
+              event.y - layout.content.y + view.top,
+            ),
+          },
+        });
+      }
+      return;
+    }
+    if (
+      expanded &&
+      (contains(split.divider, event.x, event.y) || contains(split.conversation, event.x, event.y))
+    ) {
+      if (event.kind === "click" && contains(split.divider, event.x, event.y)) {
+        updateChat({ mode: "collapsed" });
+        setFocus("input");
+      } else if (event.kind === "click") {
+        updateChat({ mode: "reading" });
+        setFocus("conversation");
+      } else {
+        const max = Math.max(
+          0,
+          conversationLines(demo, messages, split.conversation.width).length -
+            split.conversation.height,
+        );
+        updateChat({
+          mode: event.direction < 0 ? "reading" : chatView.mode,
+          top: clamp((chatView.top ?? max) + event.direction * 3, max),
+        });
+      }
+      return;
+    }
     if (!overlay && contains(layout.navigation, event.x, event.y)) {
       if (event.kind === "click") {
         const link = linkPositions(nav, layout.navigation).find((item) =>
@@ -414,9 +619,13 @@ function Workspace({ store }: { store: ProfileStore }) {
         if (link?.id === "more") setOverlay("more");
         else if (link) action(`page:${link.id}`);
       }
-    } else if (contains(layout.content, event.x, event.y)) {
+    } else if (contains(bodyRect, event.x, event.y)) {
+      if (formVisible && !overlay) {
+        if (event.kind === "click") setFocus("content");
+        return;
+      }
       if (event.kind === "wheel")
-        locate(index, clamp(top + event.direction * 3, lines.length - layout.content.height));
+        locate(index, clamp(top + event.direction * 3, lines.length - bodyRect.height));
       else {
         const next = top + event.y - layout.content.y;
         if (!overlay) setFocus("content");
@@ -426,7 +635,15 @@ function Workspace({ store }: { store: ProfileStore }) {
     } else if (!overlay && contains(layout.input, event.x, event.y)) {
       if (event.kind === "click") {
         setFocus("input");
-        setFormVisible(false);
+        const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
+        const result = clickMessage(
+          message,
+          layout.editor.width,
+          event.x - layout.editor.x,
+          event.y - layout.editor.y + view.top,
+        );
+        setMessage(result.draft);
+        if (result.paste) openLongText(result.paste.id);
       } else {
         const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
         setInputTop(clamp(view.top + event.direction * 3, view.maxTop));
@@ -466,19 +683,36 @@ function Workspace({ store }: { store: ProfileStore }) {
           layout.content.width,
         )}
       </Text>
-      {formVisible && form && !overlay ? (
+      {overlay === "long-text" && longEdit ? (
+        <Box height={layout.content.height} flexDirection="column">
+          <EditorView
+            value={longEdit.value}
+            columns={layout.content.width}
+            rows={layout.content.height - 1}
+            {...(longTop === undefined ? {} : { viewportTop: longTop })}
+            left={layout.content.x}
+            top={layout.content.y}
+            active
+          />
+          <Text>保存编辑 Ctrl+S · Esc 返回</Text>
+        </Box>
+      ) : formVisible && form && !overlay ? (
         <ProfileForm
           type={form.type}
           {...(form.fact ? { fact: form.fact } : {})}
           {...(form.fact && store.getFact(form.fact.id)
             ? { latest: store.getFact(form.fact.id)! }
             : {})}
-          rect={layout.content}
+          rect={bodyRect}
+          active={focus === "content"}
           draft={form.draft}
           onChange={(draft) => {
             if (formId) setForms((current) => ({ ...current, [formId]: { ...form, draft } }));
           }}
-          onClose={closeForm}
+          onClose={(discard) => {
+            closeForm(discard);
+            setFocus("input");
+          }}
           onCommands={() => setOverlay("commands")}
           onOutsideMouse={onMouse}
           onSave={(content) => {
@@ -497,7 +731,15 @@ function Workspace({ store }: { store: ProfileStore }) {
           }}
         />
       ) : (
-        <Lines lines={displayed} rect={layout.content} top={top} />
+        <Lines lines={displayed} rect={bodyRect} top={top} />
+      )}
+      {expanded && (
+        <>
+          <Text wrap="truncate">
+            {columns < 40 ? "── 对话 · 收起 ──" : "── 对话 · 本地模拟 · 收起 ──"}
+          </Text>
+          <Conversation demo={demo} messages={messages} rect={split.conversation} view={chatView} />
+        </>
       )}
       <Text>{"─".repeat(layout.input.width)}</Text>
       <Box height={layout.editor.height}>
@@ -508,20 +750,22 @@ function Workspace({ store }: { store: ProfileStore }) {
           rows={layout.editor.height}
           left={layout.editor.x}
           top={layout.editor.y}
-          active={focus === "input" && !overlay && !formVisible}
+          active={focus === "input" && !overlay}
           {...(inputTop === undefined ? {} : { viewportTop: inputTop })}
         />
       </Box>
       <Text>{"─".repeat(layout.input.width)}</Text>
       <Text wrap="truncate">
         {fit(
-          overlay
-            ? "Esc 返回 · ↑↓ 选择 · Enter 执行"
-            : formVisible
-              ? "/ 命令 · Ctrl+S 保存 · Esc 暂离"
-              : focus === "input"
-                ? `/ 命令 · Ctrl+S 提交${history.index === null ? " · 未配置模型" : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
-                : "/ 命令 · Tab 切区 · Enter 打开",
+          message.selected !== null && !overlay
+            ? "长文本已选中 · Ctrl+O 编辑 · Ctrl+R 移除"
+            : overlay
+              ? "Esc 返回 · ↑↓ 选择 · Enter 执行"
+              : formVisible && focus === "content"
+                ? "/ 命令 · Ctrl+S 保存 · Esc 暂离"
+                : focus === "input"
+                  ? `/ 命令 · Enter 发送 · Ctrl+J 换行${history.index === null ? " · 未配置模型" : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
+                  : "/ 命令 · Tab 切区 · Enter 打开",
           layout.content.width,
         )}
       </Text>

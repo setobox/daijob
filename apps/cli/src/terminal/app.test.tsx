@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { act } from "react";
@@ -112,7 +112,7 @@ describe("page shell", () => {
     store.saveManual({ type: "skill", name: "Docker", selfAssessment: "仅自评" });
     const app = await screen();
     await app.key("/me");
-    await app.key("\u0013");
+    await app.key("\r");
     await app.key("\u001b[F");
     await app.key("\r");
     expect(app.lastFrame()).toContain("自评（不代表项目实践）");
@@ -127,11 +127,11 @@ describe("page shell", () => {
   it("isolates command overlay, retains form and input drafts, recalls without executing", async () => {
     const app = await screen();
     await app.key("/skill");
-    await app.key("\u0013");
+    await app.key("\r");
     await app.key("草稿技能");
     await app.key("\u001b");
     await app.key("/me");
-    await app.key("\u0013");
+    await app.key("\r");
     await app.key("\u001b[B");
     await app.key("\u001b[B");
     await app.key("\u001b[B");
@@ -160,7 +160,7 @@ describe("page shell", () => {
   it("wheel scrolls only its viewport and does not steal input focus", async () => {
     const app = await screen();
     await app.key("/demo");
-    await app.key("\u0013");
+    await app.key("\r");
     await app.tick(5000);
     const layout = workspaceLayout(100, 24);
     await app.mouse({ kind: "wheel", x: layout.content.x, y: layout.content.y, direction: 1 });
@@ -185,7 +185,7 @@ describe("compact local profile forms", () => {
     async (type, values, content) => {
       const app = await screen();
       await app.key(`/${type}`);
-      await app.key("\u0013");
+      await app.key("\r");
       if (type === "personal") await app.key("\r");
       for (const [i, value] of values.entries()) {
         await app.key(value);
@@ -201,7 +201,7 @@ describe("compact local profile forms", () => {
     const fact = store.saveManual({ type: "project", name: "原项目", contribution: "原贡献" });
     const app = await screen();
     await app.key("/me");
-    await app.key("\u0013");
+    await app.key("\r");
     await app.key("\u001b[F");
     await app.key("\r");
     await app.key("\u001b[B");
@@ -221,15 +221,15 @@ describe("compact local profile forms", () => {
   it("preserves independent drafts across pages and cancels only the chosen form", async () => {
     const app = await screen();
     await app.key("/project");
-    await app.key("\u0013");
+    await app.key("\r");
     await app.key("项目草稿");
     await app.mouse({ kind: "click", x: 3, y: 1 });
     await app.key("/skill");
-    await app.key("\u0013");
+    await app.key("\r");
     await app.key("技能草稿");
     await app.mouse({ kind: "click", x: 3, y: 1 });
     await app.key("/project");
-    await app.key("\u0013");
+    await app.key("\r");
     expect(app.lastFrame()).toContain("项目草稿");
     await app.resize(24, 12);
     expect(app.lastFrame()?.split("\n").length).toBeLessThanOrEqual(12);
@@ -249,18 +249,18 @@ describe("compact local profile forms", () => {
     expect(store.listFacts()).toHaveLength(1);
     await app.mouse({ kind: "click", x: 3, y: 1 });
     await app.key("/skill");
-    await app.key("\u0013");
+    await app.key("\r");
     expect(app.lastFrame()).toContain("技能草稿");
     await app.mouse({ kind: "click", x: 13, y: 17 });
     await app.mouse({ kind: "click", x: 3, y: 1 });
     await app.key("/skill");
-    await app.key("\u0013");
+    await app.key("\r");
     expect(app.lastFrame()).not.toContain("技能草稿");
   });
   it("focuses invalid fields and never saves a multiline paste as a command", async () => {
     const app = await screen();
     await app.key("/skill");
-    await app.key("\u0013");
+    await app.key("\r");
     await app.key("\u0013");
     expect(app.lastFrame()).toContain("请填写有效的名称");
     await app.key("测试");
@@ -272,4 +272,139 @@ describe("compact local profile forms", () => {
       selfAssessment: "仅自评\n/quit\n不执行",
     });
   });
+});
+
+async function chooseCommand(app: Awaited<ReturnType<typeof screen>>, id: string) {
+  await app.key("\u0010");
+  const { commands } = await import("./commands.ts");
+  await app.key("\u001b[A".repeat(commands.length));
+  const index = commands.findIndex((item) => item.id === id);
+  for (let i = 0; i < index; i++) await app.key("\u001b[B");
+  await app.key("\r");
+}
+describe("chat input and temporary conversation", () => {
+  it("uses Enter to send, Ctrl+J and Shift+Enter to add lines, and keeps an unconfigured message", async () => {
+    const app = await screen();
+    await app.key("第一行");
+    await app.key("\n");
+    await app.key("第二行");
+    await app.key("\u001b[13;2u");
+    await app.key("第三行");
+    expect(app.lastFrame()).toContain("第一行\n");
+    await app.key("\r");
+    expect(app.lastFrame()).toContain("未配置模型；输入已保留");
+    expect(app.lastFrame()).toContain("第三行");
+    expect(store.listFacts()).toHaveLength(0);
+  });
+  it("folds pasted commands, edits full content, sends full text only in explicit simulation", async () => {
+    const app = await screen();
+    const text = "一\n二\n三\n四\n五\n/quit";
+    await app.key(paste(text));
+    expect(app.lastFrame()).toContain("[Pasted text #1 +6 lines]");
+    expect(store.listFacts()).toHaveLength(0);
+    await app.key("\u000f");
+    expect(app.lastFrame()).toContain("长文本编辑");
+    await app.key("末尾");
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("Pasted text");
+    await chooseCommand(app, "demo-send");
+    await app.tick(60);
+    expect(app.lastFrame()).toContain("/quit末尾");
+    expect(app.lastFrame()).not.toContain("Pasted text");
+    await app.mouse({ kind: "click", x: 4, y: 21 });
+    await app.key("草稿");
+    await app.key("\u001b[A");
+    expect(app.lastFrame()).toContain("Pasted text");
+  });
+  it("positions a text click at a whole Chinese/emoji glyph", async () => {
+    const app = await screen();
+    await app.key("中👩‍💻文");
+    await app.mouse({ kind: "click", x: 6, y: 21 });
+    await app.key("插");
+    expect(app.lastFrame()).toContain("中插👩‍💻文");
+  });
+  it("splits a business page in half, summarizes completion, and keeps active reading expanded", async () => {
+    const app = await screen();
+    await app.key("/me");
+    await app.key("\r");
+    await chooseCommand(app, "demo");
+    expect(app.lastFrame()).toContain("── 对话");
+    await app.tick(5000);
+    expect(app.lastFrame()).toContain("已完成 · 查看回复");
+    expect(app.lastFrame()).not.toContain("── 对话");
+    await chooseCommand(app, "demo");
+    await app.tick(1700);
+    await app.mouse({ kind: "wheel", x: 3, y: 16, direction: -1 });
+    const before = app
+      .lastFrame()
+      ?.split("── 对话")[1]
+      ?.split("─".repeat(20))[0]
+      ?.replace(/生成中|已完成/g, "状态");
+    await app.tick(5000);
+    expect(app.lastFrame()).toContain("── 对话");
+    expect(
+      app
+        .lastFrame()
+        ?.split("── 对话")[1]
+        ?.split("─".repeat(20))[0]
+        ?.replace(/生成中|已完成/g, "状态"),
+    ).toBe(before);
+  });
+  it("background completion does not unfold another page, steal focus or clear drafts", async () => {
+    const app = await screen();
+    await app.key("/me");
+    await app.key("\r");
+    await chooseCommand(app, "demo");
+    await app.mouse({ kind: "click", x: 15, y: 1 });
+    await app.mouse({ kind: "click", x: 4, y: 21 });
+    await app.key("保留后台草稿");
+    await app.tick(5000);
+    expect(app.lastFrame()).toContain("待 P2 实现");
+    expect(app.lastFrame()).toContain("保留后台草稿");
+    expect(app.lastFrame()).not.toContain("── 对话");
+    await app.key("继续");
+    expect(app.lastFrame()).toContain("保留后台草稿继续");
+  });
+});
+
+function captureFrame(
+  app: Awaited<ReturnType<typeof screen>>,
+  name: string,
+  columns: number,
+  rows: number,
+) {
+  const frame = app.lastFrame() ?? "";
+  expect(frame.split("\n").length).toBeLessThanOrEqual(rows);
+  expect(Math.max(...frame.split("\n").map((line) => stringWidth(line)))).toBeLessThanOrEqual(
+    columns,
+  );
+  if (process.env.DAIJOB_CAPTURE_DIR) {
+    mkdirSync(process.env.DAIJOB_CAPTURE_DIR, { recursive: true });
+    writeFileSync(
+      join(process.env.DAIJOB_CAPTURE_DIR, `${name}-${columns}x${rows}.json`),
+      JSON.stringify({ columns, rows, frame }, null, 2),
+    );
+  }
+}
+it.each([
+  [120, 36],
+  [80, 24],
+  [60, 18],
+  [24, 12],
+])("renders readable profile and conversation frames at %ix%i", async (columns, rows) => {
+  const app = await screen();
+  await app.resize(columns, rows);
+  captureFrame(app, "home", columns, rows);
+  await app.key("/project");
+  await app.key("\r");
+  await app.key("招聘管理系统👩‍💻");
+  await app.key("\r");
+  await app.key("前端开发");
+  await app.key("\r");
+  await app.key("开发职位管理与候选人筛选模块");
+  captureFrame(app, "form", columns, rows);
+  await app.key("\u001b");
+  await chooseCommand(app, "demo");
+  await app.tick(700);
+  captureFrame(app, "conversation", columns, rows);
 });

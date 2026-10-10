@@ -17,6 +17,7 @@ import { moveLogicalLine } from "../../terminal/navigation.ts";
 import { clamp, contains, fit, linkPositions, type Rect } from "../../terminal/layout.ts";
 import { Links } from "../../terminal/surface.tsx";
 import type { MouseEvent } from "../../terminal/mouse.ts";
+import { cursorAt } from "../../terminal/message.ts";
 
 export type FormDraft = {
   values: Record<string, Editor>;
@@ -69,6 +70,7 @@ export function ProfileForm({
   onClose,
   onCommands,
   onOutsideMouse,
+  active = true,
 }: {
   type: ProfileContent["type"];
   fact?: ConfirmedFact;
@@ -80,6 +82,7 @@ export function ProfileForm({
   onClose: (discard: boolean) => void;
   onCommands: () => void;
   onOutsideMouse: (event: MouseEvent) => void;
+  active?: boolean;
 }) {
   const fields = formFields[type];
   const field = fields[draft.index];
@@ -109,7 +112,11 @@ export function ProfileForm({
         active && name !== "field"
           ? draft.expanded
             ? areaHeight - 1
-            : Math.min(3, layoutText(current.text, rect.width - 3).lines.length)
+            : Math.min(
+                3,
+                Math.max(1, areaHeight - 1),
+                layoutText(current.text, rect.width - 3).lines.length,
+              )
           : 1;
       for (let row = 0; row < Math.max(1, count); row++)
         fieldRows.push({
@@ -140,12 +147,16 @@ export function ProfileForm({
     onChange({ ...draft, ...next });
   }
   const revealOnResize = useEffectEvent(() => {
-    if (field && (first < top || first >= top + areaHeight))
+    const needed = Math.min(
+      areaHeight,
+      fieldRows.filter((row) => row.field === draft.index).length,
+    );
+    if (field && (first < top || first + needed > top + areaHeight))
       update({ top: Math.max(0, first), editorTop: null });
   });
   useEffect(() => {
     revealOnResize();
-  }, [rect.width, rect.height]);
+  }, [rect.width, rect.height, draft.index, value.text]);
   function edit(next: Editor) {
     if (field) update({ values: { ...draft.values, [field]: next }, editorTop: null });
   }
@@ -256,7 +267,7 @@ export function ProfileForm({
     (text) => {
       if (!draft.conflictOpen && field && field !== "field") edit(insertText(value, text));
     },
-    true,
+    active,
     (event) => {
       if (!contains(rect, event.x, event.y)) {
         onOutsideMouse(event);
@@ -298,6 +309,24 @@ export function ProfileForm({
       }
       const row = visible[event.y - rect.y];
       if (row) {
+        if (row.editor && contains(editorRect, event.x, event.y)) {
+          const view = editorView(
+            value,
+            editorRect.width,
+            editorRect.height,
+            draft.editorTop ?? undefined,
+          );
+          edit({
+            ...value,
+            cursor: cursorAt(
+              value,
+              editorRect.width,
+              event.x - editorRect.x,
+              event.y - editorRect.y + view.top,
+            ),
+          });
+          return;
+        }
         if (fields[row.field] === "field" && row.field === draft.index)
           edit(
             editor(
@@ -356,7 +385,7 @@ export function ProfileForm({
                   rows={editorRect.height}
                   left={editorRect.x}
                   top={editorRect.y}
-                  active
+                  active={active}
                   {...(draft.editorTop === null ? {} : { viewportTop: draft.editorTop })}
                 />
               </Box>
