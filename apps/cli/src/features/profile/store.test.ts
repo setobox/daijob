@@ -143,6 +143,52 @@ describe("SQLite profile persistence", () => {
     db.close();
     expect(() => new ProfileStore(path)).toThrow("初始化失败");
   });
+  it.each([false, true])(
+    "migrates a v4 session atomically (invalid legacy payload: %s)",
+    (invalid) => {
+      const path = directory();
+      const first = new ProfileStore(path);
+      const fact = first.saveManual(skill);
+      const session = first.openGeneralSession();
+      first.close();
+      const db = new DatabaseSync(join(path, "profile.sqlite3"));
+      const legacy: Record<string, unknown> = { ...session };
+      delete legacy.extractionIntent;
+      delete legacy.extractions;
+      delete legacy.profileReview;
+      const payload = JSON.stringify({ ...legacy, history: invalid ? [""] : ["旧输入"] });
+      db.prepare("UPDATE sessions SET payload = ? WHERE id = ?").run(payload, session.id);
+      db.exec("PRAGMA user_version = 4");
+      try {
+        if (invalid) {
+          expect(() => new ProfileStore(path)).toThrow("初始化失败");
+          expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+          expect(
+            db.prepare("SELECT payload FROM sessions WHERE id = ?").get(session.id)?.payload,
+          ).toBe(payload);
+        } else {
+          const migrated = open(path);
+          expect(migrated.getSession(session.id)).toMatchObject({
+            history: ["旧输入"],
+            extractionIntent: null,
+            extractions: [],
+            profileReview: null,
+          });
+          expect(migrated.getFact(fact.id)).toEqual(fact);
+          expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+          expect(
+            JSON.parse(
+              String(
+                db.prepare("SELECT payload FROM sessions WHERE id = ?").get(session.id)?.payload,
+              ),
+            ),
+          ).toHaveProperty("profileReview", null);
+        }
+      } finally {
+        db.close();
+      }
+    },
+  );
   it("validates input and omits unknown optional facts", () => {
     const store = open();
     expect(() => store.saveManual({ ...skill, contribution: "虚构部署" })).toThrow();

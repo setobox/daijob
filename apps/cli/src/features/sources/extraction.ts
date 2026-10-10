@@ -101,6 +101,8 @@ export function prepareExtraction(
 ): ExtractionBatch {
   const result = ProviderResultSchema.parse(input);
   if (result.kind !== "extraction" || !intent.purpose) throw new Error("提取结果用途无效");
+  if (new Set(result.candidates.map((candidate) => candidate.id)).size !== result.candidates.length)
+    throw new Error("候选项目标识重复");
   if (
     result.transcriptions.length !== intent.transcriptions.length ||
     new Set(result.transcriptions.map((item) => item.asset.id)).size !==

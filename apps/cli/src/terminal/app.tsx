@@ -96,6 +96,13 @@ import {
 } from "../features/sources/extraction.ts";
 import type { ProviderResult } from "../features/providers/result.ts";
 import {
+  prepareReview,
+  reviewInteraction,
+  reviewInstruction,
+  reviewedProposals,
+  extractionReview,
+} from "../features/proposals/review.ts";
+import {
   ConnectionCheck,
   credentialStatus,
   imageRequestStatus,
@@ -254,6 +261,11 @@ function Workspace({
   const [notice, setNotice] = useState("");
   const [extractionIntent, setExtractionIntent] = useState(restored.extractionIntent);
   const [extractions, setExtractions] = useState(restored.extractions);
+  const [profileReview, setProfileReview] = useState(restored.profileReview);
+  const reviewRef = useRef(profileReview);
+  reviewRef.current = profileReview;
+  const interactionRef = useRef(interaction);
+  interactionRef.current = interaction;
   const [runner] = useState(
     () =>
       new TaskRunner(
@@ -274,6 +286,40 @@ function Workspace({
         },
         (inputs) => currentInputs(inputs),
         (result, value) => {
+          if (result.kind === "profile-plan") {
+            const previous = value.execution.reviewContext ? reviewRef.current : null;
+            if (
+              value.execution.reviewContext &&
+              (!previous ||
+                previous.id !== value.execution.reviewContext.id ||
+                previous.revision !== value.execution.reviewContext.revision ||
+                interactionRef.current?.status !== "pending")
+            )
+              throw new ProviderFailure("invalid-result");
+            const sources = value.task.inputs.flatMap((ref) =>
+              ref.kind === "source"
+                ? [store.getSource(ref.id, ref.revision)].filter((source) => source !== undefined)
+                : [],
+            );
+            const review = prepareReview(result, {
+              facts: value.execution.request.facts,
+              sources,
+              inputs: value.task.inputs,
+              taskId: value.task.id,
+              attemptId: value.task.attemptId,
+              target: value.execution.reviewTarget ?? "profile",
+              previous,
+            });
+            const nextInteraction = reviewInteraction(
+              review,
+              previous ? interactionRef.current : null,
+            );
+            setProfileReview(review);
+            setInteraction(nextInteraction);
+            setNotice(
+              `${review.target === "profile" ? "资料修改" : "简历表达"}计划已生成；请打开计划审阅，尚未更新个人事实`,
+            );
+          }
           if (result.kind === "extraction") {
             const intent = value.execution.extractionIntent;
             if (!intent) throw new ProviderFailure("invalid-result");
@@ -355,6 +401,7 @@ function Workspace({
       messages: submittedMessages,
       extractionIntent,
       extractions,
+      profileReview,
     };
     if (JSON.stringify(next) === JSON.stringify(previous)) {
       if (retry) setNotice("会话已保存");
@@ -378,6 +425,7 @@ function Workspace({
     saveAttempt,
     extractionIntent,
     extractions,
+    profileReview,
   ]);
   function startDemo() {
     const next = createDemo();
@@ -842,6 +890,48 @@ function Workspace({
         dispatchDraft("extraction", intent);
         break;
       }
+      case "propose":
+        if (!messageText(message).trim())
+          setNotice("请先输入修改目标或事实材料；没有依据时只能追问");
+        else dispatchDraft("profile-plan");
+        break;
+      case "plan":
+        if (interaction) {
+          setPanelOpen(true);
+          setDiscussionId(null);
+        } else setNotice("当前没有待审阅计划");
+        break;
+      case "review-extraction": {
+        const batch = extractions.at(-1);
+        if (!batch) {
+          setNotice("尚无提取候选");
+          break;
+        }
+        if (profileReview && interaction?.status === "pending") {
+          setPanelOpen(true);
+          setNotice("请先审阅或放弃当前计划");
+          break;
+        }
+        try {
+          const refs = batch.candidates.flatMap((candidate) =>
+            candidate.sources.map((citation) => ({ kind: "source" as const, ...citation.source })),
+          );
+          const inputs = Array.from(
+            new Map(refs.map((ref) => [`${ref.kind}:${ref.id}`, ref])).values(),
+          );
+          const sources = inputs.flatMap((ref) =>
+            [store.getSource(ref.id, ref.revision)].filter((source) => source !== undefined),
+          );
+          const review = extractionReview(batch, inputs, store.listFacts(), sources);
+          setProfileReview(review);
+          setInteraction(reviewInteraction(review));
+          setPanelOpen(true);
+          setDiscussionId(null);
+        } catch (error) {
+          setNotice(error instanceof Error ? error.message : "候选来源无效；未创建计划");
+        }
+        break;
+      }
     }
   }
   function action(id: string | undefined) {
@@ -936,7 +1026,8 @@ function Workspace({
         }
       }
       setHistory((current) => recordMessage(current, text));
-      if (command.id !== "demo-send" && command.id !== "extract") setMessage(emptyMessage());
+      if (command.id !== "demo-send" && command.id !== "extract" && command.id !== "propose")
+        setMessage(emptyMessage());
       runCommand(command.id);
     } else {
       const hasImages = message.parts.some((part) => part.kind === "image");
@@ -963,7 +1054,15 @@ function Workspace({
             setPanelOpen(true);
             setNotice("请先选择用途；尚未发送识别请求");
           } else dispatchDraft("extraction", intent);
-        } else dispatchDraft("message");
+        } else
+          dispatchDraft(
+            (discussionId && profileReview && interaction?.plan.id === profileReview.id) ||
+              /(?:修改|更新|记录|整理|补充|调整).*(?:资料|经历|技能|事实|项目|简介|简历|表述|措辞)/.test(
+                text,
+              )
+              ? "profile-plan"
+              : "message",
+          );
         return;
       }
       setNotice(
@@ -979,6 +1078,14 @@ function Workspace({
   }
   function dispatchDraft(purpose: ProviderResult["kind"], intent: ExtractionIntent | null = null) {
     const text = messageText(message);
+    const reviewTarget =
+      profileReview && interaction?.status === "pending"
+        ? profileReview.target
+        : /简历/.test(text) && !/资料|事实/.test(text)
+          ? "resume"
+          : "profile";
+    const previousReview =
+      profileReview && interaction?.status === "pending" ? profileReview : null;
     if (!provider) {
       setNotice(
         intent
@@ -1013,6 +1120,7 @@ function Workspace({
           );
         }
         const selectedFacts = contextFacts(provider, store.listFacts());
+        const reviewFacts = selectedFacts.map((fact) => store.getFact(fact.id, fact.revision)!);
         const inputs: InputSnapshot = Array.from(
           new Map(
             [
@@ -1026,6 +1134,14 @@ function Workspace({
                 id: fact.id,
                 revision: fact.revision,
               })),
+              ...(purpose === "profile-plan"
+                ? reviewFacts.flatMap((fact) =>
+                    fact.sources.map((citation) => ({
+                      kind: "source" as const,
+                      ...citation.source,
+                    })),
+                  )
+                : []),
             ].map((ref) => [`${ref.kind}:${ref.id}`, ref]),
           ).values(),
         );
@@ -1049,6 +1165,7 @@ function Workspace({
             requestMessages
               .flatMap((item) => item.inputs)
               .concat(inputs)
+              .concat(purpose === "profile-plan" ? (previousReview?.inputs ?? []) : [])
               .map((ref) => [`${ref.kind}:${ref.id}`, ref]),
           ).values(),
         );
@@ -1071,12 +1188,39 @@ function Workspace({
                   ),
                 }
               : {}),
+            ...(purpose === "profile-plan"
+              ? {
+                  instruction: reviewInstruction(
+                    reviewFacts,
+                    allInputs.flatMap((ref) =>
+                      ref.kind === "source" &&
+                      content.some((part) => part.kind === "text" && part.source?.id === ref.id)
+                        ? [store.getSource(ref.id, ref.revision)].filter(
+                            (source) => source !== undefined,
+                          )
+                        : [],
+                    ),
+                    previousReview,
+                    previousReview ? interaction : null,
+                    reviewTarget,
+                  ),
+                }
+              : {}),
             facts: store.listFacts(),
           },
           { sessionId: restored.id, workspace: restored.workspace },
           allInputs,
         );
         if (intent) next.execution.extractionIntent = { ...intent, content };
+        if (purpose === "profile-plan") {
+          next.execution.reviewTarget = reviewTarget;
+          if (previousReview)
+            next.execution.reviewContext = {
+              id: previousReview.id,
+              revision: previousReview.revision,
+              target: previousReview.target,
+            };
+        }
         setDemoOwner(owner);
         runner.start(next);
         setSubmittedMessages((current) => [...current, userMessage]);
@@ -1490,6 +1634,23 @@ function Workspace({
                 setInteraction(confirmed);
                 setPanelOpen(false);
                 dispatchDraft("extraction", intent);
+              } else if (profileReview && interaction.plan.id === profileReview.id) {
+                try {
+                  const proposals = reviewedProposals(
+                    profileReview,
+                    interaction,
+                    currentInputs(profileReview.inputs),
+                  );
+                  setNotice(
+                    `审阅进度已保存 · ${proposals.length} 项待确认；统一更新待 P1.19，本轮未写个人事实`,
+                  );
+                  setPanelOpen(false);
+                } catch (error) {
+                  setInteraction({
+                    ...interaction,
+                    error: error instanceof Error ? error.message : "计划校验失败",
+                  });
+                }
               } else
                 setInteraction((current) =>
                   current ? confirmInteraction(current, revision, []) : null,

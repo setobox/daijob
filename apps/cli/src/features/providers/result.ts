@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { IdSchema, RevisionRefSchema, TextSchema } from "../../domain/revisions.ts";
 import { ProfileContentSchema } from "../profile/contracts.ts";
-import { ProfileChangeSchema } from "../proposals/contracts.ts";
 import { SourceCitationSchema } from "../sources/contracts.ts";
 
 export const CandidateSchema = z.strictObject({
@@ -14,7 +13,20 @@ export const CandidateSchema = z.strictObject({
 export const ModelChangeSchema = z.strictObject({
   id: IdSchema,
   target: z.enum(["profile", "resume"]),
-  change: ProfileChangeSchema,
+  change: z.discriminatedUnion("type", [
+    z.strictObject({
+      type: z.literal("create"),
+      targetId: IdSchema,
+      after: ProfileContentSchema,
+      sources: z.array(SourceCitationSchema),
+    }),
+    z.strictObject({
+      type: z.literal("update"),
+      target: RevisionRefSchema,
+      after: ProfileContentSchema,
+      sources: z.array(SourceCitationSchema),
+    }),
+  ]),
   before: z.string(),
   reason: TextSchema,
   support: z.enum(["supported", "partial", "unverified"]),

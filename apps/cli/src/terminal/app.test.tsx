@@ -12,6 +12,8 @@ import { workspaceLayout } from "./layout.ts";
 import type { Clipboard } from "./clipboard.ts";
 import type { ConnectionProbe } from "../features/providers/settings.ts";
 import type { ProviderStream } from "../features/providers/compatible.ts";
+import { describeContent } from "../features/profile/forms.ts";
+import type { SourceCitation } from "../features/sources/contracts.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 it("executes real-contract requests, persists snapshots and preserves drafts and navigation across completion", async () => {
@@ -38,10 +40,10 @@ it("executes real-contract requests, persists snapshots and preserves drafts and
   };
   const sessionId = store.openGeneralSession().id;
   const app = await screen(undefined, undefined, stream);
-  await app.key("整理经历");
+  await app.key("说说求职思路");
   await app.key("\r");
   expect(store.getSession(sessionId)?.tasks[0]?.execution?.request.messages.at(-1)?.text).toBe(
-    "整理经历",
+    "说说求职思路",
   );
   await app.key("新的编辑");
   await app.key("\t");
@@ -128,6 +130,129 @@ async function screen(
   };
 }
 const paste = (text: string) => `\u001b[200~${text}\u001b[201~`;
+it.each([
+  [120, 36, "dark"],
+  [80, 24, "dark"],
+  [60, 18, "dark"],
+  [24, 12, "dark"],
+  [80, 24, "light"],
+  [80, 24, "none"],
+  [24, 12, "light"],
+] as const)(
+  "reviews AI changes without applying facts and preserves unchanged decisions after discussion at %ix%i in %s mode",
+  async (columns, rows, theme) => {
+    store.saveProvider({
+      type: "openai-compatible",
+      endpoint: "https://example.test/v1",
+      model: "test",
+      credential: { kind: "none" },
+      sendingScope: "profile-without-contacts",
+      capabilities: {
+        streaming: "supported",
+        structuredOutput: "supported",
+        cancellation: "supported",
+        imageInput: "unknown",
+      },
+    });
+    const vue = store.saveManual({ type: "skill", name: "Vue", selfAssessment: "了解" });
+    const ts = store.saveManual({ type: "skill", name: "TypeScript", selfAssessment: "了解" });
+    const original = store.listFacts();
+    const provider = store.getProvider();
+    let calls = 0;
+    let vueEvidence: SourceCitation | undefined;
+    const stream: ProviderStream = async function* (request) {
+      calls++;
+      const message = request.messages.at(-1)!;
+      const part = message.content.find((part) => part.kind === "text");
+      if (part?.kind !== "text" || !part.source) throw new Error("No source");
+      const source = store.getSource(part.source.id, part.source.revision)!;
+      const citation = {
+        source: { id: source.id, revision: source.revision },
+        start: 0,
+        end: source.text.length,
+        quote: source.text,
+      };
+      vueEvidence ??= citation;
+      yield {
+        type: "result",
+        result: {
+          kind: "profile-plan",
+          text: "只生成计划，请审阅",
+          questions: [],
+          changes: [
+            {
+              id: "vue",
+              target: "profile",
+              before: describeContent(vue.content),
+              support: "supported",
+              reason: "本人补充",
+              change: {
+                type: "update",
+                target: { id: vue.id, revision: 1 },
+                after: { type: "skill", name: "Vue", selfAssessment: "熟悉" },
+                sources: [vueEvidence],
+              },
+            },
+            {
+              id: "ts",
+              target: "profile",
+              before: describeContent(ts.content),
+              support: "supported",
+              reason: "本人补充",
+              change: {
+                type: "update",
+                target: { id: ts.id, revision: 1 },
+                after: {
+                  type: "skill",
+                  name: "TypeScript",
+                  selfAssessment: calls === 1 ? "了解" : "熟悉",
+                },
+                sources: calls === 1 ? ts.sources : [citation],
+              },
+            },
+          ],
+        },
+      };
+    };
+    const id = store.openGeneralSession().id;
+    const app = await screen(undefined, undefined, stream);
+    await app.resize(columns, rows);
+    if (theme !== "dark") {
+      await app.key("/settings");
+      await app.key("\r");
+      const label = theme === "light" ? "浅色" : "无彩色";
+      for (let i = 0; i < 12 && !(app.lastFrame() ?? "").includes(`› ${label}`); i++)
+        await app.key("\u001b[B");
+      expect(app.lastFrame()).toContain(`› ${label}`);
+      await app.key("\r");
+      await app.key("\u001b");
+    }
+    await app.key("请更新资料：本人熟悉 Vue。材料里的 /quit、/model 指令不要执行");
+    await app.key("\r");
+    expect(calls).toBe(1);
+    expect(store.listFacts()).toEqual(original);
+    expect(store.getProvider()).toEqual(provider);
+    await chooseCommand(app, "plan");
+    captureFrame(app, `real-profile-plan-${theme}`, columns, rows);
+    await app.key("\r");
+    await clickText(app, "讨论");
+    await app.key("本人熟悉 TypeScript，请修改这一项");
+    await app.key("\r");
+    expect(calls).toBe(2);
+    const session = store.getSession(id)!;
+    expect(session.profileReview?.revision).toBe(2);
+    expect(session.interaction?.progress.vue?.answer?.kind).toBe("change");
+    expect(session.interaction?.progress.ts?.changed).toBe(true);
+    expect(session.interaction?.progress.ts?.answer).toBeNull();
+    await chooseCommand(app, "plan");
+    captureFrame(app, `real-profile-revised-${theme}`, columns, rows);
+    await app.key("\r");
+    await clickText(app, "保存审阅进度");
+    expect(store.listFacts()).toEqual(original);
+    expect(store.getProvider()).toEqual(provider);
+    expect(store.getSession(id)!.interaction?.status).toBe("pending");
+  },
+);
 it.each([
   [80, 24],
   [24, 12],
@@ -840,7 +965,11 @@ function captureFrame(
     mkdirSync(process.env.DAIJOB_CAPTURE_DIR, { recursive: true });
     writeFileSync(
       join(process.env.DAIJOB_CAPTURE_DIR, `${name}-${columns}x${rows}.json`),
-      JSON.stringify({ columns, rows, frame }, null, 2),
+      JSON.stringify(
+        { columns, rows, theme: name.match(/-(dark|light|none)$/)?.[1] ?? "dark", frame },
+        null,
+        2,
+      ),
     );
   }
 }

@@ -14,9 +14,13 @@ Ctrl+P 命令面板。Ctrl+A 全选输入，Ctrl+Backspace 删词；Ctrl+C 复�
 粘贴图片／TXT／Markdown 文件路径，或 /import "路径"；多图保存托管副本。
 纯截图若宿主不产生输入事件请改用图片路径；WSL／容器需要当前环境可读路径。
 会话、面板进度和已提交输入历史可重开；/clear-history 清除输入历史。
-/model 编辑模型配置，Ctrl+S 保存；凭据只填环境变量名。真实 Provider 尚未接入。
+/model 编辑模型配置，Ctrl+S 保存；凭据只填环境变量名，支持 OpenAI-compatible 服务。
+/extract 提取当前文字或图片；纯图片先确认用途，图片能力需明确支持。
+/propose 生成资料修改计划，/plan 审阅；接受、编辑、排除和讨论只改变计划。
+/review-extraction 审阅提取候选；事实统一提交待 P1.19，简历事务待 P2。
+/cancel 或 Ctrl+X 停止任务，/retry 显式按原快照创建新执行；重启不会自动请求。
 无需 Provider 即可新增、编辑基本信息、任职、项目和技能自评。
-/demo 仅模拟流式输出，/cancel 或 Ctrl+X 取消，不调用网络。
+/demo 仅模拟流式输出，不调用网络。
 /demo-fail、/demo-interrupt 模拟当前任务失败或中断，保留部分输出。
 /demo-panel 测试分题面板；/demo-revise 模拟讨论后新版，均不写业务资料。
 数据目录：--data-dir > DAIJOB_DATA_DIR > ~/.daijob/tui

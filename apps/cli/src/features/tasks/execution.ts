@@ -51,6 +51,14 @@ export const ExecutionMetadataSchema = z.strictObject({
   output: z.string(),
   result: ProviderResultSchema.optional(),
   extractionIntent: ExtractionIntentSchema.optional(),
+  reviewContext: z
+    .strictObject({
+      id: IdSchema,
+      revision: z.int().positive(),
+      target: z.enum(["profile", "resume"]),
+    })
+    .optional(),
+  reviewTarget: z.enum(["profile", "resume"]).optional(),
 });
 export type ExecutionMetadata = z.infer<typeof ExecutionMetadataSchema>;
 export type Execution = {

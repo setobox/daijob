@@ -13,6 +13,7 @@ import { graphemes } from "../../terminal/editor.ts";
 import { MessageContentSchema } from "../sources/assets.ts";
 import { ExecutionMetadataSchema } from "../tasks/execution.ts";
 import { ExtractionIntentSchema, ExtractionBatchSchema } from "../sources/extraction.ts";
+import { ProfileReviewSchema } from "../proposals/review.ts";
 
 const EditorSchema = z
   .strictObject({
@@ -123,6 +124,7 @@ export const SessionSchema = z
     discussionHistories: z.record(IdSchema, HistorySchema),
     extractionIntent: ExtractionIntentSchema.nullable().default(null),
     extractions: z.array(ExtractionBatchSchema).default([]),
+    profileReview: ProfileReviewSchema.nullable().default(null),
   })
   .superRefine((session, ctx) => {
     if (
@@ -149,6 +151,7 @@ export function newSession(): Session {
     discussionHistories: {},
     extractionIntent: null,
     extractions: [],
+    profileReview: null,
   };
 }
 export function restoreSession(session: Session): Session {
