@@ -10,6 +10,7 @@ export const commands = [
   { id: "skill", label: "新增技能自评" },
   { id: "edit", label: "编辑选中资料" },
   { id: "demo", label: "模拟流式输出" },
+  { id: "demo-send", label: "以当前草稿测试全文发送（本地模拟）" },
   { id: "cancel", label: "取消模拟任务" },
   { id: "help", label: "快捷键帮助" },
   { id: "quit", label: "退出" },
