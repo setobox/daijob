@@ -3,7 +3,7 @@ import { Box, Text, useApp, useWindowSize } from "ink";
 import type { ProfileStore } from "../features/profile/store.ts";
 import type { ConfirmedFact, ProfileContent } from "../features/profile/contracts.ts";
 import { describeContent, factTitle, labels } from "../features/profile/forms.ts";
-import { ProfileForm } from "../features/profile/form.tsx";
+import { ProfileForm, createFormDraft, type FormDraft } from "../features/profile/form.tsx";
 import { advanceDemo, cancelDemo, createDemo, type Demo } from "../features/tasks/demo.ts";
 import { commands, matchingCommands, type CommandId } from "./commands.ts";
 import { editor, editorView, editKey, insertText, layoutText, plainText } from "./editor.ts";
@@ -12,11 +12,11 @@ import { TerminalInput, useTerminalInput } from "./input.tsx";
 import { emptyHistory, navigateInput, recordInput } from "./navigation.ts";
 import { clamp, contains, fit, linkPositions, workspaceLayout } from "./layout.ts";
 import { Lines, Links, palette, type Line, type Theme } from "./surface.tsx";
-import type { MouseSource } from "./mouse.ts";
+import type { MouseSource, MouseEvent } from "./mouse.ts";
 
 type Page = "chat" | "me" | "jobs" | "resume" | "settings";
 type Focus = "navigation" | "content" | "input";
-type Form = { type: ProfileContent["type"]; fact?: ConfirmedFact };
+type Form = { type: ProfileContent["type"]; fact?: ConfirmedFact; draft: FormDraft };
 const navigation = [
   { id: "chat", label: "对话" },
   { id: "me", label: "资料" },
@@ -51,7 +51,10 @@ function Workspace({ store }: { store: ProfileStore }) {
   const [history, setHistory] = useState(emptyHistory);
   const [inputTop, setInputTop] = useState<number | undefined>();
   const [overlay, setOverlay] = useState<"commands" | "help" | "more" | null>(null);
-  const [form, setForm] = useState<Form | null>(null);
+  const [forms, setForms] = useState<Record<string, Form>>({});
+  const [formId, setFormId] = useState<string | null>(null);
+  const form = formId ? forms[formId] : undefined;
+  const [category, setCategory] = useState<ProfileContent["type"] | "all">("all");
   const [formVisible, setFormVisible] = useState(false);
   const [demo, setDemo] = useState<Demo | null>(null);
   const [theme, setTheme] = useState<Theme>("auto");
@@ -65,7 +68,7 @@ function Workspace({ store }: { store: ProfileStore }) {
   const selected = facts.find((fact) => fact.id === selectedId);
   const nav =
     columns < 40 ? [...navigation.slice(0, 3), { id: "more", label: "更多" }] : [...navigation];
-  const viewId = overlay ?? `${page}/${selectedId ?? "list"}/${sourceOpen}`;
+  const viewId = overlay ?? `${page}/${selectedId ?? "list"}/${sourceOpen}/${category}`;
   const position = positions[viewId] ?? { top: 0, index: 0 };
   const lines: Line[] = [];
   const addText = (text: string) =>
@@ -120,13 +123,21 @@ function Workspace({ store }: { store: ProfileStore }) {
           action: `command:${type}`,
         })),
       );
-      if (form) lines.push({ text: "继续未保存表单", action: "form:resume" });
+      for (const [id, saved] of Object.entries(forms))
+        lines.push({ text: `继续未保存表单 · ${labels[saved.type]}`, action: `form:${id}` });
+      for (const id of ["all", "personal", "employment", "project", "skill"] as const)
+        lines.push({
+          text: `${category === id ? "✓ " : ""}${id === "all" ? "全部资料" : labels[id]}`,
+          action: `category:${id}`,
+        });
       if (!facts.length) addText("资料为空；无需模型即可手动新增。");
       lines.push(
-        ...facts.map((fact) => ({
-          text: `${factTitle(fact.content)} · ${labels[fact.content.type]}`,
-          action: `fact:${fact.id}`,
-        })),
+        ...facts
+          .filter((fact) => category === "all" || fact.content.type === category)
+          .map((fact) => ({
+            text: `${factTitle(fact.content)} · ${labels[fact.content.type]}`,
+            action: `fact:${fact.id}`,
+          })),
       );
     }
   } else if (page === "settings") {
@@ -200,6 +211,26 @@ function Workspace({ store }: { store: ProfileStore }) {
     }
     go("chat");
   }
+  function openForm(type: ProfileContent["type"], fact?: ConfirmedFact) {
+    const id = fact?.id ?? `new:${type}`;
+    setForms((current) => ({
+      ...current,
+      [id]: current[id] ?? { type, ...(fact ? { fact } : {}), draft: createFormDraft(type, fact) },
+    }));
+    setFormId(id);
+    setFormVisible(true);
+    setPage("me");
+    setNotice("");
+  }
+  function closeForm(discard: boolean) {
+    setFormVisible(false);
+    if (discard && formId) {
+      setForms((current) =>
+        Object.fromEntries(Object.entries(current).filter(([id]) => id !== formId)),
+      );
+      setFormId(null);
+    }
+  }
   function runCommand(id: CommandId) {
     setOverlay(null);
     if (id === "chat" || id === "me" || id === "jobs" || id === "resume" || id === "settings") {
@@ -211,13 +242,11 @@ function Workspace({ store }: { store: ProfileStore }) {
       case "employment":
       case "project":
       case "skill":
-        setForm({ type: id });
-        setFormVisible(true);
+        openForm(id);
         break;
       case "edit":
         if (selected) {
-          setForm({ type: selected.content.type, fact: selected });
-          setFormVisible(true);
+          openForm(selected.content.type, selected);
         } else setNotice("请先打开一条资料");
         break;
       case "help":
@@ -257,8 +286,20 @@ function Workspace({ store }: { store: ProfileStore }) {
       const item = themes.find((item) => item.id === id.slice(6));
       if (item) setTheme(item.id);
     } else if (id === "source") setSourceOpen(true);
-    else if (id === "form:resume") setFormVisible(true);
-    else if (id === "back") back();
+    else if (id.startsWith("form:")) {
+      setFormId(id.slice(5));
+      setFormVisible(true);
+    } else if (id.startsWith("category:")) {
+      const next = id.slice(9);
+      if (
+        next === "all" ||
+        next === "personal" ||
+        next === "employment" ||
+        next === "project" ||
+        next === "skill"
+      )
+        setCategory(next);
+    } else if (id === "back") back();
   }
   function submit() {
     if (!input.text.trim()) return;
@@ -361,124 +402,129 @@ function Workspace({ store }: { store: ProfileStore }) {
         setInputTop(undefined);
       }
     },
-    !formVisible && columns >= 24 && rows >= 12,
-    (event) => {
-      if (!overlay && contains(layout.navigation, event.x, event.y)) {
-        if (event.kind === "click") {
-          const link = linkPositions(nav, layout.navigation).find((item) =>
-            contains(item.rect, event.x, event.y),
-          );
-          if (link?.id === "more") setOverlay("more");
-          else if (link) action(`page:${link.id}`);
-        }
-      } else if (contains(layout.content, event.x, event.y)) {
-        if (event.kind === "wheel")
-          locate(index, clamp(top + event.direction * 3, lines.length - layout.content.height));
-        else {
-          const next = top + event.y - layout.content.y;
-          if (!overlay) setFocus("content");
-          locate(next, top);
-          action(lines[next]?.action);
-        }
-      } else if (!overlay && contains(layout.input, event.x, event.y)) {
-        if (event.kind === "click") setFocus("input");
-        else {
-          const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
-          setInputTop(clamp(view.top + event.direction * 3, view.maxTop));
-        }
-      } else if (!overlay && event.kind === "click" && contains(layout.context, event.x, event.y))
-        back();
-      else if (event.kind === "click" && event.y === layout.footer.y)
-        setOverlay((current) => (current ? null : "commands"));
-    },
+    (Boolean(overlay) || !formVisible) && columns >= 24 && rows >= 12,
+    onMouse,
   );
+  function onMouse(event: MouseEvent) {
+    if (!overlay && contains(layout.navigation, event.x, event.y)) {
+      if (event.kind === "click") {
+        const link = linkPositions(nav, layout.navigation).find((item) =>
+          contains(item.rect, event.x, event.y),
+        );
+        if (link?.id === "more") setOverlay("more");
+        else if (link) action(`page:${link.id}`);
+      }
+    } else if (contains(layout.content, event.x, event.y)) {
+      if (event.kind === "wheel")
+        locate(index, clamp(top + event.direction * 3, lines.length - layout.content.height));
+      else {
+        const next = top + event.y - layout.content.y;
+        if (!overlay) setFocus("content");
+        locate(next, top);
+        action(lines[next]?.action);
+      }
+    } else if (!overlay && contains(layout.input, event.x, event.y)) {
+      if (event.kind === "click") {
+        setFocus("input");
+        setFormVisible(false);
+      } else {
+        const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
+        setInputTop(clamp(view.top + event.direction * 3, view.maxTop));
+      }
+    } else if (!overlay && event.kind === "click" && contains(layout.context, event.x, event.y)) {
+      if (formVisible) closeForm(false);
+      else back();
+    } else if (event.kind === "click" && event.y === layout.footer.y)
+      setOverlay((current) => (current ? null : "commands"));
+  }
   const tooSmall = columns < 24 || rows < 12;
+  if (tooSmall) return <Text>请放大终端至 24×12。Ctrl+C 退出。</Text>;
   return (
-    <>
-      {form && (
-        <Box display={formVisible ? "flex" : "none"}>
-          <ProfileForm
-            key={form.fact?.id ?? form.type}
-            type={form.type}
-            {...(form.fact ? { fact: form.fact } : {})}
-            columns={columns}
-            rows={rows}
-            active={formVisible}
-            onClose={() => setFormVisible(false)}
-            onSave={(content) => {
-              try {
-                const saved = store.saveManual(content, form.fact);
-                setFacts(store.listFacts());
-                setSelectedId(saved.id);
-                setPage("me");
-                setSourceOpen(false);
-                setFormVisible(false);
-                setForm(null);
-                setFocus("content");
-                setNotice(`已保存${labels[content.type]} · 修订 ${saved.revision} · 用户自述`);
-              } catch (cause) {
-                if (cause instanceof Error && cause.message.startsWith("资料已变更")) throw cause;
-                throw new Error("保存失败，输入已保留；请检查数据目录或数据库", { cause });
-              }
-            }}
-          />
-        </Box>
+    <Box flexDirection="column" width={columns} height={rows} paddingX={layout.margin}>
+      {layout.brandRows > 0 && (
+        <Text>
+          <Text {...(colors.blue ? { color: colors.blue } : {})} bold>
+            DAI
+          </Text>
+          <Text {...(colors.cyan ? { color: colors.cyan } : {})} bold>
+            JOB
+          </Text>{" "}
+          v0.1 · 大丈夫～
+        </Text>
       )}
-      {!formVisible &&
-        (tooSmall ? (
-          <Text>请放大终端至 24×12。Ctrl+C 退出。</Text>
-        ) : (
-          <Box flexDirection="column" width={columns} height={rows} paddingX={layout.margin}>
-            {layout.brandRows > 0 && (
-              <Text>
-                <Text {...(colors.blue ? { color: colors.blue } : {})} bold>
-                  DAI
-                </Text>
-                <Text {...(colors.cyan ? { color: colors.cyan } : {})} bold>
-                  JOB
-                </Text>{" "}
-                v0.1 · 大丈夫～
-              </Text>
-            )}
-            <Links
-              links={nav}
-              rect={layout.navigation}
-              selected={focus === "navigation" ? (nav[navIndex]?.id ?? page) : page}
-              color={colors.blue}
-            />
-            <Text bold wrap="truncate">
-              {fit(
-                `${context}${page !== "chat" || overlay ? " · 返回" : " / 通用"}`,
-                layout.content.width,
-              )}
-            </Text>
-            <Lines lines={displayed} rect={layout.content} top={top} />
-            <Text>{"─".repeat(layout.input.width)}</Text>
-            <Box height={layout.editor.height}>
-              <Text>› </Text>
-              <EditorView
-                value={input}
-                columns={layout.editor.width}
-                rows={layout.editor.height}
-                left={layout.editor.x}
-                top={layout.editor.y}
-                active={focus === "input" && !overlay}
-                {...(inputTop === undefined ? {} : { viewportTop: inputTop })}
-              />
-            </Box>
-            <Text>{"─".repeat(layout.input.width)}</Text>
-            <Text wrap="truncate">
-              {fit(
-                overlay
-                  ? "Esc 返回 · ↑↓ 选择 · Enter 执行"
-                  : focus === "input"
-                    ? `/ 命令 · Ctrl+S 提交${history.index === null ? " · 未配置模型" : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
-                    : "/ 命令 · Tab 切区 · Enter 打开",
-                layout.content.width,
-              )}
-            </Text>
-          </Box>
-        ))}
-    </>
+      <Links
+        links={nav}
+        rect={layout.navigation}
+        selected={focus === "navigation" ? (nav[navIndex]?.id ?? page) : page}
+        color={colors.blue}
+      />
+      <Text bold wrap="truncate">
+        {fit(
+          formVisible && form && !overlay
+            ? `资料 / ${form.fact ? "编辑" : "新增"}${labels[form.type]} · 未保存`
+            : `${context}${page !== "chat" || overlay ? " · 返回" : " / 通用"}`,
+          layout.content.width,
+        )}
+      </Text>
+      {formVisible && form && !overlay ? (
+        <ProfileForm
+          type={form.type}
+          {...(form.fact ? { fact: form.fact } : {})}
+          {...(form.fact && store.getFact(form.fact.id)
+            ? { latest: store.getFact(form.fact.id)! }
+            : {})}
+          rect={layout.content}
+          draft={form.draft}
+          onChange={(draft) => {
+            if (formId) setForms((current) => ({ ...current, [formId]: { ...form, draft } }));
+          }}
+          onClose={closeForm}
+          onCommands={() => setOverlay("commands")}
+          onOutsideMouse={onMouse}
+          onSave={(content) => {
+            try {
+              const saved = store.saveManual(content, form.fact);
+              setFacts(store.listFacts());
+              setSelectedId(saved.id);
+              setSourceOpen(false);
+              closeForm(true);
+              setFocus("content");
+              setNotice(`已保存${labels[content.type]} · 修订 ${saved.revision} · 用户自述`);
+            } catch (cause) {
+              if (cause instanceof Error && cause.message.startsWith("资料已变更")) throw cause;
+              throw new Error("保存失败，输入已保留；请检查数据目录或数据库", { cause });
+            }
+          }}
+        />
+      ) : (
+        <Lines lines={displayed} rect={layout.content} top={top} />
+      )}
+      <Text>{"─".repeat(layout.input.width)}</Text>
+      <Box height={layout.editor.height}>
+        <Text>› </Text>
+        <EditorView
+          value={input}
+          columns={layout.editor.width}
+          rows={layout.editor.height}
+          left={layout.editor.x}
+          top={layout.editor.y}
+          active={focus === "input" && !overlay && !formVisible}
+          {...(inputTop === undefined ? {} : { viewportTop: inputTop })}
+        />
+      </Box>
+      <Text>{"─".repeat(layout.input.width)}</Text>
+      <Text wrap="truncate">
+        {fit(
+          overlay
+            ? "Esc 返回 · ↑↓ 选择 · Enter 执行"
+            : formVisible
+              ? "/ 命令 · Ctrl+S 保存 · Esc 暂离"
+              : focus === "input"
+                ? `/ 命令 · Ctrl+S 提交${history.index === null ? " · 未配置模型" : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
+                : "/ 命令 · Tab 切区 · Enter 打开",
+          layout.content.width,
+        )}
+      </Text>
+    </Box>
   );
 }
