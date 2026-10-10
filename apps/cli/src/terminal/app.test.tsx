@@ -9,6 +9,7 @@ import { App } from "./app.tsx";
 import { ProfileStore } from "../features/profile/store.ts";
 import type { MouseEvent } from "./mouse.ts";
 import { workspaceLayout } from "./layout.ts";
+import type { Clipboard } from "./clipboard.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let directory: string;
@@ -26,7 +27,7 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
   vi.useRealTimers();
 });
-async function screen() {
+async function screen(clipboard?: Clipboard) {
   const mouseHandlers = new Set<(event: MouseEvent) => void>();
   const mouse = {
     subscribe(handler: (event: MouseEvent) => void) {
@@ -38,7 +39,7 @@ async function screen() {
   };
   let instance: ReturnType<typeof render> | undefined;
   await act(async () => {
-    instance = render(<App store={store} mouse={mouse} />);
+    instance = render(<App store={store} mouse={mouse} {...(clipboard ? { clipboard } : {})} />);
   });
   if (!instance) throw new Error("render did not create an instance");
   const app = instance;
@@ -605,4 +606,265 @@ it("locates a long-text click in the manually scrolled viewport", async () => {
   await app.mouse({ kind: "click", x: 2, y: 3 });
   await app.key("X");
   expect(app.lastFrame()).toContain("X行02");
+});
+
+describe("milestone draft acceptance", () => {
+  const block = (prefix: string) => Array.from({ length: 6 }, (_, i) => `${prefix}${i}`).join("\n");
+  it("does not reuse a suspended block editor in the next message", async () => {
+    const app = await screen();
+    await app.key(paste(block("旧")));
+    await app.key("\u000f");
+    await app.key("未保存旧编辑");
+    await app.key("\u001b");
+    await chooseCommand(app, "demo-send");
+    await app.mouse({ kind: "click", x: 4, y: 21 });
+    await app.key(paste(block("新")));
+    await app.key("\u000f");
+    expect(app.lastFrame()).toContain("新0");
+    expect(app.lastFrame()).not.toContain("未保存旧编辑");
+  });
+  it("keeps separate suspended edits for two blocks and question discussions", async () => {
+    const app = await screen();
+    await app.key(paste(block("甲")));
+    await app.key("\u000f");
+    await app.key("甲草稿");
+    await app.key("\u001b");
+    await app.key(paste(block("乙")));
+    await app.key("\u000f");
+    await app.key("乙草稿");
+    await app.key("\u001b");
+    await app.key("\u001b[D");
+    await app.key("\u001b[D");
+    await app.key("\u000f");
+    expect(app.lastFrame()).toContain("甲草稿");
+    await app.key("\u001b");
+    await chooseCommand(app, "demo-panel");
+    await clickText(app, "讨论");
+    await app.key(paste(block("讨论")));
+    await app.key("\u000f");
+    expect(app.lastFrame()).toContain("讨论0");
+    expect(app.lastFrame()).not.toContain("甲草稿");
+    await app.key("讨论编辑");
+    await app.key("\u001b");
+    await clickText(app, "返回问题");
+    await app.key("\u001b");
+    await app.key("\u000f");
+    expect(app.lastFrame()).toContain("甲草稿");
+  });
+});
+
+it.each([
+  ["demo-fail", "失败"],
+  ["demo-interrupt", "已中断"],
+  ["cancel", "已停止"],
+] as const)(
+  "summarizes %s, retains partial output and leaves drafts intact",
+  async (command, status) => {
+    const app = await screen();
+    await app.key("/me");
+    await app.key("\r");
+    await chooseCommand(app, "demo");
+    await app.tick(500);
+    await app.mouse({ kind: "click", x: 4, y: 21 });
+    await app.key("状态测试草稿");
+    await chooseCommand(app, command);
+    expect(app.lastFrame()).toContain(`${status} · 查看回复`);
+    expect(app.lastFrame()).not.toContain("── 对话");
+    expect(app.lastFrame()).toContain("状态测试草稿");
+    for (const [columns, rows] of [
+      [120, 36],
+      [80, 24],
+      [60, 18],
+      [24, 12],
+    ] as const) {
+      await app.resize(columns, rows);
+      captureFrame(app, `state-${command}`, columns, rows);
+      expect(app.lastFrame()).toContain("状态测试草稿");
+    }
+    await app.resize(100, 24);
+    await clickText(app, "查看回复");
+    await app.mouse({ kind: "wheel", x: 3, y: 15, direction: -1 });
+    expect(app.lastFrame()).toContain(`本地模拟 · ${status}`);
+    const stopped = app.lastFrame();
+    await app.tick(6000);
+    expect(app.lastFrame()).toBe(stopped);
+    expect(app.lastFrame()).not.toContain("已完成");
+    expect(store.listFacts()).toHaveLength(0);
+  },
+);
+
+it("does not report stopping a simulation that already succeeded", async () => {
+  const app = await screen();
+  await chooseCommand(app, "demo");
+  await app.tick(6000);
+  await chooseCommand(app, "cancel");
+  expect(app.lastFrame()).toContain("当前没有进行中的模拟");
+  expect(app.lastFrame()).not.toContain("已停止模拟");
+});
+
+it("keeps the long-text viewport local to the pointer and restores it after resize", async () => {
+  const app = await screen();
+  await app.resize(80, 24);
+  await app.key(
+    paste(
+      Array.from({ length: 158 }, (_, i) => `JD${String(i + 1).padStart(3, "0")} 中👩‍💻`).join("\n"),
+    ),
+  );
+  expect(app.lastFrame()).toContain("#1 +158 lines");
+  await app.key("\u000f");
+  expect(app.lastFrame()).toContain("JD158");
+  const before = app.lastFrame();
+  await app.mouse({ kind: "click", x: 0, y: 19 });
+  expect(app.lastFrame()).toBe(before);
+  await app.mouse({ kind: "wheel", x: 4, y: 21, direction: -1 });
+  expect(app.lastFrame()).toBe(before);
+  await app.mouse({ kind: "wheel", x: 3, y: 4, direction: -1 });
+  const scrolled = app.lastFrame();
+  expect(scrolled).not.toBe(before);
+  await app.resize(18, 9);
+  expect(app.lastFrame()).toContain("请放大");
+  await app.resize(80, 24);
+  expect(app.lastFrame()).toBe(scrolled);
+  await app.key("\u001b");
+  await app.key("\u000f");
+  expect(app.lastFrame()).toBe(scrolled);
+  await app.key("（核对）");
+  await app.key("\u0013");
+  await chooseCommand(app, "demo-send");
+  expect(app.lastFrame()).toContain("JD158 中👩‍💻（核对）");
+  expect(app.lastFrame()).not.toContain("Pasted text");
+});
+
+describe("Windows Terminal acceptance feedback", () => {
+  it("selects all Unicode input, copies it without exiting, then replaces the selection", async () => {
+    const write = vi.fn(async () => {});
+    const app = await screen({ read: async () => "", write });
+    await app.key("中文👩‍💻 alpha beta");
+    await app.key("\u0001");
+    await app.key("\u0003");
+    expect(write).toHaveBeenCalledWith("中文👩‍💻 alpha beta");
+    expect(app.lastFrame()).toContain("已复制选中文本");
+    await app.key("替换");
+    expect(app.lastFrame()).toContain("替换");
+    expect(app.lastFrame()).not.toContain("alpha");
+  });
+  it("drags a selection by whole glyphs in chat and replaces only that selection", async () => {
+    const app = await screen();
+    await app.key("中👩‍💻文abc");
+    await app.mouse({ kind: "click", x: 4, y: 21 });
+    await app.mouse({ kind: "drag", x: 8, y: 21 });
+    await app.mouse({ kind: "up", x: 8, y: 21 });
+    await app.key("替");
+    expect(app.lastFrame()).toContain("替文abc");
+    expect(app.lastFrame()).not.toContain("👩‍💻");
+  });
+  it("right-click pastes into the active input without interpreting embedded commands", async () => {
+    const read = vi.fn(async () => "一\n二\n三\n四\n五\n/quit\u0003");
+    const app = await screen({ read, write: async () => {} });
+    expect(read).not.toHaveBeenCalled();
+    await app.mouse({ kind: "right-click", x: 6, y: 21 });
+    expect(read).toHaveBeenCalledOnce();
+    expect(app.lastFrame()).toContain("#1 +6 lines");
+    await app.key("\u000f");
+    expect(app.lastFrame()).toContain("/quit");
+    expect(store.listFacts()).toHaveLength(0);
+  });
+  it("ignores clipboard shortcut key releases", async () => {
+    const read = vi.fn(async () => "只粘贴一次");
+    const app = await screen({ read, write: async () => {} });
+    await app.key("\u001b[118;5:1u");
+    await app.key("\u001b[118;5:3u");
+    expect(read).toHaveBeenCalledOnce();
+    expect(app.lastFrame()).toContain("只粘贴一次");
+    expect(app.lastFrame()).not.toContain("只粘贴一次只粘贴一次");
+  });
+  it("does not paste a delayed clipboard result after navigation changes the target", async () => {
+    let resolve: (text: string) => void = () => {};
+    const app = await screen({
+      read: () =>
+        new Promise<string>((done) => {
+          resolve = done;
+        }),
+      write: async () => {},
+    });
+    await app.mouse({ kind: "right-click", x: 6, y: 21 });
+    await app.key("\t");
+    await act(async () => {
+      resolve("不能进入新页面");
+      await vi.advanceTimersByTimeAsync(30);
+    });
+    expect(app.lastFrame()).toContain("请重新粘贴");
+    expect(app.lastFrame()).not.toContain("不能进入新页面");
+  });
+  it("reports unavailable clipboard access and preserves the draft", async () => {
+    const app = await screen({
+      read: async () => {
+        throw new Error("unavailable");
+      },
+      write: async () => {},
+    });
+    await app.key("保留内容");
+    await app.mouse({ kind: "right-click", x: 6, y: 21 });
+    expect(app.lastFrame()).toContain("读取剪贴板失败");
+    expect(app.lastFrame()).toContain("保留内容");
+  });
+  it.each([
+    [80, 24],
+    [24, 12],
+  ])("Tab cycles every navigation page at %ix%i while preserving drafts", async (columns, rows) => {
+    const app = await screen();
+    await app.resize(columns, rows);
+    await app.key("导航草稿");
+    for (const text of ["新增基本信息", "岗位功能待 P2", "简历功能待 P2", "显示设置", "通用对话"]) {
+      await app.key("\t");
+      expect(app.lastFrame()).toContain(text);
+      expect(app.lastFrame()).toContain("导航草稿");
+    }
+    await app.key("\u001b[Z");
+    expect(app.lastFrame()).toContain("显示设置");
+    await app.key("\u001b[D");
+    expect(app.lastFrame()).toContain("简历功能待 P2");
+    await app.key("\u001b[C");
+    expect(app.lastFrame()).toContain("显示设置");
+  });
+  it("uses Tab to leave a form without discarding it and supports full selection in fields", async () => {
+    const app = await screen();
+    await chooseCommand(app, "skill");
+    await app.key("原名称");
+    await app.key("\u0001");
+    await app.key("新名称");
+    await app.key("\t");
+    expect(app.lastFrame()).toContain("岗位功能待 P2");
+    await chooseCommand(app, "skill");
+    expect(app.lastFrame()).toContain("新名称");
+    expect(app.lastFrame()).not.toContain("原名称");
+    await app.key("\r");
+    await app.key("foo bar");
+    await app.key("\u001b[127;5u");
+    await app.key("baz");
+    await app.key("\u0013");
+    expect(store.listFacts()[0]?.content).toMatchObject({
+      name: "新名称",
+      selfAssessment: "foo baz",
+    });
+  });
+  it("copies the full selected folded content and keeps selection scoped to the current discussion", async () => {
+    const write = vi.fn(async () => {});
+    const app = await screen({ read: async () => "", write });
+    const text = Array.from({ length: 158 }, (_, i) => `JD${i}`).join("\n");
+    await app.key(paste(text));
+    await app.key("\u0001");
+    await app.key("\u0003");
+    expect(write).toHaveBeenLastCalledWith(text);
+    await chooseCommand(app, "demo-panel");
+    await app.key("\u001b[C");
+    await app.key("\u001b[C");
+    await app.key("面板文字");
+    await app.key("\u0001");
+    await app.key("\u0003");
+    expect(write).toHaveBeenLastCalledWith("面板文字");
+    await app.key("面板替换");
+    expect(app.lastFrame()).toContain("面板替换");
+    expect(app.lastFrame()).not.toContain("面板文字");
+  });
 });

@@ -27,7 +27,17 @@ export function EditorView({
   const view = editorView(value, columns, rows, viewportTop);
   return (
     <Box height={rows} flexDirection="column" aria-role="textbox" aria-label="多行输入">
-      <Text>{view.lines.join("\n") || " "}</Text>
+      {view.selection.map((line, row) => (
+        <Text key={row}>
+          {line.length
+            ? line.map((part, index) => (
+                <Text key={index} inverse={part.selected}>
+                  {part.text}
+                </Text>
+              ))
+            : " "}
+        </Text>
+      ))}
       {active && view.cursorVisible && <Cursor x={left + view.cursor.x} y={top + view.cursor.y} />}
     </Box>
   );

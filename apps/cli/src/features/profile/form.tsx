@@ -1,5 +1,5 @@
 import stringWidth from "string-width";
-import { useEffect, useEffectEvent, useImperativeHandle, type Ref } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, useRef, type Ref } from "react";
 import { Box, Text } from "ink";
 import { ProfileContentSchema, type ConfirmedFact, type ProfileContent } from "./contracts.ts";
 import { contentFromFields, describeContent, formFields, labels, personalFields } from "./forms.ts";
@@ -10,12 +10,13 @@ import {
   insertText,
   layoutText,
   type Editor,
+  selectedText,
 } from "../../terminal/editor.ts";
 import { EditorView } from "../../terminal/editor-view.tsx";
-import { useTerminalInput } from "../../terminal/input.tsx";
+import { useTerminalInput, usePointer } from "../../terminal/input.tsx";
 import { moveLogicalLine } from "../../terminal/navigation.ts";
 import { clamp, contains, fit, linkPositions, type Rect } from "../../terminal/layout.ts";
-import { Links } from "../../terminal/surface.tsx";
+import { Links, useColors } from "../../terminal/surface.tsx";
 import type { MouseEvent } from "../../terminal/mouse.ts";
 import { cursorAt } from "../../terminal/message.ts";
 
@@ -72,6 +73,8 @@ export function ProfileForm({
   onClose,
   onCommands,
   onOutsideMouse,
+  errorColor,
+  onNavigate,
   active = true,
 }: {
   ref?: Ref<ProfileFormHandle>;
@@ -86,8 +89,13 @@ export function ProfileForm({
   onCommands: () => void;
   onOutsideMouse: (event: MouseEvent) => void;
   active?: boolean;
+  errorColor?: string | undefined;
+  onNavigate: (direction: -1 | 1) => void;
 }) {
   const fields = formFields[type];
+  const colors = useColors();
+  const pointer = usePointer();
+  const dragging = useRef(false);
   const field = fields[draft.index];
   const value = (field && draft.values[field]) || editor();
   const auxiliaryRows = rect.height >= 5 ? 2 : 0;
@@ -204,6 +212,10 @@ export function ProfileForm({
   }
   useTerminalInput(
     (input, key) => {
+      if (key.tab) {
+        onNavigate(key.shift ? -1 : 1);
+        return;
+      }
       if (key.escape) {
         if (draft.conflictOpen) update({ conflictOpen: false });
         else if (draft.expanded) update({ expanded: false });
@@ -227,11 +239,7 @@ export function ProfileForm({
         update({ conflictOpen: conflict, expanded: !conflict && !draft.expanded, top: 0 });
         return;
       }
-      if (key.tab) {
-        focus((draft.index + (key.shift ? fields.length + 1 : 1)) % (fields.length + 2));
-        return;
-      }
-      if (key.upArrow || key.downArrow) {
+      if ((key.upArrow || key.downArrow) && !key.shift && !key.ctrl) {
         const direction = key.upArrow ? -1 : 1;
         const result =
           field && field !== "field"
@@ -273,9 +281,37 @@ export function ProfileForm({
     },
     active,
     onMouse,
+    () => (field && !draft.conflictOpen ? selectedText(value) : ""),
   );
   useImperativeHandle(ref, () => ({ onMouse }));
   function onMouse(event: MouseEvent) {
+    if (event.kind === "up") {
+      dragging.current = false;
+      return;
+    }
+    if (event.kind === "drag") {
+      if (dragging.current) {
+        const view = editorView(
+          value,
+          editorRect.width,
+          editorRect.height,
+          draft.editorTop ?? undefined,
+        );
+        edit({
+          ...value,
+          anchor: value.anchor ?? value.cursor,
+          cursor: cursorAt(
+            value,
+            editorRect.width,
+            event.x - editorRect.x,
+            event.y - editorRect.y + view.top,
+          ),
+        });
+      }
+      return;
+    }
+    if (event.kind === "move" || event.kind === "right-click") return;
+    if (event.kind === "click") dragging.current = false;
     if (!contains(rect, event.x, event.y)) {
       onOutsideMouse(event);
       return;
@@ -323,14 +359,17 @@ export function ProfileForm({
           editorRect.height,
           draft.editorTop ?? undefined,
         );
+        const cursor = cursorAt(
+          value,
+          editorRect.width,
+          event.x - editorRect.x,
+          event.y - editorRect.y + view.top,
+        );
+        dragging.current = true;
         edit({
           ...value,
-          cursor: cursorAt(
-            value,
-            editorRect.width,
-            event.x - editorRect.x,
-            event.y - editorRect.y + view.top,
-          ),
+          cursor,
+          anchor: cursor,
         });
         return;
       }
@@ -364,9 +403,9 @@ export function ProfileForm({
               .join("\n")}
           </Text>
         </Box>
-        <Text>返回编辑（Esc / 点击）</Text>
-        <Text>请核对最新内容后重新打开编辑</Text>
-        <Text>草稿已保留</Text>
+        <Links links={[{ id: "back", label: "返回编辑（Esc / 点击）" }]} rect={actionRect} />
+        <Text {...(colors.muted ? { color: colors.muted } : {})}>请核对最新内容后重新打开编辑</Text>
+        <Text {...(colors.muted ? { color: colors.muted } : {})}>草稿已保留</Text>
       </Box>
     );
   }
@@ -379,7 +418,7 @@ export function ProfileForm({
             if (i !== editorStart) return null;
             return (
               <Box key={`editor-${field}`} height={editorRows}>
-                <Text>
+                <Text {...(colors.cyan ? { color: colors.cyan } : {})}>
                   {narrow || draft.expanded
                     ? "  "
                     : padCells(`› ${labels[field ?? ""]?.replace(/（.*）/, "") ?? ""}`, labelWidth)}
@@ -397,7 +436,17 @@ export function ProfileForm({
             );
           }
           return (
-            <Text key={i} wrap="truncate">
+            <Text
+              key={i}
+              wrap="truncate"
+              {...(row && colors.cyan ? { color: colors.cyan } : {})}
+              {...(row &&
+              pointer &&
+              contains({ ...rect, y: rect.y + i, height: 1 }, pointer.x, pointer.y) &&
+              colors.hover
+                ? { backgroundColor: colors.hover }
+                : {})}
+            >
               {fit(row?.text ?? " ", rect.width)}
             </Text>
           );
@@ -412,7 +461,12 @@ export function ProfileForm({
       />
       {auxiliaryRows > 0 && (
         <>
-          <Text wrap="truncate" {...(draft.error ? { color: "red" } : {})}>
+          <Text
+            wrap="truncate"
+            {...((draft.error ? errorColor : colors.muted)
+              ? { color: draft.error ? errorColor! : colors.muted! }
+              : {})}
+          >
             {fit(
               draft.error ||
                 (conflict
@@ -421,7 +475,7 @@ export function ProfileForm({
               rect.width,
             )}
           </Text>
-          <Text wrap="truncate">
+          <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
             {fit(
               draft.expanded ? "Esc 收起 · Ctrl+S 保存" : "Ctrl+O 展开 · Ctrl+S 保存 · Esc 暂离",
               rect.width,

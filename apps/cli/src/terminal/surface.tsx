@@ -1,5 +1,7 @@
 import { Box, Text } from "ink";
-import { fit, linkPositions, type Link, type Rect } from "./layout.ts";
+import { createContext, use } from "react";
+import { usePointer } from "./input.tsx";
+import { contains, fit, linkPositions, type Link, type Rect } from "./layout.ts";
 
 export type Theme = "auto" | "dark" | "light" | "none";
 export function palette(theme: Theme) {
@@ -10,8 +12,13 @@ export function palette(theme: Theme) {
   return {
     blue: color ? (trueColor ? (light ? "#146A9C" : "#4DABF7") : "blue") : undefined,
     cyan: color ? (trueColor ? (light ? "#007B7A" : "#00BEBD") : "cyan") : undefined,
+    error: color ? (trueColor ? (light ? "#B42318" : "#FF8787") : "red") : undefined,
+    muted: color ? (trueColor ? (light ? "#526579" : "#A7B5C8") : "gray") : undefined,
+    hover: color ? (trueColor ? (light ? "#DBEDF5" : "#183B50") : "blue") : undefined,
   };
 }
+export const SurfaceTheme = createContext<ReturnType<typeof palette> | null>(null);
+export const useColors = () => use(SurfaceTheme) ?? palette("auto");
 export type Line = { text: string; action?: string; selected?: boolean };
 export function Lines({
   lines,
@@ -22,12 +29,31 @@ export function Lines({
   rect: Rect;
   top?: number;
 }) {
+  const colors = useColors();
+  const pointer = usePointer();
   return (
     <Box width={rect.width} height={rect.height} flexDirection="column" overflow="hidden">
       {Array.from({ length: rect.height }, (_, row) => {
         const line = lines[top + row];
+        const hover = Boolean(
+          line?.action &&
+          pointer &&
+          contains({ ...rect, y: rect.y + row, height: 1 }, pointer.x, pointer.y),
+        );
         return (
-          <Text key={row} bold={Boolean(line?.selected)} wrap="truncate">
+          <Text
+            key={row}
+            bold={Boolean(line?.selected || hover)}
+            underline={Boolean(line?.action)}
+            inverse={Boolean((hover || line?.selected) && !colors.hover)}
+            {...((line?.action ? colors.cyan : colors.muted)
+              ? { color: line?.action ? colors.cyan! : colors.muted! }
+              : {})}
+            {...((hover || line?.selected) && colors.hover
+              ? { backgroundColor: colors.hover }
+              : {})}
+            wrap="truncate"
+          >
             {fit(
               line ? `${line.selected ? "› " : line.action ? "  " : ""}${line.text}` : " ",
               rect.width,
@@ -49,19 +75,29 @@ export function Links({
   selected?: string;
   color?: string | undefined;
 }) {
+  const colors = useColors();
+  const pointer = usePointer();
   return (
     <Box width={rect.width} height={1}>
-      {linkPositions(links, rect).map((link, i) => (
-        <Box key={link.id} width={link.rect.width} marginLeft={i ? 2 : 0}>
-          <Text
-            bold={selected === link.id}
-            inverse={selected === link.id}
-            {...(color ? { color } : {})}
-          >
-            {fit(link.label, link.rect.width)}
-          </Text>
-        </Box>
-      ))}
+      {linkPositions(links, rect).map((link, i) => {
+        const hover = Boolean(pointer && contains(link.rect, pointer.x, pointer.y));
+        const tint = color ?? colors.cyan;
+        return (
+          <Box key={link.id} width={link.rect.width} marginLeft={i ? 2 : 0}>
+            <Text
+              bold={selected === link.id || hover}
+              underline
+              inverse={selected === link.id || (hover && !colors.hover)}
+              {...(tint ? { color: tint } : {})}
+              {...(hover && colors.hover && selected !== link.id
+                ? { backgroundColor: colors.hover }
+                : {})}
+            >
+              {fit(link.label, link.rect.width)}
+            </Text>
+          </Box>
+        );
+      })}
     </Box>
   );
 }

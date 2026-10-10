@@ -1,9 +1,16 @@
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { Box, Text } from "ink";
 import { EditorView } from "../../terminal/editor-view.tsx";
-import { editKey, editorView, insertText, layoutText, plainText } from "../../terminal/editor.ts";
+import {
+  editKey,
+  editorView,
+  insertText,
+  layoutText,
+  plainText,
+  selectedText,
+} from "../../terminal/editor.ts";
 import { cursorAt } from "../../terminal/message.ts";
-import { useTerminalInput } from "../../terminal/input.tsx";
+import { useTerminalInput, useClipboardFeedback } from "../../terminal/input.tsx";
 import {
   clamp,
   contains,
@@ -12,7 +19,7 @@ import {
   type Rect,
   type Link,
 } from "../../terminal/layout.ts";
-import { Lines, Links, type Line } from "../../terminal/surface.tsx";
+import { Lines, Links, useColors, type Line } from "../../terminal/surface.tsx";
 import {
   answerQuestion,
   updateProgress,
@@ -31,6 +38,8 @@ export function InteractionPanel({
   onDiscuss,
   onConfirm,
   onAbandon,
+  errorColor,
+  onNavigate,
 }: {
   state: Interaction;
   rect: Rect;
@@ -39,7 +48,12 @@ export function InteractionPanel({
   onDiscuss: (id: string) => void;
   onConfirm: (revision: number) => void;
   onAbandon: () => void;
+  errorColor?: string | undefined;
+  onNavigate: (direction: -1 | 1) => void;
 }) {
+  const dragging = useRef(false);
+  const colors = useColors();
+  const clipboardFeedback = useClipboardFeedback();
   const question = state.plan.questions[state.index];
   const progress = question ? state.progress[question.id] : undefined;
   const summary = interactionSummary(state);
@@ -288,6 +302,10 @@ export function InteractionPanel({
   }
   useTerminalInput(
     (text, key) => {
+      if (key.tab) {
+        onNavigate(key.shift ? -1 : 1);
+        return;
+      }
       if (key.escape) {
         if (state.abandoning) activate("abandon-back");
         else if (sourceOpen) activate("source-back");
@@ -296,17 +314,13 @@ export function InteractionPanel({
         return;
       }
       if (state.abandoning || readonly) {
-        if (key.tab || key.leftArrow || key.rightArrow)
+        if (key.leftArrow || key.rightArrow)
           onChange({ ...state, summaryControl: (state.summaryControl + 1) % actions.length });
         else if (key.return) activate(actions[clamp(state.summaryControl, actions.length - 1)]?.id);
         else if (key.upArrow || key.downArrow) scroll(top + (key.upArrow ? -1 : 1));
         return;
       }
       if (editing && progress) {
-        if (key.tab) {
-          patch({ control: ((control + (key.shift ? 3 : 1) + 1) % 4) - 1 });
-          return;
-        }
         if (control >= 0) {
           if (key.return) activate(actions[control]?.id);
           else if (key.leftArrow || key.rightArrow)
@@ -336,7 +350,7 @@ export function InteractionPanel({
         if (key.upArrow || key.downArrow) scroll(top + (key.upArrow ? -1 : 1));
         return;
       }
-      if (key.tab || key.upArrow || key.downArrow) {
+      if (key.upArrow || key.downArrow) {
         const total = controls.length + actions.length + (!question ? 1 : 0);
         const next = (control + (key.upArrow || key.shift ? total - 1 : 1)) % total;
         if (question) patch({ control: next });
@@ -356,6 +370,35 @@ export function InteractionPanel({
     },
     true,
     (event) => {
+      if (event.kind === "up") {
+        dragging.current = false;
+        return;
+      }
+      if (event.kind === "move" || event.kind === "right-click") return;
+      if (event.kind === "drag") {
+        if (dragging.current && editing && progress) {
+          const view = editorView(
+            progress.editor,
+            body.width,
+            body.height - 1,
+            progress.editorTop ?? undefined,
+          );
+          patch({
+            editor: {
+              ...progress.editor,
+              anchor: progress.editor.anchor ?? progress.editor.cursor,
+              cursor: cursorAt(
+                progress.editor,
+                body.width,
+                event.x - body.x,
+                event.y - body.y - 1 + view.top,
+              ),
+            },
+          });
+        }
+        return;
+      }
+      if (event.kind === "click") dragging.current = false;
       if (!contains(rect, event.x, event.y)) return;
       if (event.kind === "wheel") {
         if (contains(body, event.x, event.y)) {
@@ -396,25 +439,29 @@ export function InteractionPanel({
           const layout = layoutText(progress.editor.text, width - 1);
           const cursor = layout.positions[progress.editor.cursor] ?? { x: 0, y: 0 };
           const editorTop = progress.editorTop ?? Math.max(0, cursor.y - height + 1);
+          const selectedCursor = cursorAt(
+            progress.editor,
+            width,
+            event.x - body.x,
+            event.y - body.y - 1 + editorTop,
+          );
+          dragging.current = true;
           patch({
             control: -1,
             editor: {
               ...progress.editor,
-              cursor: cursorAt(
-                progress.editor,
-                width,
-                event.x - body.x,
-                event.y - body.y - 1 + editorTop,
-              ),
+              cursor: selectedCursor,
+              anchor: selectedCursor,
             },
           });
         } else activate(lines[top + event.y - body.y]?.action);
       }
     },
+    () => (editing && progress ? selectedText(progress.editor) : ""),
   );
   return (
     <Box width={rect.width} height={rect.height} flexDirection="column">
-      <Text wrap="truncate">
+      <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
         {fit(
           `本地测试面板 v${state.plan.revision} · ${state.status === "completed" ? "已完成（未写业务数据）" : state.status === "abandoned" ? "已放弃" : "选择尚未提交"}`,
           rect.width,
@@ -423,7 +470,9 @@ export function InteractionPanel({
       <Links links={nav} rect={navRect} selected={question ? `visit:${state.index}` : "summary"} />
       {editing && progress && !state.abandoning ? (
         <Box height={body.height} flexDirection="column">
-          <Text wrap="truncate">{fit(`${question?.title} · 记录本题`, body.width)}</Text>
+          <Text wrap="truncate" {...(colors.blue ? { color: colors.blue } : {})}>
+            {fit(`${question?.title} · 记录本题`, body.width)}
+          </Text>
           <EditorView
             value={progress.editor}
             columns={body.width}
@@ -455,18 +504,30 @@ export function InteractionPanel({
               : (actions[control - controls.length]?.id ?? "")
         }
       />
-      <Text wrap="truncate">
-        {fit(
-          !question && !readonly
-            ? "放弃本次计划（独立操作）"
-            : editing
-              ? "Enter 记录 · Ctrl+J 换行 · Esc 返回"
-              : "←→ 切题 · Tab 控件 · Enter 确定",
-          rect.width,
-        )}
-      </Text>
-      <Text wrap="truncate" {...(state.error ? { color: "red" } : {})}>
-        {fit(state.error || "Esc 暂离保留进度 · 本地模拟不写资料", rect.width)}
+      {!question && !readonly ? (
+        <Links
+          links={[{ id: "abandon", label: "放弃本次计划（独立操作）" }]}
+          rect={secondaryRect}
+        />
+      ) : (
+        <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
+          {fit(
+            !question && !readonly
+              ? "放弃本次计划（独立操作）"
+              : editing
+                ? "Enter 记录 · Ctrl+J 换行 · Esc 返回"
+                : "←→ 切题 · ↑↓ 控件 · Tab 切页",
+            rect.width,
+          )}
+        </Text>
+      )}
+      <Text
+        wrap="truncate"
+        {...((state.error ? errorColor : colors.muted)
+          ? { color: state.error ? errorColor! : colors.muted! }
+          : {})}
+      >
+        {fit(clipboardFeedback || state.error || "Esc 暂离保留进度 · 本地模拟不写资料", rect.width)}
       </Text>
     </Box>
   );

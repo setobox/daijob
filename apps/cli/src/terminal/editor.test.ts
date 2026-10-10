@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { Key } from "ink";
 import stringWidth from "string-width";
-import { editor, editKey, editorView, insertText, layoutText } from "./editor.ts";
+import { editor, editKey, editorView, insertText, layoutText, selectedText } from "./editor.ts";
 
 const key = (parts: Partial<Key>): Key => ({
   upArrow: false,
@@ -27,6 +27,18 @@ const key = (parts: Partial<Key>): Key => ({
   ...parts,
 });
 describe("multiline Unicode editing", () => {
+  it("selects complete graphemes, replaces the selection and deletes words", () => {
+    const all = editKey(editor("中文👩‍💻é\nalpha beta"), "a", key({ ctrl: true }));
+    expect(selectedText(all)).toBe(all.text);
+    expect(insertText(all, "新")).toEqual(editor("新"));
+    expect(editKey(all, "", key({ backspace: true }))).toEqual(editor());
+    const one = editKey(editor("中👩‍💻"), "", key({ leftArrow: true, shift: true }));
+    expect(selectedText(one)).toBe("👩‍💻");
+    expect(editKey(editor("alpha beta  "), "", key({ backspace: true, ctrl: true })).text).toBe(
+      "alpha ",
+    );
+    expect(editKey(editor("工程师 求职"), "w", key({ ctrl: true })).text).toBe("工程师 ");
+  });
   it("keeps Home and vertical movement valid around an initial empty line", () => {
     expect(editKey({ text: "\nabc", cursor: 0 }, "", key({ home: true })).cursor).toBe(0);
     expect(editKey({ text: "\nabc", cursor: 2 }, "", key({ upArrow: true })).cursor).toBe(0);
