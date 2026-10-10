@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="200" viewBox="0 0 960 200" role="img" aria-labelledby="title desc">
+  <title id="title">DAIJOB</title>
+  <desc id="desc">履历复杂维护多份简历太麻烦？大丈夫～（だいじょうぶ）</desc>
+  <g fill="#30333b" font-family="'Segoe UI', 'Microsoft YaHei', 'Yu Gothic', sans-serif" font-weight="600">
+    <text x="166" y="84" font-size="34">履历复杂维护多份简历太麻烦？</text>
+    <text x="658" y="84" font-size="34">大丈夫～</text>
+    <text x="709" y="46" text-anchor="middle" font-size="16" letter-spacing="1">だい<tspan fill="#326da8">じょうぶ</tspan></text>
+    <text x="480" y="157" text-anchor="middle" font-family="'Segoe Print', 'Comic Sans MS', cursive" font-size="46" letter-spacing="1">D<tspan fill="#a63878">AI</tspan><tspan fill="#326da8">JOB</tspan></text>
+  </g>
+</svg>

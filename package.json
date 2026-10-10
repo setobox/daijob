@@ -4,12 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "ready": "vp check && vp run -r test && vp run -r build",
+    "dev": "node tools/dev.mjs",
+    "start": "node apps/server/dist/index.mjs",
+    "build": "vp run -r build",
+    "test": "vp run -r test",
+    "test:e2e": "playwright test",
+    "typecheck": "vp run -r typecheck",
+    "ready": "vp check && vp run -r typecheck && vp run -r test && vp run -r build",
     "prepare": "vp config",
-    "daijob": "daijob"
+    "pdf:setup": "playwright install chromium"
   },
   "devDependencies": {
-    "@daijob/cli": "workspace:*",
+    "@playwright/test": "^1.58.0",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
