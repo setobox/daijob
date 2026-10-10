@@ -184,6 +184,29 @@ export class ProfileStore {
         } else if (part.source && !this.getSource(part.source.id, part.source.revision))
           throw new Error("消息来源引用无效");
       }
+    for (const part of session.extractionIntent?.content ?? []) {
+      if (part.kind === "image" && !this.getAsset(part.asset.id, part.asset.revision))
+        throw new Error("用途附件引用无效");
+      if (
+        part.kind === "text" &&
+        part.source &&
+        !this.getSource(part.source.id, part.source.revision)
+      )
+        throw new Error("用途文本引用无效");
+    }
+    for (const batch of session.extractions) {
+      for (const source of batch.sources) {
+        const stored = this.getSource(source.id, source.revision);
+        if (!stored || JSON.stringify(stored) !== JSON.stringify(source))
+          throw new Error("识别来源引用无效");
+      }
+      for (const candidate of batch.candidates)
+        for (const citation of candidate.sources) {
+          const source = this.getSource(citation.source.id, citation.source.revision);
+          if (!source || resolveCitation(citation, source) === null)
+            throw new Error("提取候选引用无效");
+        }
+    }
   }
 
   prepareImage(path: string): Asset {
@@ -294,6 +317,25 @@ export class ProfileStore {
       if (source.revision !== (previous?.revision ?? 0) + 1) throw new Error("来源修订冲突");
       this.insert("source_revisions", source);
       return source;
+    });
+  }
+  /** Recognized text is evidence, never a confirmed personal fact. */
+  saveExtractionSources(input: Source[]): void {
+    const sources = input.map((source) => SourceSchema.parse(source));
+    if (new Set(sources.map((source) => source.id)).size !== sources.length)
+      throw new Error("识别来源重复");
+    this.transaction(() => {
+      for (const source of sources) {
+        this.validateSource(source);
+        const previous = this.getSource(source.id);
+        if (previous) {
+          if (JSON.stringify(previous) !== JSON.stringify(source))
+            throw new Error("识别来源修订冲突");
+        } else {
+          if (source.revision !== 1) throw new Error("识别来源初始修订无效");
+          this.insert("source_revisions", source);
+        }
+      }
     });
   }
 

@@ -12,6 +12,7 @@ import { restoreTask } from "../tasks/lifecycle.ts";
 import { graphemes } from "../../terminal/editor.ts";
 import { MessageContentSchema } from "../sources/assets.ts";
 import { ExecutionMetadataSchema } from "../tasks/execution.ts";
+import { ExtractionIntentSchema, ExtractionBatchSchema } from "../sources/extraction.ts";
 
 const EditorSchema = z
   .strictObject({
@@ -120,6 +121,8 @@ export const SessionSchema = z
     interaction: InteractionSchema.nullable(),
     history: HistorySchema,
     discussionHistories: z.record(IdSchema, HistorySchema),
+    extractionIntent: ExtractionIntentSchema.nullable().default(null),
+    extractions: z.array(ExtractionBatchSchema).default([]),
   })
   .superRefine((session, ctx) => {
     if (
@@ -144,6 +147,8 @@ export function newSession(): Session {
     interaction: null,
     history: [],
     discussionHistories: {},
+    extractionIntent: null,
+    extractions: [],
   };
 }
 export function restoreSession(session: Session): Session {

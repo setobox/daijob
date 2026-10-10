@@ -18,6 +18,29 @@ const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S8AAAAASUVORK5CYII=",
   "base64",
 );
+it("rolls back recognized source batches on an invalid asset without writing facts", () => {
+  const { store } = fixture();
+  const valid = SourceSchema.parse({
+    id: "new-source",
+    revision: 1,
+    kind: "source",
+    origin: { kind: "paste" },
+    text: "熟悉 Vue",
+  });
+  const invalid = SourceSchema.parse({
+    id: "bad-source",
+    revision: 1,
+    kind: "source",
+    origin: { kind: "image-transcription", asset: { id: "missing", revision: 1 } },
+    text: "文字",
+  });
+  expect(() => store.saveExtractionSources([valid, invalid])).toThrow("图片来源无效");
+  expect(store.getSource(valid.id)).toBeUndefined();
+  expect(store.listFacts()).toEqual([]);
+  store.saveExtractionSources([valid]);
+  store.saveExtractionSources([valid]);
+  expect(store.getSource(valid.id)).toEqual(valid);
+});
 const paths: string[] = [];
 const stores: ProfileStore[] = [];
 function fixture() {

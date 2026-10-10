@@ -8,6 +8,7 @@ import {
 } from "../../domain/revisions.ts";
 import { ConfirmedFactSchema } from "../profile/contracts.ts";
 import { MessageContentSchema } from "../sources/assets.ts";
+import { ExtractionIntentSchema } from "../sources/extraction.ts";
 import { ProviderConfigSchema, contextFacts } from "../providers/settings.ts";
 import {
   ProviderFailure,
@@ -49,6 +50,7 @@ export const ExecutionMetadataSchema = z.strictObject({
   ]),
   output: z.string(),
   result: ProviderResultSchema.optional(),
+  extractionIntent: ExtractionIntentSchema.optional(),
 });
 export type ExecutionMetadata = z.infer<typeof ExecutionMetadataSchema>;
 export type Execution = {

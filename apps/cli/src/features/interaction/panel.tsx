@@ -64,6 +64,8 @@ export function InteractionPanel({
   const editing = Boolean(progress?.editing && state.status === "pending");
   const sourceOpen = Boolean(progress?.sourceOpen);
   const readonly = state.status !== "pending";
+  const demo = state.plan.id === "local-panel-demo";
+  const purpose = state.plan.id.startsWith("image-purpose/");
   const controls: Link[] = [];
   const lines: Line[] = [];
   const add = (text: string, action?: string) => {
@@ -163,7 +165,10 @@ export function InteractionPanel({
         ? [{ id: "source-back", label: "返回原题" }]
         : !question
           ? [
-              { id: "confirm", label: "确认模拟" },
+              {
+                id: "confirm",
+                label: purpose ? "确认用途并识别" : demo ? "确认模拟" : "保存审阅进度",
+              },
               { id: "previous", label: "返回修改" },
             ]
           : editing
@@ -463,7 +468,7 @@ export function InteractionPanel({
     <Box width={rect.width} height={rect.height} flexDirection="column">
       <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
         {fit(
-          `本地测试面板 v${state.plan.revision} · ${state.status === "completed" ? "已完成（未写业务数据）" : state.status === "abandoned" ? "已放弃" : "选择尚未提交"}`,
+          `${purpose ? "图片用途" : demo ? "本地测试面板" : "资料修改计划"} v${state.plan.revision} · ${state.status === "completed" ? "已完成（未写业务数据）" : state.status === "abandoned" ? "已放弃" : "选择尚未提交"}`,
           rect.width,
         )}
       </Text>
@@ -527,7 +532,12 @@ export function InteractionPanel({
           ? { color: state.error ? errorColor! : colors.muted! }
           : {})}
       >
-        {fit(clipboardFeedback || state.error || "Esc 暂离保留进度 · 本地模拟不写资料", rect.width)}
+        {fit(
+          clipboardFeedback ||
+            state.error ||
+            (demo ? "Esc 暂离保留进度 · 本地模拟不写资料" : "Esc 暂离保留进度 · 选择不写入事实"),
+          rect.width,
+        )}
       </Text>
     </Box>
   );

@@ -128,6 +128,117 @@ async function screen(
   };
 }
 const paste = (text: string) => `\u001b[200~${text}\u001b[201~`;
+it.each([
+  [80, 24],
+  [24, 12],
+])(
+  "asks before image recognition and saves traceable unconfirmed candidates at %ix%i",
+  async (columns, rows) => {
+    store.saveProvider({
+      type: "openai-compatible",
+      endpoint: "https://example.test/v1",
+      model: "test",
+      credential: { kind: "none" },
+      sendingScope: "conversation",
+      capabilities: {
+        streaming: "supported",
+        structuredOutput: "supported",
+        cancellation: "supported",
+        imageInput: "supported",
+      },
+    });
+    const path = join(directory, "image.png");
+    writeFileSync(
+      path,
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S8AAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+    let calls = 0;
+    const stream: ProviderStream = async function* (request) {
+      calls++;
+      const refs = JSON.parse(
+        request.instruction!.split("图片→识别文本引用：")[1]!.split("\n")[0]!,
+      ) as { asset: { id: string; revision: number }; source: { id: string; revision: number } }[];
+      const ref = refs[0]!;
+      yield {
+        type: "result",
+        result: {
+          kind: "extraction",
+          text: "已提取，候选待审阅",
+          transcriptions: [{ asset: ref.asset, text: "熟悉 Vue" }],
+          candidates: [
+            {
+              id: "vue",
+              content: { type: "skill", name: "Vue", selfAssessment: "熟悉" },
+              reason: "图片自述",
+              support: "supported",
+              sources: [{ source: ref.source, start: 0, end: 6, quote: "熟悉 Vue" }],
+            },
+          ],
+          questions: [],
+        },
+      };
+    };
+    const id = store.openGeneralSession().id;
+    const app = await screen(undefined, undefined, stream);
+    await app.resize(columns, rows);
+    await app.key(paste(`"${path}"`));
+    await app.key("\r");
+    expect(calls).toBe(0);
+    expect(app.lastFrame()).toContain("图片用途");
+    captureFrame(app, "purpose-gated", columns, rows);
+    await app.key("\r");
+    await app.key("\u001b[B".repeat(2));
+    await app.key("\r");
+    expect(calls).toBe(1);
+    expect(store.listFacts()).toEqual([]);
+    const batch = store.getSession(id)!.extractions[0]!;
+    expect(batch.candidates[0]?.sources[0]?.source.id).toBe(batch.sources[0]?.id);
+    expect(store.getSource(batch.sources[0]!.id)?.origin.kind).toBe("image-transcription");
+    expect(store.getSession(id)!.tasks[0]?.task.state.status).toBe("succeeded");
+    captureFrame(app, "extraction-completed", columns, rows);
+  },
+);
+it("does not repeat purpose questions for explicit image instructions and retains attachments on failure", async () => {
+  store.saveProvider({
+    type: "openai-compatible",
+    endpoint: "https://example.test/v1",
+    model: "test",
+    credential: { kind: "none" },
+    sendingScope: "conversation",
+    capabilities: {
+      streaming: "supported",
+      structuredOutput: "supported",
+      cancellation: "supported",
+      imageInput: "supported",
+    },
+  });
+  const path = join(directory, "image.png");
+  writeFileSync(
+    path,
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S8AAAAASUVORK5CYII=",
+      "base64",
+    ),
+  );
+  let calls = 0;
+  const stream: ProviderStream = async function* () {
+    calls++;
+    yield { type: "delta", text: '{"text":"' };
+    throw new Error("secret diagnostic");
+  };
+  const app = await screen(undefined, undefined, stream);
+  await app.key(paste(`"${path}"`));
+  await app.key("提取我的经历");
+  await app.key("\r");
+  expect(calls).toBe(1);
+  expect(app.lastFrame()).not.toContain("这些图片希望用于什么");
+  expect(app.lastFrame()).toContain("[Image #1]");
+  expect(app.lastFrame()).toContain("提取我的经历");
+  expect(app.lastFrame()).not.toContain("secret diagnostic");
+});
 it("retains a panel on persistence failure and reports a successful explicit retry", async () => {
   const app = await screen();
   const write = vi.spyOn(store, "saveSession").mockImplementation(() => {
@@ -288,6 +399,12 @@ it.each([
     await app.resize(columns, rows);
     await app.key(paste(`"${text}" "${image}" "${image}"`));
     expect(app.lastFrame()).toContain("[Image #3]");
+    await app.key("\r");
+    expect(store.openGeneralSession().extractionIntent?.purpose).toBeNull();
+    captureFrame(app, "image-purpose", columns, rows);
+    await app.key("\r");
+    await app.key("\u0013");
+    await app.key("\u001b[B".repeat(2));
     await app.key("\r");
     expect(app.lastFrame()).toContain("未配置模型");
     expect(store.openGeneralSession().messages).toEqual([]);
