@@ -86,6 +86,16 @@ import {
 import { contextFacts } from "../features/providers/settings.ts";
 import type { InputSnapshot } from "../domain/revisions.ts";
 import {
+  explicitPurpose,
+  newExtractionIntent,
+  purposeInteraction,
+  selectedPurpose,
+  extractionInstruction,
+  prepareExtraction,
+  type ExtractionIntent,
+} from "../features/sources/extraction.ts";
+import type { ProviderResult } from "../features/providers/result.ts";
+import {
   ConnectionCheck,
   credentialStatus,
   imageRequestStatus,
@@ -160,7 +170,11 @@ function Workspace({
   const [panelOpen, setPanelOpen] = useState(false);
   const [discussionId, setDiscussionId] = useState<string | null>(null);
   const [discussionDrafts, setDiscussionDrafts] = useState<Record<string, MessageDraft>>({});
-  const [mainMessage, setMainMessage] = useState(emptyMessage);
+  const [mainMessage, setMainMessage] = useState(() =>
+    restored.extractionIntent
+      ? fromMessageContent(restored.extractionIntent.content)
+      : emptyMessage(),
+  );
   const message = discussionId ? (discussionDrafts[discussionId] ?? emptyMessage()) : mainMessage;
   const setMessage: Dispatch<SetStateAction<MessageDraft>> = (change) => {
     if (!discussionId) setMainMessage(change);
@@ -219,7 +233,9 @@ function Workspace({
   const [demoOwner, setDemoOwner] = useState(restored.tasks.at(-1)?.viewOwner ?? "");
   const [conversationViews, setConversationViews] = useState<Record<string, ConversationView>>({});
   const [inputTop, setInputTop] = useState<number | undefined>();
-  const [overlay, setOverlay] = useState<"commands" | "help" | "more" | "long-text" | null>(null);
+  const [overlay, setOverlay] = useState<
+    "commands" | "help" | "more" | "long-text" | "extraction" | null
+  >(null);
   const [forms, setForms] = useState<Record<string, Form>>({});
   const formHandle = useRef<ProfileFormHandle>(null);
   const [formId, setFormId] = useState<string | null>(null);
@@ -236,6 +252,8 @@ function Workspace({
   const [checker] = useState(() => new ConnectionCheck(setCheck, connectionProbe));
   useEffect(() => () => checker.cancel(false), [checker]);
   const [notice, setNotice] = useState("");
+  const [extractionIntent, setExtractionIntent] = useState(restored.extractionIntent);
+  const [extractions, setExtractions] = useState(restored.extractions);
   const [runner] = useState(
     () =>
       new TaskRunner(
@@ -256,6 +274,22 @@ function Workspace({
         },
         (inputs) => currentInputs(inputs),
         (result, value) => {
+          if (result.kind === "extraction") {
+            const intent = value.execution.extractionIntent;
+            if (!intent) throw new ProviderFailure("invalid-result");
+            const sources = value.task.inputs.flatMap((ref) =>
+              ref.kind === "source"
+                ? [store.getSource(ref.id, ref.revision)].filter((source) => source !== undefined)
+                : [],
+            );
+            const batch = prepareExtraction(result, intent, sources, value.task);
+            store.saveExtractionSources(batch.sources);
+            setExtractions((current) => [...current.filter((item) => item.id !== batch.id), batch]);
+            setExtractionIntent(null);
+            setNotice(
+              `资料提取完成 · ${batch.candidates.length} 项候选待审阅 · ${batch.questions.length} 项追问；未更新个人事实或岗位`,
+            );
+          }
           const discussion = value.execution.request.messages.at(-1)?.discussionId ?? null;
           const sent = value.execution.request.messages.at(-1);
           const clearSent = (draft: MessageDraft): MessageDraft =>
@@ -319,6 +353,8 @@ function Workspace({
         Object.entries(discussionHistories).map(([id, history]) => [id, history.entries]),
       ),
       messages: submittedMessages,
+      extractionIntent,
+      extractions,
     };
     if (JSON.stringify(next) === JSON.stringify(previous)) {
       if (retry) setNotice("会话已保存");
@@ -340,6 +376,8 @@ function Workspace({
     discussionHistories,
     discussionId,
     saveAttempt,
+    extractionIntent,
+    extractions,
   ]);
   function startDemo() {
     const next = createDemo();
@@ -414,6 +452,24 @@ function Workspace({
         action: `command:${command.id}`,
       })),
     );
+  } else if (overlay === "extraction") {
+    const batch = extractions.at(-1);
+    if (batch) {
+      addText(`资料提取详情 · 候选尚未确认\n用途：${batch.purpose}\n未更新个人事实、岗位或简历`);
+      for (const source of batch.sources)
+        addText(
+          `来源：${source.origin.kind === "image-transcription" ? (store.getAsset(source.origin.asset.id)?.filename ?? "托管图片") : "文字"} → 识别文本 ${source.id} · 修订 ${source.revision}\n${source.text}`,
+        );
+      for (const candidate of batch.candidates) {
+        addText(
+          `候选：${describeContent(candidate.content)}\n理由：${candidate.reason}\n支持：${candidate.support === "supported" ? "有来源支持" : candidate.support === "partial" ? "部分支持，需追问" : "尚无依据，需追问"}`,
+        );
+        for (const citation of candidate.sources)
+          addText(`来源修订 ${citation.source.revision} · 片段：${citation.quote}`);
+      }
+      for (const question of batch.questions) addText(`追问：${question}`);
+    }
+    lines.push({ text: "返回", action: "back" });
   } else if (overlay === "help") {
     addText(
       "聊天：Enter 发送 · Shift+Enter / Ctrl+J 换行\n输入：Ctrl+A 全选 · 拖动选择 · Ctrl+Backspace 删词\nCtrl+C 复制选区；无选区时退出\n右键粘贴 · 整页复制用 Shift+拖选后终端复制\n长文本：Ctrl+O 展开 · 两次退格删除\n表单：Ctrl+S 保存 · Esc 暂离\nTab / Shift+Tab 切页 · 导航方向键立即切页\nCtrl+P 命令 · Esc 返回\nCtrl+X 停止 · /quit 退出\n滚轮只滚动指针所在区域\n草稿仅在本次运行保留",
@@ -505,9 +561,11 @@ function Workspace({
     lines.unshift({
       text: discussionId
         ? "返回问题 · 讨论草稿独立保留"
-        : `本地交互计划 v${interaction.plan.revision} · ${interaction.status === "pending" ? `${interactionSummary(interaction).pending} 项待处理` : interaction.status === "completed" ? "已完成（模拟）" : "已放弃"}`,
+        : `${interaction.plan.id.startsWith("image-purpose/") ? "图片用途" : interaction.plan.id === "local-panel-demo" ? "本地交互计划" : "资料修改计划"} v${interaction.plan.revision} · ${interaction.status === "pending" ? `${interactionSummary(interaction).pending} 项待处理` : interaction.status === "completed" ? (interaction.plan.id === "local-panel-demo" ? "已完成（模拟）" : "已记录（未写个人事实）") : "已放弃"}`,
       action: "panel:resume",
     });
+  if (extractions.length && !overlay)
+    lines.unshift({ text: "查看资料提取与来源（候选待审阅）", action: "extraction:open" });
   if (discussionId && !overlay)
     lines.unshift({
       text: `正在讨论：${interaction?.plan.questions.find((question) => question.id === discussionId)?.title ?? "问题"}`,
@@ -774,10 +832,25 @@ function Workspace({
           setNotice("已显式重试原输入与配置快照；执行身份已更新");
         } else setNotice("当前没有可重试的真实任务");
         break;
+      case "extract": {
+        if (!message.parts.length) {
+          setNotice("请先输入文字或导入附件");
+          break;
+        }
+        const intent = newExtractionIntent(messageContent(message), "提取个人资料");
+        setExtractionIntent(intent);
+        dispatchDraft("extraction", intent);
+        break;
+      }
     }
   }
   function action(id: string | undefined) {
     if (!id) return;
+    if (id === "extraction:open") {
+      setOverlay("extraction");
+      setFocus("content");
+      return;
+    }
     if (id === "provider:check") {
       if (provider) void checker.start(provider);
       else setCheck({ status: "failed", message: "请先保存模型配置" });
@@ -863,87 +936,34 @@ function Workspace({
         }
       }
       setHistory((current) => recordMessage(current, text));
-      if (command.id !== "demo-send") setMessage(emptyMessage());
+      if (command.id !== "demo-send" && command.id !== "extract") setMessage(emptyMessage());
       runCommand(command.id);
     } else {
       const hasImages = message.parts.some((part) => part.kind === "image");
-      if (!input.text.startsWith("/") && provider && !(hasImages && imageRequestStatus(provider))) {
-        if (running) {
-          setNotice("本会话已有执行；可用 Ctrl+X 停止");
-          return;
-        }
-        try {
-          let content = messageContent(message);
-          if (text.trim()) {
-            const source = store.saveSource({
-              id: randomUUID(),
-              revision: 1,
-              kind: "source",
-              origin: { kind: "user-statement" },
-              text,
-            });
-            content = content.map((part) =>
-              part.kind === "text" && !part.source
-                ? { ...part, source: { id: source.id, revision: source.revision } }
-                : part,
-            );
-          }
-          const selectedFacts = contextFacts(provider, store.listFacts());
-          const inputs: InputSnapshot = Array.from(
-            new Map(
-              [
-                ...content.flatMap((part) =>
-                  part.kind === "text" && part.source
-                    ? [{ kind: "source" as const, ...part.source }]
-                    : [],
-                ),
-                ...selectedFacts.map((fact) => ({
-                  kind: "profile" as const,
-                  id: fact.id,
-                  revision: fact.revision,
-                })),
-              ].map((ref) => [`${ref.kind}:${ref.id}`, ref]),
-            ).values(),
-          );
-          const userMessage = {
-            id: randomUUID(),
-            role: "user" as const,
-            text,
-            content,
-            inputs,
-            discussionId,
-          };
-          const requestMessages = [
-            ...submittedMessages.filter((item) => item.discussionId === discussionId),
-            userMessage,
-          ];
-          const allInputs = Array.from(
-            new Map(
-              requestMessages
-                .flatMap((item) => item.inputs)
-                .concat(inputs)
-                .map((ref) => [`${ref.kind}:${ref.id}`, ref]),
-            ).values(),
-          );
-          const next = createExecution(
-            {
-              config: provider,
-              purpose: "message",
-              messages: requestMessages,
-              facts: store.listFacts(),
-            },
-            { sessionId: restored.id, workspace: restored.workspace },
-            allInputs,
-          );
-          setDemoOwner(owner);
-          runner.start(next);
-          setSubmittedMessages((current) => [...current, userMessage]);
-          setHistory((current) => recordMessage(current, text));
-          updateChat({ mode: "auto", top: null });
-          setNotice("真实任务已开始；输入与附件保留，可用 Ctrl+X 停止");
-        } catch {
-          setNotice("请求准备失败；请检查配置、来源或附件，输入已保留");
-        }
+      if (!input.text.startsWith("/")) {
+        const content = messageContent(message);
+        const hasMaterial =
+          hasImages || content.some((part) => part.kind === "text" && part.importMethod === "file");
+        const purpose = explicitPurpose(
+          content
+            .flatMap((part) =>
+              part.kind === "text" && part.importMethod === "typed" ? [part.text] : [],
+            )
+            .join(""),
+        );
+        if (hasMaterial) {
+          const previous =
+            extractionIntent && JSON.stringify(extractionIntent.content) === JSON.stringify(content)
+              ? extractionIntent
+              : null;
+          const intent = previous ?? newExtractionIntent(content, purpose);
+          setExtractionIntent(intent);
+          if (!intent.purpose) {
+            setInteraction(purposeInteraction(intent));
+            setPanelOpen(true);
+            setNotice("请先选择用途；尚未发送识别请求");
+          } else dispatchDraft("extraction", intent);
+        } else dispatchDraft("message");
         return;
       }
       setNotice(
@@ -955,6 +975,118 @@ function Workspace({
               ? "Provider 适配器尚未接入；输入与附件已保留，可在模型设置纠正配置"
               : "未配置模型；输入已保留。请在设置中编辑模型配置。",
       );
+    }
+  }
+  function dispatchDraft(purpose: ProviderResult["kind"], intent: ExtractionIntent | null = null) {
+    const text = messageText(message);
+    if (!provider) {
+      setNotice(
+        intent
+          ? "未配置模型；用途、输入与附件已保留，请先配置模型"
+          : "未配置模型；输入已保留，请先配置模型",
+      );
+      return;
+    }
+    if (intent?.transcriptions.length && imageRequestStatus(provider)) {
+      setNotice(imageRequestStatus(provider)!);
+      return;
+    }
+    {
+      if (running) {
+        setNotice("本会话已有执行；可用 Ctrl+X 停止");
+        return;
+      }
+      try {
+        let content = messageContent(message);
+        if (text.trim()) {
+          const source = store.saveSource({
+            id: randomUUID(),
+            revision: 1,
+            kind: "source",
+            origin: { kind: "user-statement" },
+            text,
+          });
+          content = content.map((part) =>
+            part.kind === "text" && !part.source
+              ? { ...part, source: { id: source.id, revision: source.revision } }
+              : part,
+          );
+        }
+        const selectedFacts = contextFacts(provider, store.listFacts());
+        const inputs: InputSnapshot = Array.from(
+          new Map(
+            [
+              ...content.flatMap((part) =>
+                part.kind === "text" && part.source
+                  ? [{ kind: "source" as const, ...part.source }]
+                  : [],
+              ),
+              ...selectedFacts.map((fact) => ({
+                kind: "profile" as const,
+                id: fact.id,
+                revision: fact.revision,
+              })),
+            ].map((ref) => [`${ref.kind}:${ref.id}`, ref]),
+          ).values(),
+        );
+        const userMessage = {
+          id: randomUUID(),
+          role: "user" as const,
+          text,
+          content,
+          inputs,
+          discussionId,
+        };
+        const requestMessages =
+          purpose === "extraction"
+            ? [userMessage]
+            : [
+                ...submittedMessages.filter((item) => item.discussionId === discussionId),
+                userMessage,
+              ];
+        const allInputs = Array.from(
+          new Map(
+            requestMessages
+              .flatMap((item) => item.inputs)
+              .concat(inputs)
+              .map((ref) => [`${ref.kind}:${ref.id}`, ref]),
+          ).values(),
+        );
+        const next = createExecution(
+          {
+            config: provider,
+            purpose,
+            messages: requestMessages,
+            ...(intent
+              ? {
+                  instruction: extractionInstruction(
+                    { ...intent, content },
+                    inputs.flatMap((ref) =>
+                      ref.kind === "source"
+                        ? [store.getSource(ref.id, ref.revision)].filter(
+                            (source) => source !== undefined,
+                          )
+                        : [],
+                    ),
+                  ),
+                }
+              : {}),
+            facts: store.listFacts(),
+          },
+          { sessionId: restored.id, workspace: restored.workspace },
+          allInputs,
+        );
+        if (intent) next.execution.extractionIntent = { ...intent, content };
+        setDemoOwner(owner);
+        runner.start(next);
+        setSubmittedMessages((current) => [...current, userMessage]);
+        setHistory((current) => recordMessage(current, text));
+        updateChat({ mode: "auto", top: null });
+        setNotice("真实任务已开始；输入与附件保留，可用 Ctrl+X 停止");
+      } catch {
+        setNotice("请求准备失败；请检查配置、来源或附件，输入已保留");
+      }
+      return;
     }
   }
   function importPaths(text: string, replace = false) {
@@ -1331,11 +1463,38 @@ function Workspace({
               setFocus("input");
               updateChat({ mode: "reading" });
             }}
-            onConfirm={(revision) =>
-              setInteraction((current) =>
-                current ? confirmInteraction(current, revision, []) : null,
-              )
-            }
+            onConfirm={(revision) => {
+              if (interaction.plan.id.startsWith("image-purpose/") && extractionIntent) {
+                const confirmed = confirmInteraction(interaction, revision, []);
+                const purpose = selectedPurpose(confirmed);
+                if (confirmed.status !== "completed" || !purpose) {
+                  setInteraction({
+                    ...confirmed,
+                    status: "pending",
+                    error: confirmed.error || "请填写用途",
+                  });
+                  return;
+                }
+                if (
+                  JSON.stringify(messageContent(message)) !==
+                  JSON.stringify(extractionIntent.content)
+                ) {
+                  setInteraction({
+                    ...interaction,
+                    error: "附件或输入已变化，请重新发送并确认用途",
+                  });
+                  return;
+                }
+                const intent = { ...extractionIntent, purpose };
+                setExtractionIntent(intent);
+                setInteraction(confirmed);
+                setPanelOpen(false);
+                dispatchDraft("extraction", intent);
+              } else
+                setInteraction((current) =>
+                  current ? confirmInteraction(current, revision, []) : null,
+                );
+            }}
             onAbandon={() =>
               setInteraction((current) => (current ? abandonInteraction(current) : null))
             }
