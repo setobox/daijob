@@ -142,6 +142,109 @@ it.each([
   [80, 24, "none"],
   [24, 12, "light"],
 ] as const)(
+  "manually stages imported text, reviews duplicates and resumes final edits at %ix%i in %s",
+  async (columns, rows, theme) => {
+    const old = store.saveManual({ type: "skill", name: "Vue", selfAssessment: "了解" });
+    const app = await screen();
+    await app.resize(columns, rows);
+    if (theme !== "dark") {
+      await chooseCommand(app, "settings");
+      await clickText(app, theme === "light" ? "浅色" : "无彩色");
+      await chooseCommand(app, "chat");
+    }
+    await app.key("本人熟悉 Vue，正在核对中文👩‍💻材料");
+    await chooseCommand(app, "organize-import");
+    captureFrame(app, `import-type-${theme}`, columns, rows);
+    await clickText(app, "技能");
+    await app.key("Vue");
+    await app.key("\r");
+    await app.key("熟悉");
+    captureFrame(app, `import-manual-${theme}`, columns, rows);
+    await app.key("\u0013");
+    expect(store.listFacts()).toEqual([old]);
+    expect(store.openGeneralSession().profileReview?.importReview?.manual).toBe(true);
+    captureFrame(app, `import-duplicate-${theme}`, columns, rows);
+    // The first option explicitly chooses the existing match, regardless of viewport scroll.
+    await app.key("\r");
+    captureFrame(app, `import-merge-${theme}`, columns, rows);
+    await app.key("\u001b[B");
+    await app.key("\r");
+    await app.key("\u0001");
+    await app.key(paste("名称：Vue\n自评（不代表项目实践）：本人核对中文👩‍💻最终值"));
+    const sessionId = store.openGeneralSession().id;
+    expect(
+      store.getSession(sessionId)?.interaction?.progress["manual-candidate"]?.editor.text,
+    ).toContain("最终值");
+    await app.resize(18, 9);
+    expect(app.lastFrame()).toContain("请放大");
+    await app.resize(columns, rows);
+    await act(async () => {
+      cleanup();
+    });
+    const reopened = await screen();
+    await reopened.resize(columns, rows);
+    if (theme !== "dark") {
+      await chooseCommand(reopened, "settings");
+      if (!reopened.lastFrame()?.includes(theme === "light" ? "浅色" : "无彩色"))
+        await reopened.mouse({ kind: "wheel", x: 3, y: 5, direction: 1 });
+      await clickText(reopened, theme === "light" ? "浅色" : "无彩色");
+    }
+    await chooseCommand(reopened, "plan");
+    expect(store.listFacts()).toEqual([old]);
+    captureFrame(reopened, `import-restored-edit-${theme}`, columns, rows);
+    await reopened.key("\r");
+    await reopened.key("\u0013");
+    captureFrame(reopened, `import-summary-${theme}`, columns, rows);
+    await clickText(reopened, "确认并更新个人资料");
+    expect(store.getFact(old.id)?.content).toMatchObject({
+      selfAssessment: "本人核对中文👩‍💻最终值",
+    });
+    expect(store.getFact(old.id)?.sources).toHaveLength(2);
+    expect(store.getSession(sessionId)?.interaction?.status).toBe("completed");
+    expect(reopened.lastFrame()).not.toContain("计划或依据已变化");
+    captureFrame(reopened, `import-completed-${theme}`, columns, rows);
+    await reopened.key("\u001b");
+    await chooseCommand(reopened, "review-extraction");
+    expect(store.listFacts()).toHaveLength(1);
+    expect(store.getSession(sessionId)?.interaction?.status).toBe("completed");
+  },
+);
+
+it("keeps manual material and form values on staging failure and can retry without a model", async () => {
+  const app = await screen();
+  await app.key("本人熟悉 SQLite");
+  await chooseCommand(app, "organize-import");
+  await clickText(app, "技能");
+  await app.key("SQLite");
+  await app.key("\r");
+  await app.key("熟悉");
+  const db = new DatabaseSync(store.filename);
+  try {
+    db.exec(
+      "CREATE TRIGGER fail BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'staging failure'); END",
+    );
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("保存失败，输入已保留");
+    expect(app.lastFrame()).toContain("SQLite");
+    expect(store.listFacts()).toEqual([]);
+    db.exec("DROP TRIGGER fail");
+    await app.key("\u0013");
+    expect(store.openGeneralSession().profileReview?.importReview?.manual).toBe(true);
+    expect(store.listFacts()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+it.each([
+  [120, 36, "dark"],
+  [80, 24, "dark"],
+  [60, 18, "dark"],
+  [24, 12, "dark"],
+  [80, 24, "light"],
+  [80, 24, "none"],
+  [24, 12, "light"],
+] as const)(
   "reviews and atomically submits AI changes after discussion at %ix%i in %s mode",
   async (columns, rows, theme) => {
     store.saveProvider({
@@ -440,6 +543,25 @@ it.each([
     expect(store.getSource(batch.sources[0]!.id)?.origin.kind).toBe("image-transcription");
     expect(store.getSession(id)!.tasks[0]?.task.state.status).toBe("succeeded");
     captureFrame(app, "extraction-completed", columns, rows);
+    await chooseCommand(app, "review-extraction");
+    expect(store.getSession(id)?.profileReview?.importReview?.batchId).toBe(batch.id);
+    await app.key("\r"); // Explicit creation, never automatically applying extraction.
+    await app.key("\r"); // Accept candidate content.
+    await app.key("\u0013");
+    captureFrame(app, "import-image-summary-dark", columns, rows);
+    await act(async () => {
+      cleanup();
+    });
+    const reopened = await screen(undefined, undefined, stream);
+    await reopened.resize(columns, rows);
+    await chooseCommand(reopened, "plan");
+    expect(calls).toBe(1);
+    expect(store.listFacts()).toEqual([]);
+    await clickText(reopened, "确认并更新个人资料");
+    expect(store.listFacts()[0]?.sources).toEqual(batch.candidates[0]?.sources);
+    const transcription = store.getSource(store.listFacts()[0]!.sources[0]!.source.id)!;
+    expect(transcription.origin.kind).toBe("image-transcription");
+    captureFrame(reopened, "import-image-completed-dark", columns, rows);
   },
 );
 it("does not repeat purpose questions for explicit image instructions and retains attachments on failure", async () => {

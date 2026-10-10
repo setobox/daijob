@@ -215,7 +215,11 @@ export function interactionSummary(state: Interaction) {
     const answer = progress?.answer ?? null;
     const pending =
       !validAnswer(question, answer) || Boolean(progress?.changed) || Boolean(progress?.editing);
-    const excluded = answer?.kind === "change" && answer.decision === "exclude";
+    const importDecision = state.progress[`import-decision/${question.id}`]?.answer;
+    const excluded =
+      answer?.kind === "change" &&
+      (answer.decision === "exclude" ||
+        (importDecision?.kind === "choice" && importDecision.ids[0] === "ignore"));
     const text =
       answer?.kind === "text"
         ? answer.text

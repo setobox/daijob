@@ -147,7 +147,12 @@ export const SessionSchema = z
           const selected = retained.find((item) => item.id === proposal.id);
           if (
             (proposal.state.status === "confirmed") !== Boolean(selected) ||
-            (selected && JSON.stringify(selected.change) !== JSON.stringify(proposal.change))
+            (selected &&
+              JSON.stringify({
+                ...proposal,
+                revision: selected.revision,
+                state: selected.state,
+              }) !== JSON.stringify(selected))
           )
             ctx.addIssue({ code: "custom", message: "提交记录与最终选择不一致" });
         }

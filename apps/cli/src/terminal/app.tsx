@@ -12,6 +12,8 @@ import {
   confirmInteraction,
   abandonInteraction,
   interactionSummary,
+  answerQuestion,
+  updateProgress,
   type Interaction,
 } from "../features/interaction/plan.ts";
 import type { MessageDraft, MessageHistory, PasteEdit } from "./message.ts";
@@ -95,6 +97,8 @@ import {
   type ExtractionIntent,
 } from "../features/sources/extraction.ts";
 import type { ProviderResult } from "../features/providers/result.ts";
+import type { MessageContent } from "../features/sources/assets.ts";
+import { importDecisionId, mergeImportContent } from "../features/proposals/imports.ts";
 import {
   prepareReview,
   reviewInteraction,
@@ -112,7 +116,12 @@ import {
 
 type Page = "chat" | "me" | "jobs" | "resume" | "settings";
 type Focus = "navigation" | "content" | "conversation" | "input";
-type Form = { type: ProfileContent["type"]; fact?: ConfirmedFact; draft: FormDraft };
+type Form = {
+  type: ProfileContent["type"];
+  fact?: ConfirmedFact;
+  draft: FormDraft;
+  importMaterial?: MessageContent;
+};
 const navigation = [
   { id: "chat", label: "对话" },
   { id: "me", label: "资料" },
@@ -241,7 +250,7 @@ function Workspace({
   const [conversationViews, setConversationViews] = useState<Record<string, ConversationView>>({});
   const [inputTop, setInputTop] = useState<number | undefined>();
   const [overlay, setOverlay] = useState<
-    "commands" | "help" | "more" | "long-text" | "extraction" | null
+    "commands" | "help" | "more" | "long-text" | "extraction" | "organize" | null
   >(null);
   const [forms, setForms] = useState<Record<string, Form>>({});
   const formHandle = useRef<ProfileFormHandle>(null);
@@ -441,8 +450,10 @@ function Workspace({
     try {
       savedSession.current = store.saveSession(next);
       if (retry) setNotice("会话已保存");
-    } catch {
-      setNotice("会话保存失败；内容仍在本次运行保留。请检查数据目录或其他进程后重试。");
+    } catch (error) {
+      setNotice(
+        `会话保存失败；${error instanceof Error ? error.message : "内容仍在本次运行保留，请重试。"}`,
+      );
     }
   }, [
     store,
@@ -531,10 +542,20 @@ function Workspace({
         action: `command:${command.id}`,
       })),
     );
+  } else if (overlay === "organize") {
+    addText("手动整理 · 选择类型");
+    for (const type of ["personal", "employment", "project", "skill"] as const)
+      lines.push({ text: labels[type]!, action: `organize:${type}` });
+    lines.push({ text: "返回", action: "back" });
+    addText("保存候选后统一审阅");
   } else if (overlay === "extraction") {
     const batch = extractions.at(-1);
     if (batch) {
-      addText(`资料提取详情 · 候选尚未确认\n用途：${batch.purpose}\n未更新个人事实、岗位或简历`);
+      const receipt =
+        profileReview?.importReview?.batchId === batch.id ? profileReview.submission : null;
+      addText(
+        `资料提取详情 · ${receipt ? "已有处理记录" : "候选尚未确认"}\n用途：${batch.purpose}\n原文与候选保留；确认结果见审阅计划`,
+      );
       for (const source of batch.sources)
         addText(
           `来源：${source.origin.kind === "image-transcription" ? (store.getAsset(source.origin.asset.id)?.filename ?? "托管图片") : "文字"} → 识别文本 ${source.id} · 修订 ${source.revision}\n${source.text}`,
@@ -543,8 +564,12 @@ function Workspace({
         addText(
           `候选：${describeContent(candidate.content)}\n理由：${candidate.reason}\n支持：${candidate.support === "supported" ? "有来源支持" : candidate.support === "partial" ? "部分支持，需追问" : "尚无依据，需追问"}`,
         );
-        for (const citation of candidate.sources)
-          addText(`来源修订 ${citation.source.revision} · 片段：${citation.quote}`);
+        for (const citation of candidate.sources) {
+          const source = store.getSource(citation.source.id, citation.source.revision);
+          addText(
+            `来源 ${source?.origin.kind === "file" ? source.origin.filename : citation.source.id} · 修订 ${citation.source.revision} · 片段：${citation.quote}`,
+          );
+        }
       }
       for (const question of batch.questions) addText(`追问：${question}`);
     }
@@ -729,11 +754,20 @@ function Workspace({
     }
     go("chat");
   }
-  function openForm(type: ProfileContent["type"], fact?: ConfirmedFact) {
-    const id = fact?.id ?? `new:${type}`;
+  function openForm(
+    type: ProfileContent["type"],
+    fact?: ConfirmedFact,
+    importMaterial?: MessageContent,
+  ) {
+    const id = importMaterial ? `import:${type}` : (fact?.id ?? `new:${type}`);
     setForms((current) => ({
       ...current,
-      [id]: current[id] ?? { type, ...(fact ? { fact } : {}), draft: createFormDraft(type, fact) },
+      [id]: current[id] ?? {
+        type,
+        ...(fact ? { fact } : {}),
+        ...(importMaterial ? { importMaterial } : {}),
+        draft: createFormDraft(type, fact),
+      },
     }));
     setFormId(id);
     setFormVisible(true);
@@ -943,6 +977,12 @@ function Workspace({
           setNotice("请先审阅或放弃当前计划");
           break;
         }
+        if (profileReview?.importReview?.batchId === batch.id) {
+          setPanelOpen(true);
+          setDiscussionId(null);
+          setNotice("继续查看已有导入计划与处理记录；不会重复创建计划");
+          break;
+        }
         try {
           const refs = batch.candidates.flatMap((candidate) =>
             candidate.sources.map((citation) => ({ kind: "source" as const, ...citation.source })),
@@ -963,10 +1003,29 @@ function Workspace({
         }
         break;
       }
+      case "organize-import": {
+        if (interaction?.status === "pending") {
+          setNotice("请先审阅或放弃当前计划");
+          setPanelOpen(true);
+        } else if (
+          !messageContent(message).some((part) => part.kind === "text" && part.text.trim())
+        )
+          setNotice("请先粘贴或导入文字原文；图片请补充本人核对的转录文字");
+        else setOverlay("organize");
+        break;
+      }
     }
   }
   function action(id: string | undefined) {
     if (!id) return;
+    if (id.startsWith("organize:")) {
+      const type = id.slice(9);
+      if (type === "personal" || type === "employment" || type === "project" || type === "skill") {
+        setOverlay(null);
+        openForm(type, undefined, messageContent(message));
+      }
+      return;
+    }
     if (id === "extraction:open") {
       setOverlay("extraction");
       setFocus("content");
@@ -1221,20 +1280,24 @@ function Workspace({
               : {}),
             ...(purpose === "profile-plan"
               ? {
-                  instruction: reviewInstruction(
-                    reviewFacts,
-                    allInputs.flatMap((ref) =>
-                      ref.kind === "source" &&
-                      content.some((part) => part.kind === "text" && part.source?.id === ref.id)
-                        ? [store.getSource(ref.id, ref.revision)].filter(
-                            (source) => source !== undefined,
-                          )
-                        : [],
-                    ),
-                    previousReview,
-                    previousReview ? interaction : null,
-                    reviewTarget,
-                  ),
+                  instruction:
+                    reviewInstruction(
+                      reviewFacts,
+                      allInputs.flatMap((ref) =>
+                        ref.kind === "source" &&
+                        content.some((part) => part.kind === "text" && part.source?.id === ref.id)
+                          ? [store.getSource(ref.id, ref.revision)].filter(
+                              (source) => source !== undefined,
+                            )
+                          : [],
+                      ),
+                      previousReview,
+                      previousReview ? interaction : null,
+                      reviewTarget,
+                    ) +
+                    (previousReview?.importReview
+                      ? "\n当前为导入审阅：只修改既有候选，保留 item id 和 create 类型；不能自行决定合并目标，合并、新建和忽略由用户在面板选择。"
+                      : ""),
                 }
               : {}),
             facts: store.listFacts(),
@@ -1627,7 +1690,93 @@ function Workspace({
             onNavigate={cyclePage}
             state={interaction}
             rect={{ ...layout.content, height: rows - layout.content.y }}
-            onChange={setInteraction}
+            onChange={(next) => {
+              for (const match of profileReview?.importReview?.matches ?? []) {
+                const id = importDecisionId(match.itemId);
+                const answer = next.progress[id]?.answer;
+                if (
+                  JSON.stringify(answer) === JSON.stringify(interaction.progress[id]?.answer) ||
+                  answer?.kind !== "choice"
+                )
+                  continue;
+                const item = profileReview!.changes.find((item) => item.id === match.itemId)!;
+                const fact = match.facts.find((fact) => `merge/${fact.id}` === answer.ids[0]);
+                next = updateProgress(next, item.id, {
+                  answer: null,
+                  changed: true,
+                  editing: false,
+                  editor: editor(
+                    describeContent(
+                      fact
+                        ? mergeImportContent(fact.content, item.change.after)
+                        : item.change.after,
+                    ),
+                  ),
+                });
+                if (answer.ids[0] === "ignore")
+                  next = answerQuestion(next, item.id, {
+                    kind: "change",
+                    decision: "exclude",
+                    text: "",
+                  });
+              }
+              setInteraction(next);
+            }}
+            finalContents={(() => {
+              if (
+                !profileReview?.importReview ||
+                (interaction.status === "pending" && interactionSummary(interaction).pending)
+              )
+                return {};
+              try {
+                const retained = profileReview.submission
+                  ? profileReview.submission.proposals.filter(
+                      (proposal) => proposal.state.status === "confirmed",
+                    )
+                  : reviewedProposals(profileReview, interaction, profileReview.inputs);
+                return Object.fromEntries(
+                  profileReview.changes.map((item) => {
+                    const proposal = retained.find(
+                      (proposal) => proposal.id === `${profileReview.id}/${item.id}`,
+                    );
+                    return [
+                      item.id,
+                      proposal
+                        ? `${proposal.change.type === "update" ? "合并后" : "新建"}：${describeContent(proposal.change.after)}`
+                        : "忽略或排除；不修改个人资料",
+                    ];
+                  }),
+                );
+              } catch (error) {
+                return {
+                  [profileReview.changes[0]?.id ?? ""]:
+                    error instanceof Error ? error.message : "选择无效，请返回核对",
+                };
+              }
+            })()}
+            importPreviews={Object.fromEntries(
+              (profileReview?.importReview?.matches ?? []).flatMap((match) => {
+                const choice = interaction.progress[importDecisionId(match.itemId)]?.answer;
+                const fact =
+                  choice?.kind === "choice"
+                    ? match.facts.find((fact) => `merge/${fact.id}` === choice.ids[0])
+                    : null;
+                const item = profileReview!.changes.find((item) => item.id === match.itemId)!;
+                return fact
+                  ? [
+                      [
+                        item.id,
+                        {
+                          before: describeContent(fact.content),
+                          after: describeContent(
+                            mergeImportContent(fact.content, item.change.after),
+                          ),
+                        },
+                      ],
+                    ]
+                  : [];
+              }),
+            )}
             onClose={() => {
               setPanelOpen(false);
               setFocus("input");
@@ -1762,7 +1911,7 @@ function Workspace({
               <Box height={bodyRect.height} flexDirection="column">
                 <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
                   {fit(
-                    `${form.fact ? "编辑" : "新增"}${labels[form.type]} · 未保存`,
+                    `${form.importMaterial ? "手动整理候选" : form.fact ? "编辑" : "新增"}${labels[form.type]} · 未保存`,
                     bodyRect.width,
                   )}
                 </Text>
@@ -1771,6 +1920,7 @@ function Workspace({
                   onNavigate={cyclePage}
                   ref={formHandle}
                   type={form.type}
+                  saveLabel={form.importMaterial ? "保存候选并审阅" : "保存修改"}
                   {...(form.fact ? { fact: form.fact } : {})}
                   {...(form.fact && store.getFact(form.fact.id)
                     ? { latest: store.getFact(form.fact.id)! }
@@ -1790,6 +1940,23 @@ function Workspace({
                   onOutsideMouse={onMouse}
                   onSave={(content) => {
                     try {
+                      if (form.importMaterial) {
+                        const saved = store.stageManualImport(
+                          sessionSnapshot(),
+                          content,
+                          form.importMaterial,
+                        );
+                        savedSession.current = saved;
+                        setSubmittedMessages(saved.messages);
+                        setExtractions(saved.extractions);
+                        setProfileReview(saved.profileReview);
+                        setInteraction(saved.interaction);
+                        closeForm(true);
+                        setPanelOpen(true);
+                        setDiscussionId(null);
+                        setNotice("手动候选已保存；请核对新建／合并／忽略，尚未更新个人事实");
+                        return;
+                      }
                       const saved = store.saveManual(content, form.fact);
                       setFacts(store.listFacts());
                       setSelectedId(saved.id);

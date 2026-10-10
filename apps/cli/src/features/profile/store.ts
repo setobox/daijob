@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import {
+  mkdirSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  unlinkSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,13 +19,16 @@ import { AssetSchema, manageImage, readManagedImage, type Asset } from "../sourc
 import type { Imported } from "../sources/import.ts";
 import { ProviderConfigSchema, type ProviderConfig } from "../providers/settings.ts";
 import { inputsAreCurrent, type InputSnapshot } from "../../domain/revisions.ts";
-import { reviewInteraction, reviewedProposals } from "../proposals/review.ts";
+import { reviewInteraction, reviewedProposals, extractionReview } from "../proposals/review.ts";
 import { confirmProposal, rejectProposal } from "../proposals/lifecycle.ts";
 import { confirmInteraction, abandonInteraction, type Interaction } from "../interaction/plan.ts";
 import type { Proposal } from "../proposals/contracts.ts";
+import { duplicateFacts } from "../proposals/imports.ts";
+import { ExtractionBatchSchema } from "../sources/extraction.ts";
+import { MessageContentSchema } from "../sources/assets.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 6;
+const schemaVersion = 7;
 type Table = "source_revisions" | "fact_revisions";
 const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.string() });
 
@@ -53,7 +63,7 @@ export class ProfileStore {
           `);
         } else if (
           identity !== applicationId ||
-          ![1, 2, 3, 4, 5, schemaVersion].includes(Number(version))
+          ![1, 2, 3, 4, 5, 6, schemaVersion].includes(Number(version))
         ) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
@@ -113,8 +123,10 @@ export class ProfileStore {
               .prepare("UPDATE sessions SET payload = ? WHERE id = ?")
               .run(JSON.stringify(session), session.id);
           }
-          this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
+          this.db.exec("PRAGMA user_version = 6");
         }
+        if (this.db.prepare("PRAGMA user_version").get()?.user_version === 6)
+          this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
       });
     } catch (cause) {
       this.db.close();
@@ -157,7 +169,7 @@ export class ProfileStore {
   }
 
   openGeneralSession(): Session {
-    return this.transaction(() => {
+    const session = this.transaction(() => {
       const row = this.db
         .prepare("SELECT * FROM sessions ORDER BY rowid")
         .all()
@@ -170,10 +182,41 @@ export class ProfileStore {
         return session;
       }
       const stored = this.decode(row, SessionSchema);
-      const restored = restoreSession(stored);
-      if (JSON.stringify(stored) === JSON.stringify(restored)) return stored;
-      return this.writeSession(restored);
+      this.validateMessageSources(stored);
+      let base = stored;
+      if (existsSync(this.recoveryPath)) {
+        const recovery = SessionSchema.parse(
+          JSON.parse(readFileSync(this.recoveryPath, "utf8")) as unknown,
+        );
+        this.validateMessageSources(recovery);
+        if (recovery.id !== stored.id || recovery.revision > stored.revision)
+          throw new Error("恢复草稿与当前会话修订冲突；恢复文件已保留，请核对其他进程");
+        if (recovery.revision === stored.revision) base = recovery;
+      }
+      const restored = restoreSession(base);
+      if (
+        restored.profileReview &&
+        !restored.profileReview.submission &&
+        restored.interaction?.plan.id === restored.profileReview.id
+      ) {
+        if (
+          !inputsAreCurrent(
+            restored.profileReview.inputs,
+            this.currentInputs(restored.profileReview.inputs),
+          ) ||
+          !this.importMatchesCurrent(restored.profileReview)
+        )
+          restored.interaction = {
+            ...restored.interaction,
+            error: "恢复计划的依据已过期；答案与编辑已保留，请重新整理或放弃计划",
+          };
+      }
+      const result =
+        JSON.stringify(stored) === JSON.stringify(restored) ? stored : this.writeSession(restored);
+      return result;
     });
+    this.clearRecovery();
+    return session;
   }
 
   getSession(id: string): Session | undefined {
@@ -186,7 +229,117 @@ export class ProfileStore {
 
   saveSession(input: unknown): Session {
     const session = SessionSchema.parse(input);
-    return this.transaction(() => this.writeSession(session));
+    try {
+      const saved = this.transaction(() => this.writeSession(session));
+      this.clearRecovery();
+      return saved;
+    } catch (cause) {
+      // A separate atomic draft survives database write failures, without granting consent.
+      this.validateMessageSources(session);
+      if (this.getSession(session.id)?.revision !== session.revision) throw cause;
+      this.saveRecovery(session);
+      throw new Error("会话保存失败；待处理内容已保存到恢复文件，可重试或重启恢复", { cause });
+    }
+  }
+
+  private get recoveryPath(): string {
+    return resolve(dirname(this.filename), "session-recovery.json");
+  }
+  private saveRecovery(session: Session): void {
+    const path = `${this.recoveryPath}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(path, JSON.stringify(session), { encoding: "utf8", mode: 0o600 });
+      renameSync(path, this.recoveryPath);
+    } finally {
+      if (existsSync(path)) unlinkSync(path);
+    }
+  }
+  private clearRecovery(): void {
+    try {
+      if (existsSync(this.recoveryPath)) unlinkSync(this.recoveryPath);
+    } catch {
+      /* An older draft is ignored on the next open. */
+    }
+  }
+
+  /** Stages the user's transcription with original material; no confirmed fact is written. */
+  stageManualImport(input: unknown, contentInput: unknown, materialInput: unknown): Session {
+    const session = SessionSchema.parse(input);
+    const content = ProfileContentSchema.parse(contentInput);
+    const material = MessageContentSchema.parse(materialInput);
+    if (session.interaction?.status === "pending") throw new Error("请先处理当前计划");
+    const text = material
+      .filter((part) => part.kind === "text")
+      .map((part) => part.text)
+      .join("\n");
+    if (!text.trim()) throw new Error("手动整理请提供文字原文；图片请先补充本人核对的转录文字");
+    return this.transaction(() => {
+      const sources: Source[] = [];
+      const savedMaterial = material.map((part) => {
+        if (part.kind !== "text" || !part.text.trim()) return part;
+        const source = part.source
+          ? this.getSource(part.source.id, part.source.revision)
+          : SourceSchema.parse({
+              id: randomUUID(),
+              revision: 1,
+              kind: "source",
+              origin: { kind: "user-statement" },
+              text: part.text,
+            });
+        if (!source || source.text !== part.text) throw new Error("原文来源与输入不一致");
+        if (!part.source) this.insert("source_revisions", source);
+        sources.push(source);
+        return { ...part, source: { id: source.id, revision: source.revision } };
+      });
+      const batch = ExtractionBatchSchema.parse({
+        id: randomUUID(),
+        revision: 1,
+        taskId: `manual/${session.id}`,
+        attemptId: randomUUID(),
+        purpose: "本人手动整理个人资料",
+        sources,
+        questions: [],
+        status: "unreviewed",
+        candidates: [
+          {
+            id: "manual-candidate",
+            content,
+            reason: "用户依据原文手动整理，尚待确认",
+            support: "supported",
+            sources: sources.map((source) => ({
+              source: { id: source.id, revision: source.revision },
+              start: 0,
+              end: source.text.length,
+              quote: source.text,
+            })),
+          },
+        ],
+      });
+      const review = extractionReview(
+        batch,
+        sources.map((source) => ({ kind: "source", id: source.id, revision: source.revision })),
+        this.listFacts(),
+        sources,
+        true,
+      );
+      return this.writeSession({
+        ...session,
+        extractions: [...session.extractions, batch],
+        profileReview: review,
+        interaction: reviewInteraction(review),
+        messages: [
+          ...session.messages,
+          {
+            id: batch.id,
+            role: "user",
+            text,
+            content: savedMaterial,
+            inputs: review.inputs,
+            discussionId: null,
+          },
+        ],
+      });
+    });
   }
 
   /** Re-read all bases under the writer lock; facts and the consent receipt commit together. */
@@ -234,6 +387,8 @@ export class ProfileStore {
         if (panel.summaryRevision !== expectedPlanRevision)
           throw new Error("汇总版本已变化，请返回核对；整批未提交");
         const currentInputs = this.currentInputs(review.inputs);
+        if (!this.importMatchesCurrent(review))
+          throw new Error("重复资料集合已变化，计划已过期；整批未提交，选择已保留");
         if (!inputsAreCurrent(review.inputs, currentInputs)) {
           const expired = review.proposals.find(
             (proposal) => !inputsAreCurrent(proposal.inputs, currentInputs),
@@ -299,6 +454,19 @@ export class ProfileStore {
       return value ? [{ kind: ref.kind, id: value.id, revision: value.revision }] : [];
     });
   }
+  private importMatchesCurrent(review: NonNullable<Session["profileReview"]>): boolean {
+    return (review.importReview?.matches ?? []).every((match) => {
+      const item = review.changes.find((item) => item.id === match.itemId)!;
+      const current = duplicateFacts(item.change.after, this.listFacts()).map((fact) => ({
+        id: fact.id,
+        revision: fact.revision,
+      }));
+      return (
+        JSON.stringify(current) ===
+        JSON.stringify(match.facts.map((fact) => ({ id: fact.id, revision: fact.revision })))
+      );
+    });
+  }
 
   private writeSession(session: Session): Session {
     this.validateMessageSources(session);
@@ -353,6 +521,12 @@ export class ProfileStore {
           throw new Error("计划来源引用无效");
       }
     }
+    for (const match of session.profileReview?.importReview?.matches ?? [])
+      for (const fact of match.facts) {
+        const stored = this.getFact(fact.id, fact.revision);
+        if (!stored || JSON.stringify(stored) !== JSON.stringify(fact))
+          throw new Error("重复资料快照与历史修订不一致");
+      }
     for (const proposal of session.profileReview?.submission?.proposals ?? []) {
       if (proposal.state.status !== "confirmed") continue;
       const applied = this.getFact(proposal.state.applied.id, proposal.state.applied.revision);

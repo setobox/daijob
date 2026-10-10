@@ -76,6 +76,7 @@ export function ProfileForm({
   errorColor,
   onNavigate,
   active = true,
+  saveLabel = "保存修改",
 }: {
   ref?: Ref<ProfileFormHandle>;
   type: ProfileContent["type"];
@@ -91,6 +92,7 @@ export function ProfileForm({
   active?: boolean;
   errorColor?: string | undefined;
   onNavigate: (direction: -1 | 1) => void;
+  saveLabel?: string;
 }) {
   const fields = formFields[type];
   const colors = useColors();
@@ -105,7 +107,7 @@ export function ProfileForm({
   const conflict = Boolean(fact && latest && fact.revision !== latest.revision);
   const actionRect = { ...rect, y: rect.y + areaHeight, height: 1 };
   const actions = [
-    { id: "save", label: "保存修改" },
+    { id: "save", label: saveLabel },
     { id: "cancel", label: "取消修改" },
   ];
   type FieldRow = { field: number; text: string; editor?: boolean };
