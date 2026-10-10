@@ -10,6 +10,7 @@ import { ProfileStore } from "../features/profile/store.ts";
 import { palette, type Theme } from "./surface.tsx";
 import type { MouseEvent } from "./mouse.ts";
 import stringWidth from "string-width";
+import { workspaceLayout } from "./layout.ts";
 
 vi.hoisted(() => {
   vi.stubEnv("FORCE_COLOR", "3");
@@ -74,7 +75,7 @@ it.each(
       });
     }
     // Prove this test exercises ANSI colors, even when CI itself has a plain output stream.
-    expect(app!.lastFrame()).toContain("\u001b[38;2;");
+    expect(app!.lastFrame()).toContain("\u001b[38;2;153;153;153m");
     await act(async () => {
       Object.defineProperty(app.stdout, "columns", { configurable: true, value: columns });
       Object.defineProperty(app.stdout, "rows", { configurable: true, value: rows });
@@ -92,12 +93,22 @@ it.each(
       await key("\u001b[B");
     expect(stripVTControlCharacters(app!.lastFrame() ?? "")).toContain(`› ${label}`);
     await key("\r");
+    assertContentStyle(app!.lastFrame() ?? "", theme, columns, rows);
+    capture("appearance-settings");
+    await key("\u001b");
+    assertContentStyle(app!.lastFrame() ?? "", theme, columns, rows);
+    capture("appearance-home");
+    await key("/me");
+    await key("\r");
+    assertContentStyle(app!.lastFrame() ?? "", theme, columns, rows);
+    capture("appearance-profile");
     await key("\u001b");
     await key("/skill");
     await key("\r");
     await key("\u0013");
     expect(app!.lastFrame()).toContain("请填写有效的名称");
     assertColor(app!.lastFrame() ?? "", theme);
+    assertContentStyle(app!.lastFrame() ?? "", theme, columns, rows);
     capture("profile-error");
     const prior = app!.lastFrame();
     const formLines = stripVTControlCharacters(prior ?? "").split("\n");
@@ -115,6 +126,11 @@ it.each(
       stripVTControlCharacters(prior ?? ""),
     );
     assertColor(app!.lastFrame() ?? "", theme);
+    if (theme !== "none") {
+      expect(app!.lastFrame()).toContain("\u001b[38;2;255;255;255m");
+      expect(app!.lastFrame()).toContain("\u001b[48;2;55;55;55m");
+    }
+    assertContentStyle(app!.lastFrame() ?? "", theme, columns, rows);
     capture("profile-hover");
     await act(async () => {
       mouse?.({ kind: "move", x: columns - 1, y: rows - 1 });
@@ -133,6 +149,7 @@ it.each(
     expect(app!.lastFrame()).not.toContain("✓ 项目选择与排序");
     expect(store.listFacts()).toHaveLength(0);
     capture("panel-hover");
+    assertContentStyle(app!.lastFrame() ?? "", theme, columns, rows);
     await key("\u0013");
     const lines = stripVTControlCharacters(app!.lastFrame() ?? "").split("\n");
     const y = lines.findIndex((line) => line.includes("确认模拟"));
@@ -165,10 +182,20 @@ it.each(
 function assertColor(frame: string, theme: Theme) {
   const foreground = new RegExp(`${String.fromCharCode(27)}\\[(?:3[0-8]|9[0-7])(?:;[0-9]+)*m`);
   if (theme === "none") expect(frame).not.toMatch(foreground);
-  else
-    expect(frame).toContain(
-      theme === "light" ? "\u001b[38;2;20;106;156m" : "\u001b[38;2;77;171;247m",
-    );
+  else expect(frame).toContain("\u001b[38;2;153;153;153m");
+}
+
+function assertContentStyle(frame: string, theme: Theme, columns: number, rows: number) {
+  const content = frame.split("\n").slice(workspaceLayout(columns, rows).content.y).join("\n");
+  expect(content).not.toContain("\u001b[4m");
+  const colors = [
+    ...content.matchAll(new RegExp(`${String.fromCharCode(27)}\\[38;2;(\\d+;\\d+;\\d+)m`, "g")),
+  ].map((match) => match[1]);
+  if (theme === "none") expect(colors).toEqual([]);
+  else {
+    expect(colors.length).toBeGreaterThan(0);
+    expect(colors.every((color) => color === "153;153;153" || color === "255;255;255")).toBe(true);
+  }
 }
 
 it("respects NO_COLOR, automatic light backgrounds and basic-color terminals", () => {
@@ -176,6 +203,7 @@ it("respects NO_COLOR, automatic light backgrounds and basic-color terminals", (
   expect(palette("auto")).toEqual(palette("light"));
   expect(palette("light")).not.toEqual(palette("dark"));
   vi.stubEnv("COLORTERM", undefined);
+  vi.stubEnv("WT_SESSION", undefined);
   expect(palette("dark")).toMatchObject({ blue: "blue", cyan: "cyan" });
   vi.stubEnv("NO_COLOR", "1");
   expect(palette("light")).toEqual(palette("none"));

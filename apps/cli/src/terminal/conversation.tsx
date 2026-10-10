@@ -2,6 +2,7 @@ import { Box, Text } from "ink";
 import type { Demo } from "../features/tasks/demo.ts";
 import { layoutText, plainText } from "./editor.ts";
 import { clamp, type Rect } from "./layout.ts";
+import { useColors } from "./surface.tsx";
 
 export type ConversationView = { mode: "auto" | "reading" | "collapsed"; top: number | null };
 export const emptyConversationView = (): ConversationView => ({ mode: "collapsed", top: null });
@@ -45,12 +46,15 @@ export function Conversation({
   rect: Rect;
   view: ConversationView;
 }) {
+  const colors = useColors();
   const lines = conversationLines(demo, messages, rect.width);
   const maxTop = Math.max(0, lines.length - rect.height);
   const top = view.top === null ? maxTop : clamp(view.top, maxTop);
   return (
     <Box height={rect.height} width={rect.width} flexDirection="column" overflow="hidden">
-      <Text>{lines.slice(top, top + rect.height).join("\n")}</Text>
+      <Text {...(colors.muted ? { color: colors.muted } : {})}>
+        {lines.slice(top, top + rect.height).join("\n")}
+      </Text>
     </Box>
   );
 }

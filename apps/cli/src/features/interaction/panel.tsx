@@ -470,7 +470,7 @@ export function InteractionPanel({
       <Links links={nav} rect={navRect} selected={question ? `visit:${state.index}` : "summary"} />
       {editing && progress && !state.abandoning ? (
         <Box height={body.height} flexDirection="column">
-          <Text wrap="truncate" {...(colors.blue ? { color: colors.blue } : {})}>
+          <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
             {fit(`${question?.title} · 记录本题`, body.width)}
           </Text>
           <EditorView
