@@ -379,9 +379,7 @@ function Workspace({
   }
   const [saveAttempt, setSaveAttempt] = useState(0);
   const handledSaveAttempt = useRef(0);
-  useEffect(() => {
-    const retry = saveAttempt !== handledSaveAttempt.current;
-    handledSaveAttempt.current = saveAttempt;
+  function sessionSnapshot(panel = interaction) {
     const previous = savedSession.current;
     const tasks = [...previous.tasks];
     if (demo) {
@@ -390,9 +388,9 @@ function Workspace({
       if (index === -1) tasks.push(value);
       else tasks[index] = value;
     }
-    const next = {
+    return {
       ...previous,
-      interaction,
+      interaction: panel,
       tasks,
       history: mainHistory.entries,
       discussionHistories: Object.fromEntries(
@@ -403,6 +401,39 @@ function Workspace({
       extractions,
       profileReview,
     };
+  }
+  function submitReview(revision: number, decision: "confirm" | "reject") {
+    if (!interaction) return;
+    try {
+      const result = store.submitProfileReview(sessionSnapshot(), revision, decision);
+      savedSession.current = result.session;
+      setInteraction(result.session.interaction);
+      setProfileReview(result.session.profileReview);
+      setFacts((current) => [
+        ...current.filter((fact) => !result.facts.some((updated) => updated.id === fact.id)),
+        ...result.facts,
+      ]);
+      setNotice(
+        result.outcome === "unchanged"
+          ? "这份计划已处理；没有重复更新个人资料"
+          : decision === "reject"
+            ? "已放弃资料修改计划；未更新个人资料"
+            : result.facts.length
+              ? `已更新个人资料 · ${result.facts.length} 项修改，计划已完成`
+              : "计划已完成 · 全部排除，未更新个人资料",
+      );
+    } catch (error) {
+      setInteraction({
+        ...interaction,
+        error: `整批未提交，审阅选择已保留；${error instanceof Error ? error.message : "更新失败，请重试"}`,
+      });
+    }
+  }
+  useEffect(() => {
+    const retry = saveAttempt !== handledSaveAttempt.current;
+    handledSaveAttempt.current = saveAttempt;
+    const previous = savedSession.current;
+    const next = sessionSnapshot();
     if (JSON.stringify(next) === JSON.stringify(previous)) {
       if (retry) setNotice("会话已保存");
       return;
@@ -609,7 +640,7 @@ function Workspace({
     lines.unshift({
       text: discussionId
         ? "返回问题 · 讨论草稿独立保留"
-        : `${interaction.plan.id.startsWith("image-purpose/") ? "图片用途" : interaction.plan.id === "local-panel-demo" ? "本地交互计划" : "资料修改计划"} v${interaction.plan.revision} · ${interaction.status === "pending" ? `${interactionSummary(interaction).pending} 项待处理` : interaction.status === "completed" ? (interaction.plan.id === "local-panel-demo" ? "已完成（模拟）" : "已记录（未写个人事实）") : "已放弃"}`,
+        : `${interaction.plan.id.startsWith("image-purpose/") ? "图片用途" : interaction.plan.id === "local-panel-demo" ? "本地交互计划" : "资料修改计划"} v${interaction.plan.revision} · ${interaction.status === "pending" ? `${interactionSummary(interaction).pending} 项待处理` : interaction.status === "completed" ? (interaction.plan.id === "local-panel-demo" ? "已完成（模拟）" : profileReview?.submission?.status === "confirmed" ? `已完成 · 更新 ${profileReview.submission.proposals.filter((proposal) => proposal.state.status === "confirmed").length} 项个人资料` : "已记录（未写个人事实）") : "已放弃"}`,
       action: "panel:resume",
     });
   if (extractions.length && !overlay)
@@ -1635,6 +1666,10 @@ function Workspace({
                 setPanelOpen(false);
                 dispatchDraft("extraction", intent);
               } else if (profileReview && interaction.plan.id === profileReview.id) {
+                if (profileReview.target === "profile") {
+                  submitReview(revision, "confirm");
+                  return;
+                }
                 try {
                   const proposals = reviewedProposals(
                     profileReview,
@@ -1642,7 +1677,7 @@ function Workspace({
                     currentInputs(profileReview.inputs),
                   );
                   setNotice(
-                    `审阅进度已保存 · ${proposals.length} 项待确认；统一更新待 P1.19，本轮未写个人事实`,
+                    `简历审阅进度已保存 · ${proposals.length} 项事实修改；简历事务待 P2，未更新个人事实`,
                   );
                   setPanelOpen(false);
                 } catch (error) {
@@ -1656,9 +1691,11 @@ function Workspace({
                   current ? confirmInteraction(current, revision, []) : null,
                 );
             }}
-            onAbandon={() =>
-              setInteraction((current) => (current ? abandonInteraction(current) : null))
-            }
+            onAbandon={() => {
+              if (profileReview?.target === "profile" && interaction.plan.id === profileReview.id)
+                submitReview(interaction.plan.revision, "reject");
+              else setInteraction((current) => (current ? abandonInteraction(current) : null));
+            }}
           />
         ) : (
           <>

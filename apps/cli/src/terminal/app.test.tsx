@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { act } from "react";
 import { render, cleanup } from "ink-testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -14,6 +15,8 @@ import type { ConnectionProbe } from "../features/providers/settings.ts";
 import type { ProviderStream } from "../features/providers/compatible.ts";
 import { describeContent } from "../features/profile/forms.ts";
 import type { SourceCitation } from "../features/sources/contracts.ts";
+import { prepareReview, reviewInteraction } from "../features/proposals/review.ts";
+import { answerQuestion, visitQuestion } from "../features/interaction/plan.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 it("executes real-contract requests, persists snapshots and preserves drafts and navigation across completion", async () => {
@@ -139,7 +142,7 @@ it.each([
   [80, 24, "none"],
   [24, 12, "light"],
 ] as const)(
-  "reviews AI changes without applying facts and preserves unchanged decisions after discussion at %ix%i in %s mode",
+  "reviews and atomically submits AI changes after discussion at %ix%i in %s mode",
   async (columns, rows, theme) => {
     store.saveProvider({
       type: "openai-compatible",
@@ -247,10 +250,123 @@ it.each([
     await chooseCommand(app, "plan");
     captureFrame(app, `real-profile-revised-${theme}`, columns, rows);
     await app.key("\r");
-    await clickText(app, "保存审阅进度");
-    expect(store.listFacts()).toEqual(original);
+    captureFrame(app, `profile-submit-${theme}`, columns, rows);
+    await clickText(app, "确认并更新个人资料");
+    expect(store.getFact(vue.id)?.revision).toBe(2);
+    expect(store.getFact(ts.id)?.revision).toBe(2);
+    expect(store.getFact(vue.id)?.content).toMatchObject({ selfAssessment: "熟悉" });
+    expect(store.getFact(ts.id)?.content).toMatchObject({ selfAssessment: "熟悉" });
     expect(store.getProvider()).toEqual(provider);
-    expect(store.getSession(id)!.interaction?.status).toBe("pending");
+    expect(store.getSession(id)!.interaction?.status).toBe("completed");
+    captureFrame(app, `profile-submitted-${theme}`, columns, rows);
+    await app.key("\u0013");
+    expect(store.getFact(vue.id)?.revision).toBe(2);
+  },
+);
+it.each(["success", "exclude", "reject", "write-failure", "stale"])(
+  "submits restored profile plans through the real panel: %s",
+  async (scenario) => {
+    const source = store.saveSource({
+      id: "material",
+      revision: 1,
+      kind: "source",
+      origin: { kind: "user-statement" },
+      text: "本人了解 Vue 和 TypeScript",
+    });
+    const citation = {
+      source: { id: source.id, revision: 1 },
+      start: 0,
+      end: source.text.length,
+      quote: source.text,
+    };
+    const review = prepareReview(
+      {
+        kind: "profile-plan",
+        text: "请核对",
+        questions: [],
+        changes: ["Vue", "TypeScript"].map((name) => ({
+          id: name,
+          target: "profile",
+          before: "",
+          reason: "本人自述",
+          support: "supported",
+          change: {
+            type: "create",
+            targetId: `new-${name}`,
+            after: { type: "skill", name, selfAssessment: "了解" },
+            sources: [citation],
+          },
+        })),
+      },
+      {
+        facts: [],
+        sources: [source],
+        inputs: [{ kind: "source", id: source.id, revision: 1 }],
+        target: "profile",
+        taskId: "task",
+        attemptId: "attempt",
+      },
+    );
+    let interaction = reviewInteraction(review);
+    for (const question of interaction.plan.questions) {
+      if (question.kind !== "change") continue;
+      interaction = answerQuestion(
+        interaction,
+        question.id,
+        scenario === "exclude"
+          ? { kind: "change", decision: "exclude", text: "" }
+          : { kind: "change", decision: "accept", text: question.after },
+      );
+    }
+    interaction = visitQuestion(interaction, interaction.plan.questions.length);
+    const session = store.saveSession({
+      ...store.openGeneralSession(),
+      profileReview: review,
+      interaction,
+    });
+    const app = await screen();
+    await app.resize(80, 24);
+    await chooseCommand(app, "plan");
+    expect(app.lastFrame()).toContain("更新对象：个人资料");
+    expect(app.lastFrame()).toContain("确认并更新个人资料");
+    expect(store.listFacts()).toEqual([]);
+    const db = new DatabaseSync(store.filename);
+    try {
+      if (scenario === "write-failure")
+        db.exec(
+          "CREATE TRIGGER fail BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'injected failure'); END",
+        );
+      if (scenario === "stale") store.saveSource({ ...source, revision: 2, text: "新材料" });
+      if (scenario === "reject") {
+        await clickText(app, "放弃本次计划");
+        await clickText(app, "确认放弃");
+      } else await clickText(app, "确认并更新个人资料");
+      const saved = store.getSession(session.id)!;
+      if (scenario === "write-failure" || scenario === "stale") {
+        expect(app.lastFrame()).toContain("整批未提交");
+        expect(saved.interaction?.status).toBe("pending");
+        expect(saved.interaction?.progress).toEqual(interaction.progress);
+        expect(saved.profileReview?.submission).toBeNull();
+        expect(store.listFacts()).toEqual([]);
+        captureFrame(app, `profile-submit-${scenario}-dark`, 80, 24);
+        if (scenario === "write-failure") {
+          db.exec("DROP TRIGGER fail");
+          await clickText(app, "确认并更新个人资料");
+          expect(store.listFacts()).toHaveLength(2);
+          expect(store.getSession(session.id)?.interaction?.status).toBe("completed");
+        }
+      } else {
+        expect(saved.interaction?.status).toBe(scenario === "reject" ? "abandoned" : "completed");
+        expect(store.listFacts()).toHaveLength(scenario === "success" ? 2 : 0);
+        expect(app.lastFrame()).not.toContain("确认并更新个人资料");
+        expect(app.lastFrame()).not.toContain("已完成（未写业务数据）");
+        captureFrame(app, `profile-submit-${scenario}-dark`, 80, 24);
+        await app.key("\u0013");
+        expect(store.listFacts()).toHaveLength(scenario === "success" ? 2 : 0);
+      }
+    } finally {
+      db.close();
+    }
   },
 );
 it.each([

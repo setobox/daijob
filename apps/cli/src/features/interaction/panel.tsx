@@ -130,8 +130,9 @@ export function InteractionPanel({
         : (progress?.top ?? 0)
       : state.summaryTop;
   const top = clamp(requestedTop, maxTop);
-  const nav: Link[] =
-    rect.width < 80
+  const nav: Link[] = readonly
+    ? [{ id: "summary", label: "提交结果" }]
+    : rect.width < 80
       ? [
           { id: "previous", label: "‹" },
           {
@@ -167,7 +168,13 @@ export function InteractionPanel({
           ? [
               {
                 id: "confirm",
-                label: purpose ? "确认用途并识别" : demo ? "确认模拟" : "保存审阅进度",
+                label: purpose
+                  ? "确认用途并识别"
+                  : demo
+                    ? "确认模拟"
+                    : state.plan.target.kind === "profile"
+                      ? "确认并更新个人资料"
+                      : "保存审阅进度",
               },
               { id: "previous", label: "返回修改" },
             ]
@@ -468,7 +475,9 @@ export function InteractionPanel({
     <Box width={rect.width} height={rect.height} flexDirection="column">
       <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
         {fit(
-          `${purpose ? "图片用途" : demo ? "本地测试面板" : "资料修改计划"} v${state.plan.revision} · ${state.status === "completed" ? "已完成（未写业务数据）" : state.status === "abandoned" ? "已放弃" : "选择尚未提交"}`,
+          state.status === "completed" && !demo && !purpose
+            ? `已完成 · 更新 ${summary.retained} 项个人资料 · 计划 v${state.plan.revision}`
+            : `${purpose ? "图片用途" : demo ? "本地测试面板" : "资料修改计划"} v${state.plan.revision} · ${state.status === "completed" ? "已完成（未写业务数据）" : state.status === "abandoned" ? "已放弃" : "选择尚未提交"}`,
           rect.width,
         )}
       </Text>
@@ -519,9 +528,11 @@ export function InteractionPanel({
           {fit(
             !question && !readonly
               ? "放弃本次计划（独立操作）"
-              : editing
-                ? "Enter 记录 · Ctrl+J 换行 · Esc 返回"
-                : "←→ 切题 · ↑↓ 控件 · Tab 切页",
+              : readonly
+                ? "只读回看 · ↑↓ 滚动 · Esc 返回"
+                : editing
+                  ? "Enter 记录 · Ctrl+J 换行 · Esc 返回"
+                  : "←→ 切题 · ↑↓ 控件 · Tab 切页",
             rect.width,
           )}
         </Text>
@@ -535,7 +546,11 @@ export function InteractionPanel({
         {fit(
           clipboardFeedback ||
             state.error ||
-            (demo ? "Esc 暂离保留进度 · 本地模拟不写资料" : "Esc 暂离保留进度 · 选择不写入事实"),
+            (readonly
+              ? "计划已处理 · Esc 返回页面"
+              : demo
+                ? "Esc 暂离保留进度 · 本地模拟不写资料"
+                : "Esc 暂离保留进度 · 选择不写入事实"),
           rect.width,
         )}
       </Text>
