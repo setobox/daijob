@@ -48,7 +48,7 @@ export function importFiles(store: ProfileStore, paths: string[]): Imported[] {
     if ([".txt", ".md", ".markdown"].includes(extension)) {
       let text: string;
       try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(
+        text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
           readInputFile(path, 5 * 1024 * 1024),
         );
       } catch (cause) {

@@ -6,6 +6,7 @@ export const ProviderCapabilitiesSchema = z.strictObject({
   streaming: SupportSchema,
   structuredOutput: SupportSchema,
   cancellation: SupportSchema,
+  imageInput: SupportSchema.default("unknown"),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 
