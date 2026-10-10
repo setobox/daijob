@@ -7,9 +7,10 @@ import { z } from "zod";
 import { ConfirmedFactSchema, ProfileContentSchema, type ConfirmedFact } from "./contracts.ts";
 import { SourceSchema, resolveCitation, type Source } from "../sources/contracts.ts";
 import { describeContent } from "./forms.ts";
+import { newSession, restoreSession, SessionSchema, type Session } from "../sessions/contracts.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 1;
+const schemaVersion = 2;
 type Table = "source_revisions" | "fact_revisions";
 const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.string() });
 
@@ -40,16 +41,24 @@ export class ProfileStore {
           this.db.exec(`
             CREATE TABLE source_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0), payload TEXT NOT NULL, PRIMARY KEY (id, revision));
             CREATE TABLE fact_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0), payload TEXT NOT NULL, PRIMARY KEY (id, revision));
-            PRAGMA application_id = ${applicationId}; PRAGMA user_version = ${schemaVersion};
+            PRAGMA application_id = ${applicationId}; PRAGMA user_version = 1;
           `);
-        } else if (identity !== applicationId || version !== schemaVersion) {
+        } else if (identity !== applicationId || (version !== 1 && version !== schemaVersion)) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
+        // Validate legacy data before committing schema changes; failures roll back everything.
+        for (const row of this.db.prepare("SELECT * FROM source_revisions").all())
+          this.decode(row, SourceSchema);
+        for (const row of this.db.prepare("SELECT * FROM fact_revisions").all())
+          this.validateFact(this.decode(row, ConfirmedFactSchema));
+        if (this.db.prepare("PRAGMA user_version").get()?.user_version === 1) {
+          this.db.exec(
+            `CREATE TABLE sessions (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version = ${schemaVersion};`,
+          );
+        }
+        for (const row of this.db.prepare("SELECT * FROM sessions").all())
+          this.decode(row, SessionSchema);
       });
-      for (const row of this.db.prepare("SELECT * FROM source_revisions").all())
-        this.decode(row, SourceSchema);
-      for (const row of this.db.prepare("SELECT * FROM fact_revisions").all())
-        this.validateFact(this.decode(row, ConfirmedFactSchema));
     } catch (cause) {
       this.db.close();
       throw new Error("资料数据库初始化失败（文件、版本或持久化数据无效）", { cause });
@@ -58,6 +67,45 @@ export class ProfileStore {
 
   close(): void {
     this.db.close();
+  }
+
+  openGeneralSession(): Session {
+    return this.transaction(() => {
+      const row = this.db
+        .prepare("SELECT * FROM sessions ORDER BY rowid")
+        .all()
+        .find((row) => this.decode(row, SessionSchema).workspace.kind === "general");
+      if (!row) {
+        const session = newSession();
+        this.db
+          .prepare("INSERT INTO sessions VALUES (?, ?, ?)")
+          .run(session.id, session.revision, JSON.stringify(session));
+        return session;
+      }
+      const stored = this.decode(row, SessionSchema);
+      const restored = restoreSession(stored);
+      if (JSON.stringify(stored) === JSON.stringify(restored)) return stored;
+      return this.writeSession(restored);
+    });
+  }
+
+  getSession(id: string): Session | undefined {
+    const row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id);
+    return row ? this.decode(row, SessionSchema) : undefined;
+  }
+
+  saveSession(input: unknown): Session {
+    const session = SessionSchema.parse(input);
+    return this.transaction(() => this.writeSession(session));
+  }
+
+  private writeSession(session: Session): Session {
+    const next = SessionSchema.parse({ ...session, revision: session.revision + 1 });
+    const result = this.db
+      .prepare("UPDATE sessions SET revision = ?, payload = ? WHERE id = ? AND revision = ?")
+      .run(next.revision, JSON.stringify(next), session.id, session.revision);
+    if (result.changes !== 1) throw new Error("会话已被其他进程修改；本次未覆盖，请重新打开");
+    return next;
   }
 
   private transaction<T>(operation: () => T): T {
