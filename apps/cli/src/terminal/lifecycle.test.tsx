@@ -118,8 +118,12 @@ it.each(["normal", "ctrl-c", "error"])(
               <Fail />
             </>,
           );
-        else tty.stdin.write(mode === "ctrl-c" ? "\u0003" : "q");
+        else tty.stdin.write(mode === "ctrl-c" ? "\u0003" : "/quit");
       });
+      if (mode === "normal")
+        await act(async () => {
+          tty.stdin.write("\u0013");
+        });
       expect(await completion).toBe(mode === "error" ? "rejected" : "resolved");
       expect(tty.output()).toContain("\u001b[?2004l");
       expect(tty.output()).toContain("\u001b[?1049l");
@@ -201,7 +205,8 @@ it.each(["q", "\u0003"])(
         name: "中文技能👩‍💻",
         selfAssessment: "真实协议自评",
       });
-      await send(quit === "q" ? click(1, 1) + quit : quit);
+      await send(quit === "q" ? click(layout.editor.x, layout.editor.y) + paste("/quit") : quit);
+      if (quit === "q") await send("\u0013");
       await completion;
       expect(tty.output()).toContain(mouseEnable);
       expect(tty.output()).toContain(mouseDisable);
