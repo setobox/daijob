@@ -40,6 +40,8 @@ export function InteractionPanel({
   onAbandon,
   errorColor,
   onNavigate,
+  finalContents = {},
+  importPreviews = {},
 }: {
   state: Interaction;
   rect: Rect;
@@ -50,6 +52,8 @@ export function InteractionPanel({
   onAbandon: () => void;
   errorColor?: string | undefined;
   onNavigate: (direction: -1 | 1) => void;
+  finalContents?: Record<string, string>;
+  importPreviews?: Record<string, { before: string; after: string }>;
 }) {
   const dragging = useRef(false);
   const colors = useColors();
@@ -88,7 +92,7 @@ export function InteractionPanel({
     if (state.removed.length) add(`新版移除：${state.removed.join("、")}`);
     for (const [i, item] of summary.items.entries()) {
       addControl(`visit:${i}`, `${item.pending ? "?" : item.excluded ? "−" : "✓"} ${item.title}`);
-      add(`最终内容：${item.text}`);
+      add(`最终内容：${finalContents[item.id] ?? item.text}`);
     }
   } else if (sourceOpen && question.kind === "change") {
     add(`来源：${question.source.label}\n原文片段：${question.source.quote}`);
@@ -106,11 +110,12 @@ export function InteractionPanel({
           option.description,
         );
       }
-      addControl("custom", question.kind === "single" ? "自己填写…" : "补充说明…");
+      if (!question.id.startsWith("import-decision/"))
+        addControl("custom", question.kind === "single" ? "自己填写…" : "补充说明…");
       if (question.kind === "multiple") addControl("done", "完成本题");
     } else if (question.kind === "change") {
       add(
-        `原文：${question.before}\n建议：${question.after}\n理由：${question.reason}\n来源：${question.source.label}`,
+        `原文：${importPreviews[question.id]?.before ?? question.before}\n建议：${importPreviews[question.id]?.after ?? question.after}\n理由：${question.reason}\n来源：${question.source.label}`,
       );
       addControl("accept", "接受建议");
       addControl("edit", "编辑建议内容");

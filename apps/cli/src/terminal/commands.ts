@@ -11,6 +11,7 @@ export const commands = [
   { id: "propose", label: "基于当前输入提议资料或简历表达修改" },
   { id: "plan", label: "打开或继续当前审阅计划" },
   { id: "review-extraction", label: "审阅最近提取候选的修改计划" },
+  { id: "organize-import", label: "手动整理当前文字原文（无需模型）" },
   { id: "model", label: "编辑模型配置" },
   { id: "personal", label: "新增基本信息" },
   { id: "employment", label: "新增任职" },

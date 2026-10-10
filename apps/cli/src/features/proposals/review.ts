@@ -30,6 +30,14 @@ import {
   type InteractionPlan,
 } from "../interaction/plan.ts";
 import type { ExtractionBatch } from "../sources/extraction.ts";
+import {
+  ImportReviewSchema,
+  duplicateFacts,
+  importIdentity,
+  importDecisionId,
+  mergeImportContent,
+  combinedCitations,
+} from "./imports.ts";
 
 export const ProfileReviewSchema = z
   .strictObject({
@@ -42,6 +50,7 @@ export const ProfileReviewSchema = z
     changes: z.array(ModelChangeSchema),
     proposals: z.array(ProposalSchema),
     questions: z.array(z.string().min(1)),
+    importReview: ImportReviewSchema.optional(),
     submission: z
       .strictObject({
         status: z.enum(["confirmed", "rejected"]),
@@ -71,12 +80,43 @@ export const ProfileReviewSchema = z
         proposal.revision !== review.revision ||
         JSON.stringify(proposal.change) !== JSON.stringify(item.change) ||
         proposal.state.status !== "pending" ||
-        proposal.origin.kind !== "ai" ||
-        proposal.origin.taskId !== review.taskId ||
-        proposal.origin.attemptId !== review.attemptId ||
+        (review.importReview?.manual
+          ? proposal.origin.kind !== "user"
+          : proposal.origin.kind !== "ai" ||
+            proposal.origin.taskId !== review.taskId ||
+            proposal.origin.attemptId !== review.attemptId) ||
         !inputsAreCurrent(proposal.inputs, review.inputs)
       )
         ctx.addIssue({ code: "custom", message: "事实提案必须绑定待审阅的 AI 计划和执行" });
+    }
+    if (review.importReview) {
+      const matches = review.importReview.matches;
+      if (
+        review.target !== "profile" ||
+        matches.length !== review.changes.length ||
+        new Set(matches.map((match) => match.itemId)).size !== matches.length ||
+        new Set(matches.flatMap((match) => match.candidateIds)).size !==
+          matches.flatMap((match) => match.candidateIds).length
+      )
+        ctx.addIssue({ code: "custom", message: "导入候选映射无效" });
+      for (const match of matches) {
+        const item = review.changes.find((item) => item.id === match.itemId);
+        if (
+          !item ||
+          item.change.type !== "create" ||
+          new Set(match.facts.map((fact) => fact.id)).size !== match.facts.length ||
+          match.facts.some(
+            (fact) =>
+              fact.status !== "active" ||
+              importIdentity(fact.content) !== importIdentity(item.change.after) ||
+              !inputsAreCurrent(
+                [{ kind: "profile", id: fact.id, revision: fact.revision }],
+                review.inputs,
+              ),
+          )
+        )
+          ctx.addIssue({ code: "custom", message: "重复资料快照无效" });
+      }
     }
     if (review.submission) {
       const submitted = review.submission.proposals;
@@ -93,12 +133,21 @@ export const ProfileReviewSchema = z
           !["confirmed", "rejected"].includes(proposal.state.status) ||
           (review.submission.status === "rejected" && proposal.state.status !== "rejected") ||
           proposal.revision !== original.revision + 1 ||
-          JSON.stringify({
-            ...proposal,
-            revision: original.revision,
-            state: original.state,
-            change: { ...proposal.change, after: original.change.after },
-          }) !== JSON.stringify(original) ||
+          (!review.importReview &&
+            JSON.stringify({
+              ...proposal,
+              revision: original.revision,
+              state: original.state,
+              change: { ...proposal.change, after: original.change.after },
+            }) !== JSON.stringify(original)) ||
+          (review.importReview &&
+            (proposal.origin.kind !== original.origin.kind ||
+              (proposal.state.status === "rejected" &&
+                JSON.stringify({
+                  ...proposal,
+                  revision: original.revision,
+                  state: original.state,
+                }) !== JSON.stringify(original)))) ||
           proposal.change.after.type !== original.change.after.type ||
           (proposal.state.status === "rejected" &&
             JSON.stringify(proposal.change) !== JSON.stringify(original.change))
@@ -200,16 +249,44 @@ export function prepareReview(
         }),
       );
   }
+  const importReview = context.previous?.importReview;
+  const matches = importReview
+    ? changes.map((item) => {
+        const previous = importReview.matches.find((match) => match.itemId === item.id);
+        if (!previous || item.change.type !== "create")
+          throw new Error("导入讨论须保留候选标识及新建类型；合并对象由本人选择");
+        return { ...previous, facts: duplicateFacts(item.change.after, context.facts) };
+      })
+    : [];
+  const inputs = importReview
+    ? Array.from(
+        new Map(
+          [
+            ...context.inputs,
+            ...matches.flatMap((match) =>
+              match.facts.flatMap((fact) => [
+                { kind: "profile" as const, id: fact.id, revision: fact.revision },
+                ...fact.sources.map((citation) => ({
+                  kind: "source" as const,
+                  ...citation.source,
+                })),
+              ]),
+            ),
+          ].map((ref) => [`${ref.kind}:${ref.id}`, ref]),
+        ).values(),
+      )
+    : context.inputs;
   return ProfileReviewSchema.parse({
     id,
     revision,
     target: context.target,
     taskId: context.taskId,
     attemptId: context.attemptId,
-    inputs: context.inputs,
+    inputs,
     changes,
     proposals,
     questions: [...new Set(questions)],
+    ...(importReview ? { importReview: { ...importReview, manual: false, matches } } : {}),
   });
 }
 export function reviewInteraction(
@@ -228,32 +305,67 @@ export function reviewInteraction(
           : "只审阅表达；简历事务待 P2",
     },
     questions: [
-      ...review.changes.map((item) => ({
-        id: item.id,
-        kind: "change" as const,
-        title: `${item.target === "profile" ? "个人事实" : "简历表达"}：${factTitle(item.change.after)}`,
-        description: `模型判断：有来源支持，仍需本人核对；${item.target === "profile" ? "不会直接写入事实库" : "不会改变个人事实"}`,
-        required: true,
-        inputs:
-          review.proposals.find((proposal) => proposal.id === `${review.id}/${item.id}`)?.inputs ??
-          Array.from(
-            new Map(
-              item.change.sources.map((citation) => [
-                citation.source.id,
-                { kind: "source" as const, ...citation.source },
-              ]),
-            ).values(),
-          ),
-        before: item.before || "尚无此资料",
-        after: describeContent(item.change.after),
-        reason: item.reason,
-        source: {
-          label: item.change.sources
-            .map((citation) => `${citation.source.id} · 修订 ${citation.source.revision}`)
-            .join("；"),
-          quote: item.change.sources.map((citation) => citation.quote).join("\n"),
-        },
-      })),
+      ...review.changes.flatMap((item) => {
+        const match = review.importReview?.matches.find((match) => match.itemId === item.id);
+        return [
+          ...(match
+            ? [
+                {
+                  id: importDecisionId(item.id),
+                  kind: "single" as const,
+                  title: `导入处理：${factTitle(item.change.after)}`,
+                  description: `${match.facts.length ? `发现 ${match.facts.length} 项可能重复资料，请明确选择` : "未发现同名资料"}。${match.candidateIds.length > 1 ? `对应 ${match.candidateIds.length} 项同批同名候选，请核对汇总内容并编辑冲突值。` : ""}未确认前不进入已确认资料。`,
+                  required: true,
+                  inputs: review.inputs,
+                  options: [
+                    ...match.facts.map((fact) => ({
+                      id: `merge/${fact.id}`,
+                      label: `合并到：${factTitle(fact.content)} · 修订 ${fact.revision}`,
+                      description: `已有内容：${describeContent(fact.content)}\n合并预览：${describeContent(mergeImportContent(fact.content, item.change.after))}\n保留双方来源；下一题可编辑本次候选。`,
+                    })),
+                    {
+                      id: "create",
+                      label: "新建资料",
+                      description: "确认新建一份独立资料；不会覆盖已有同名资料",
+                    },
+                    {
+                      id: "ignore",
+                      label: "忽略候选",
+                      description: "本项不修改资料；原文与候选仍可回看",
+                    },
+                  ],
+                },
+              ]
+            : []),
+          {
+            id: item.id,
+            kind: "change" as const,
+            title: `${item.target === "profile" ? "个人事实" : "简历表达"}：${factTitle(item.change.after)}`,
+            description: `${review.importReview?.manual ? "本人手动整理" : "模型判断"}：有来源支持，仍需本人核对；${item.target === "profile" ? "不会直接写入事实库" : "不会改变个人事实"}`,
+            required: true,
+            inputs:
+              review.proposals.find((proposal) => proposal.id === `${review.id}/${item.id}`)
+                ?.inputs ??
+              Array.from(
+                new Map(
+                  item.change.sources.map((citation) => [
+                    citation.source.id,
+                    { kind: "source" as const, ...citation.source },
+                  ]),
+                ).values(),
+              ),
+            before: item.before || "尚无此资料",
+            after: describeContent(item.change.after),
+            reason: item.reason,
+            source: {
+              label: item.change.sources
+                .map((citation) => `${citation.source.id} · 修订 ${citation.source.revision}`)
+                .join("；"),
+              quote: item.change.sources.map((citation) => citation.quote).join("\n"),
+            },
+          },
+        ];
+      }),
       ...review.questions.map((text) => ({
         id: `question/${createHash("sha256").update(text).digest("hex").slice(0, 16)}`,
         kind: "text" as const,
@@ -312,16 +424,58 @@ export function reviewedProposals(
   return review.proposals.flatMap((proposal) => {
     const item = review.changes.find((item) => proposal.id === `${review.id}/${item.id}`)!;
     const answer = state.progress[item.id]?.answer;
+    const match = review.importReview?.matches.find((match) => match.itemId === item.id);
+    const decision = match ? state.progress[importDecisionId(item.id)]?.answer : null;
+    if (
+      match &&
+      (decision?.kind !== "choice" || decision.supplement.trim() || decision.ids.length !== 1)
+    )
+      throw new Error("请选择明确的新建、合并或忽略操作");
+    if (decision?.kind === "choice" && decision.ids[0] === "ignore") return [];
     if (answer?.kind !== "change" || answer.decision === "exclude") return [];
+    const after =
+      answer.decision === "edit"
+        ? contentFromReviewText(proposal.change.after, answer.text)
+        : proposal.change.after;
+    const mergeId =
+      decision?.kind === "choice" && decision.ids[0]?.startsWith("merge/")
+        ? decision.ids[0].slice(6)
+        : null;
+    if (mergeId) {
+      const fact = match?.facts.find((fact) => fact.id === mergeId);
+      if (!fact) throw new Error("合并目标不在重复资料中");
+      if (importIdentity(fact.content) !== importIdentity(after))
+        throw new Error("合并编辑不能改变资料对象；请选择新建");
+      return [
+        ProposalSchema.parse({
+          ...proposal,
+          inputs: Array.from(
+            new Map(
+              [
+                ...proposal.inputs,
+                { kind: "profile" as const, id: fact.id, revision: fact.revision },
+                ...fact.sources.map((citation) => ({
+                  kind: "source" as const,
+                  ...citation.source,
+                })),
+              ].map((ref) => [`${ref.kind}:${ref.id}`, ref]),
+            ).values(),
+          ),
+          change: {
+            type: "update",
+            target: { id: fact.id, revision: fact.revision },
+            after: answer.decision === "edit" ? after : mergeImportContent(fact.content, after),
+            sources: combinedCitations(fact.sources, proposal.change.sources),
+          },
+        }),
+      ];
+    }
     return [
       ProposalSchema.parse({
         ...proposal,
         change: {
           ...proposal.change,
-          after:
-            answer.decision === "edit"
-              ? contentFromReviewText(proposal.change.after, answer.text)
-              : proposal.change.after,
+          after,
         },
       }),
     ];
@@ -332,16 +486,58 @@ export function extractionReview(
   inputs: InputSnapshot,
   facts: ConfirmedFact[],
   sources: Source[],
+  manual = false,
 ): ProfileReview {
   if (/(?:岗位|招聘|\bJD\b)/i.test(batch.purpose))
     throw new Error("岗位材料尚未接入 P2；不能当作个人事实");
   const target = /简历/.test(batch.purpose) ? "resume" : "profile";
-  return prepareReview(
+  const groups = new Map<string, ExtractionBatch["candidates"]>();
+  for (const candidate of batch.candidates) {
+    const key =
+      candidate.support === "supported"
+        ? `supported:${importIdentity(candidate.content)}`
+        : `unsupported:${candidate.id}`;
+    groups.set(key, [...(groups.get(key) ?? []), candidate]);
+  }
+  const candidates = Array.from(groups.values()).map((group) => ({
+    ...group[0]!,
+    content: group
+      .slice(1)
+      .reduce(
+        (content, candidate) => mergeImportContent(content, candidate.content),
+        group[0]!.content,
+      ),
+    sources: combinedCitations(...group.map((candidate) => candidate.sources)),
+  }));
+  const matched =
+    target === "profile"
+      ? candidates.map((candidate) => ({
+          itemId: candidate.id,
+          candidateIds: [...groups.values()]
+            .find((group) => group[0]?.id === candidate.id)!
+            .map((candidate) => candidate.id),
+          facts: duplicateFacts(candidate.content, facts),
+        }))
+      : [];
+  const allInputs = Array.from(
+    new Map(
+      [
+        ...inputs,
+        ...matched.flatMap((match) =>
+          match.facts.flatMap((fact) => [
+            { kind: "profile" as const, id: fact.id, revision: fact.revision },
+            ...fact.sources.map((citation) => ({ kind: "source" as const, ...citation.source })),
+          ]),
+        ),
+      ].map((ref) => [`${ref.kind}:${ref.id}`, ref]),
+    ).values(),
+  );
+  const review = prepareReview(
     {
       kind: "profile-plan",
       text: "候选资料修改计划",
       questions: batch.questions,
-      changes: batch.candidates.map((candidate) => ({
+      changes: candidates.map((candidate) => ({
         id: candidate.id,
         target,
         before: "",
@@ -355,6 +551,23 @@ export function extractionReview(
         },
       })),
     },
-    { target, facts, sources, inputs, taskId: batch.taskId, attemptId: batch.attemptId },
+    { target, facts, sources, inputs: allInputs, taskId: batch.taskId, attemptId: batch.attemptId },
   );
+  if (target !== "profile") return review;
+  return ProfileReviewSchema.parse({
+    ...review,
+    ...(manual
+      ? {
+          proposals: review.proposals.map((proposal) => ({
+            ...proposal,
+            origin: { kind: "user" },
+          })),
+        }
+      : {}),
+    importReview: {
+      batchId: batch.id,
+      manual,
+      matches: matched.filter((match) => review.changes.some((item) => item.id === match.itemId)),
+    },
+  });
 }

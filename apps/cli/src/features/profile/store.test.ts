@@ -175,7 +175,7 @@ describe("SQLite profile persistence", () => {
             profileReview: null,
           });
           expect(migrated.getFact(fact.id)).toEqual(fact);
-          expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
+          expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
           expect(
             JSON.parse(
               String(

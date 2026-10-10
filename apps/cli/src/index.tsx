@@ -17,7 +17,8 @@ Ctrl+P 命令面板。Ctrl+A 全选输入，Ctrl+Backspace 删词；Ctrl+C 复�
 /model 编辑模型配置，Ctrl+S 保存；凭据只填环境变量名，支持 OpenAI-compatible 服务。
 /extract 提取当前文字或图片；纯图片先确认用途，图片能力需明确支持。
 /propose 生成资料修改计划，/plan 审阅；接受、编辑、排除和讨论只改变计划。
-/review-extraction 审阅提取候选；汇总后“确认并更新个人资料”，简历事务待 P2。
+/review-extraction 审阅提取候选，明确新建／合并／忽略；/organize-import 无模型手动整理文字原文。
+汇总后“确认并更新个人资料”；重启恢复答案与编辑，再核对修订，不自动提交。简历事务待 P2。
 /cancel 或 Ctrl+X 停止任务，/retry 显式按原快照创建新执行；重启不会自动请求。
 无需 Provider 即可新增、编辑基本信息、任职、项目和技能自评。
 /demo 仅模拟流式输出，不调用网络。
