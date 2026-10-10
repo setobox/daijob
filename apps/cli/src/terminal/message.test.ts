@@ -83,4 +83,13 @@ describe("message fragments", () => {
     expect(history.entries).toHaveLength(100);
     expect(history.entries[0]).toBe("2");
   });
+  it("sends all 158 JD lines in order after editing and never retains executable controls", () => {
+    const jd = Array.from({ length: 158 }, (_, i) => `JD${i + 1} 中文👩‍💻 /quit`).join("\n");
+    const value = insertMessage(insertMessage(emptyMessage(), "前言\n"), jd + "\u0003\u0013", true);
+    expect(messageView(value).text).toBe("前言\n[Pasted text #1 +158 lines]");
+    const revised = replacePaste(value, 1, `${jd}（已核对）`);
+    const sent = messageText(insertMessage(revised, "\n结尾"));
+    expect(sent).toBe(`前言\n${jd}（已核对）\n结尾`);
+    expect(recordMessage(emptyMessageHistory(), sent).entries).toEqual([sent]);
+  });
 });

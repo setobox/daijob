@@ -3,6 +3,10 @@ import { StringDecoder } from "node:string_decoder";
 
 export type MouseEvent =
   | { kind: "click"; x: number; y: number }
+  | { kind: "move"; x: number; y: number }
+  | { kind: "drag"; x: number; y: number }
+  | { kind: "up"; x: number; y: number }
+  | { kind: "right-click"; x: number; y: number }
   | { kind: "wheel"; x: number; y: number; direction: -1 | 1 };
 export type MouseSource = { subscribe: (handler: (event: MouseEvent) => void) => () => void };
 export type TerminalPacket = { kind: "text"; text: string } | { kind: "mouse"; event: MouseEvent };
@@ -45,17 +49,19 @@ export function mouseParser() {
               const button = Number(match[1]);
               const x = Number(match[2]) - 1;
               const y = Number(match[3]) - 1;
-              if (
-                [button, x, y].every(Number.isSafeInteger) &&
-                x >= 0 &&
-                y >= 0 &&
-                button <= 95 &&
-                !(button & 32) &&
-                match[4] === "M"
-              ) {
+              if ([button, x, y].every(Number.isSafeInteger) && x >= 0 && y >= 0 && button <= 95) {
                 const base = button & 67;
-                if (base === 0) packets.push({ kind: "mouse", event: { kind: "click", x, y } });
-                if (base === 64 || base === 65)
+                const motion = Boolean(button & 32);
+                if (base === 0)
+                  packets.push({
+                    kind: "mouse",
+                    event: { kind: match[4] === "m" ? "up" : motion ? "drag" : "click", x, y },
+                  });
+                if (base === 3 && motion)
+                  packets.push({ kind: "mouse", event: { kind: "move", x, y } });
+                if (base === 2 && !motion && match[4] === "M")
+                  packets.push({ kind: "mouse", event: { kind: "right-click", x, y } });
+                if ((base === 64 || base === 65) && match[4] === "M")
                   packets.push({
                     kind: "mouse",
                     event: { kind: "wheel", x, y, direction: base === 64 ? -1 : 1 },
@@ -114,7 +120,12 @@ export function createMouseInput(source: RawInput) {
     scheduled = setImmediate(() => {
       scheduled = undefined;
       const packet = queue.shift();
-      if (packet?.kind === "text") stdin.write(packet.text);
+      if (packet?.kind === "text")
+        stdin.write(
+          process.env.WT_SESSION && !packet.text.startsWith(escape)
+            ? packet.text.replaceAll("\b", "\u001b[127;5u")
+            : packet.text,
+        );
       else if (packet?.kind === "mouse") for (const handler of handlers) handler(packet.event);
       // Ink consumes readable data before the next packet is dispatched.
       pump();
@@ -156,5 +167,5 @@ export function createMouseInput(source: RawInput) {
     },
   };
 }
-export const mouseEnable = "\u001b[?1000h\u001b[?1006h";
-export const mouseDisable = "\u001b[?1000l\u001b[?1006l";
+export const mouseEnable = "\u001b[?1003h\u001b[?1006h";
+export const mouseDisable = "\u001b[?1003l\u001b[?1000l\u001b[?1006l";

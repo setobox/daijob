@@ -1,13 +1,24 @@
 import type { Key } from "ink";
-import { editKey, graphemes, plainText, layoutText, type Editor } from "./editor.ts";
+import {
+  editKey,
+  graphemes,
+  plainText,
+  layoutText,
+  selectionRange,
+  type Editor,
+} from "./editor.ts";
 import { moveLogicalLine } from "./navigation.ts";
 
-type Part = { kind: "text"; text: string } | { kind: "paste"; id: number; text: string };
+export type PasteEdit = { value: Editor; top: number | undefined };
+type Part =
+  | { kind: "text"; text: string }
+  | { kind: "paste"; id: number; text: string; editing?: PasteEdit };
 export type MessageDraft = {
   parts: Part[];
   cursor: number;
   nextId: number;
   selected: number | null;
+  anchor?: number;
 };
 export const emptyMessage = (): MessageDraft => ({
   parts: [],
@@ -22,9 +33,29 @@ const partText = (part: Part) => (part.kind === "paste" ? pasteLabel(part) : par
 export function messageView(draft: MessageDraft) {
   const text = draft.parts.map(partText).join("");
   const cursor = graphemes(draft.parts.slice(0, draft.cursor).map(partText).join("")).length;
-  return { text, cursor };
+  return {
+    text,
+    cursor,
+    ...(draft.anchor === undefined
+      ? {}
+      : { anchor: graphemes(draft.parts.slice(0, draft.anchor).map(partText).join("")).length }),
+  };
 }
+export const selectedMessageText = (draft: MessageDraft) => {
+  const [start, end] = selectionRange(draft);
+  return draft.parts
+    .slice(start, end)
+    .map((part) => part.text)
+    .join("");
+};
 export function insertMessage(draft: MessageDraft, text: string, paste = false): MessageDraft {
+  const [start, end] = selectionRange(draft);
+  if (start !== end)
+    draft = {
+      ...draft,
+      parts: [...draft.parts.slice(0, start), ...draft.parts.slice(end)],
+      cursor: start,
+    };
   const clean = plainText(text);
   const folded = paste && (clean.split("\n").length >= 6 || graphemes(clean).length > 500);
   const additions: Part[] = folded
@@ -69,49 +100,51 @@ function cursorFromDisplay(draft: MessageDraft, displayCursor: number) {
   return draft.parts.length;
 }
 export function editMessage(draft: MessageDraft, text: string, key: Key): MessageDraft {
+  const [start, end] = selectionRange(draft);
+  const deleting = key.backspace || key.delete || (key.ctrl && ["w", "u", "k"].includes(text));
+  if (deleting && start !== end) return insertMessage(draft, "");
   const index = key.backspace ? draft.cursor - 1 : draft.cursor;
   const target = draft.parts[index];
-  if ((key.backspace || key.delete) && target?.kind === "paste" && draft.selected !== target.id)
-    return { ...draft, selected: target.id };
-  if (key.backspace || key.delete) {
-    if (!target) return draft;
-    return {
-      ...draft,
-      parts: draft.parts.filter((_, i) => i !== index),
-      cursor: key.backspace ? Math.max(0, draft.cursor - 1) : draft.cursor,
-      selected: null,
-    };
-  }
-  if (key.leftArrow || key.rightArrow)
-    return {
-      ...draft,
-      cursor: Math.max(0, Math.min(draft.parts.length, draft.cursor + (key.leftArrow ? -1 : 1))),
-      selected: null,
-    };
   if (
+    (key.backspace || key.delete) &&
+    !key.ctrl &&
+    !key.meta &&
+    target?.kind === "paste" &&
+    draft.selected !== target.id
+  )
+    return { ...draft, selected: target.id };
+  const virtual: Editor = {
+    text: draft.parts.map((part) => (part.kind === "paste" ? "\ufffc" : part.text)).join(""),
+    cursor: draft.cursor,
+    ...(draft.anchor === undefined ? {} : { anchor: draft.anchor }),
+  };
+  if (
+    key.leftArrow ||
+    key.rightArrow ||
     key.home ||
     key.end ||
     key.upArrow ||
     key.downArrow ||
     (key.ctrl && ["a", "e"].includes(text))
-  )
+  ) {
+    const next = editKey(virtual, text, key);
+    const { anchor: _anchor, ...rest } = draft;
     return {
-      ...draft,
-      cursor: cursorFromDisplay(draft, editKey(messageView(draft), text, key).cursor),
+      ...rest,
+      cursor: next.cursor,
+      ...(next.anchor === undefined ? {} : { anchor: next.anchor }),
       selected: null,
     };
-  if (key.ctrl && (text === "u" || text === "k")) {
-    const virtual = {
-      text: draft.parts.map((part) => (part.kind === "paste" ? "\ufffc" : part.text)).join(""),
-      cursor: draft.cursor,
-    };
-    const edited = editKey(virtual, text, key);
-    const removed = graphemes(virtual.text).length - graphemes(edited.text).length;
-    const start = text === "u" ? edited.cursor : draft.cursor;
+  }
+  if (deleting) {
+    const next = editKey(virtual, text, key);
+    const removed = draft.parts.length - graphemes(next.text).length;
+    const from = Math.min(draft.cursor, next.cursor);
+    const { anchor: _anchor, ...rest } = draft;
     return {
-      ...draft,
-      parts: draft.parts.filter((_, i) => i < start || i >= start + removed),
-      cursor: edited.cursor,
+      ...rest,
+      parts: [...draft.parts.slice(0, from), ...draft.parts.slice(from + removed)],
+      cursor: next.cursor,
       selected: null,
     };
   }
@@ -123,7 +156,15 @@ export function replacePaste(draft: MessageDraft, id: number, text: string): Mes
   return {
     ...draft,
     parts: draft.parts.map((part) =>
-      part.kind === "paste" && part.id === id ? { ...part, text: plainText(text) } : part,
+      part.kind === "paste" && part.id === id ? { kind: "paste", id, text: plainText(text) } : part,
+    ),
+  };
+}
+export function editPaste(draft: MessageDraft, id: number, editing: PasteEdit): MessageDraft {
+  return {
+    ...draft,
+    parts: draft.parts.map((part) =>
+      part.kind === "paste" && part.id === id ? { ...part, editing } : part,
     ),
   };
 }
@@ -164,7 +205,7 @@ export function clickMessage(draft: MessageDraft, columns: number, x: number, y:
   const cursor = cursorFromDisplay(draft, displayCursor);
   const part = draft.parts[cursor];
   return {
-    draft: { ...draft, cursor, selected: part?.kind === "paste" ? part.id : null },
+    draft: { ...draft, cursor, anchor: cursor, selected: part?.kind === "paste" ? part.id : null },
     paste: part?.kind === "paste" ? part : undefined,
   };
 }

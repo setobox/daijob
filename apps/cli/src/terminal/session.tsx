@@ -2,6 +2,7 @@ import { render, type RenderOptions } from "ink";
 import { App } from "./app.tsx";
 import type { ProfileStore } from "../features/profile/store.ts";
 import { createMouseInput, mouseEnable, mouseDisable } from "./mouse.ts";
+import { createClipboard } from "./clipboard.ts";
 
 /** Own terminal teardown, including exceptions outside the React tree. */
 export async function runTerminal(
@@ -23,11 +24,19 @@ export async function runTerminal(
     instance?.unmount();
   };
   try {
-    instance = render(<App store={store} {...(adapter ? { mouse: adapter.mouse } : {})} />, {
-      ...options,
-      ...(adapter ? { stdin: adapter.stdin } : {}),
-      alternateScreen: true,
-    });
+    instance = render(
+      <App
+        store={store}
+        clipboard={createClipboard()}
+        {...(adapter ? { mouse: adapter.mouse } : {})}
+      />,
+      {
+        ...options,
+        ...(adapter ? { stdin: adapter.stdin } : {}),
+        alternateScreen: true,
+        exitOnCtrlC: false,
+      },
+    );
     if (adapter) {
       output.write(mouseEnable);
       adapter.start();

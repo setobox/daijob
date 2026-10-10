@@ -6,12 +6,14 @@ const help = `DAIJOB — 个人职业资料与 Markdown 简历定制
 
 用法：daijob [--help] [--version] [--data-dir <目录>]
 
-交互终端：方向键边界切区，点击聚焦，滚轮就地滚动；Tab 仍可切区。
-Ctrl+P 命令面板，Ctrl+C 退出。输入上下键：逻辑行 → 本次运行历史 → 区域。
+交互终端：Tab/Shift+Tab 切换导航页，导航方向键立即切页；点击聚焦，滚轮就地滚动。
+Ctrl+P 命令面板。Ctrl+A 全选输入，Ctrl+Backspace 删词；Ctrl+C 复制选区，无选区时退出。
+输入可拖选、右键粘贴；整页复制用 Shift+拖选及终端复制。输入上下键：逻辑行 → 历史 → 区域。
 聊天 Enter 发送，Shift+Enter / Ctrl+J 换行；表单 Ctrl+S 保存。
 长粘贴折叠但保留全文，Ctrl+O 展开；未配置模型时保留输入。
 无需 Provider 即可新增、编辑基本信息、任职、项目和技能自评。
 /demo 仅模拟流式输出，/cancel 或 Ctrl+X 取消，不调用网络。
+/demo-fail、/demo-interrupt 模拟当前任务失败或中断，保留部分输出。
 /demo-panel 测试分题面板；/demo-revise 模拟讨论后新版，均不写业务资料。
 数据目录：--data-dir > DAIJOB_DATA_DIR > ~/.daijob/tui
 非 TTY 只输出帮助，不打开数据库。

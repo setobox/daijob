@@ -13,18 +13,34 @@ import {
   interactionSummary,
   type Interaction,
 } from "../features/interaction/plan.ts";
-import type { MessageDraft, MessageHistory } from "./message.ts";
+import type { MessageDraft, MessageHistory, PasteEdit } from "./message.ts";
 import {
   ProfileForm,
   createFormDraft,
   type FormDraft,
   type ProfileFormHandle,
 } from "../features/profile/form.tsx";
-import { advanceDemo, cancelDemo, createDemo, type Demo } from "../features/tasks/demo.ts";
-import { commands, matchingCommands, type CommandId } from "./commands.ts";
-import { editor, editorView, editKey, insertText, layoutText, plainText } from "./editor.ts";
+import {
+  advanceDemo,
+  cancelDemo,
+  createDemo,
+  failDemo,
+  interruptDemo,
+  type Demo,
+} from "../features/tasks/demo.ts";
+import { commands, type CommandId } from "./commands.ts";
+import {
+  editor,
+  editorView,
+  editKey,
+  insertText,
+  layoutText,
+  plainText,
+  selectedText,
+} from "./editor.ts";
 import { EditorView } from "./editor-view.tsx";
-import { TerminalInput, useTerminalInput } from "./input.tsx";
+import { TerminalInput, useTerminalInput, useClipboardFeedback, usePointer } from "./input.tsx";
+import type { Clipboard } from "./clipboard.ts";
 import {
   emptyMessage,
   emptyMessageHistory,
@@ -34,12 +50,13 @@ import {
   editMessage,
   navigateMessage,
   recordMessage,
-  fromMessageText,
   clickMessage,
   adjacentPaste,
   replacePaste,
+  editPaste,
   removePaste,
   cursorAt,
+  selectedMessageText,
 } from "./message.ts";
 import {
   Conversation,
@@ -50,7 +67,7 @@ import {
   type ConversationView,
 } from "./conversation.tsx";
 import { clamp, contains, fit, linkPositions, workspaceLayout } from "./layout.ts";
-import { Lines, Links, palette, type Line, type Theme } from "./surface.tsx";
+import { Lines, Links, palette, SurfaceTheme, type Line, type Theme } from "./surface.tsx";
 import type { MouseSource, MouseEvent } from "./mouse.ts";
 
 type Page = "chat" | "me" | "jobs" | "resume" | "settings";
@@ -69,15 +86,25 @@ const themes: { id: Theme; label: string }[] = [
   { id: "light", label: "浅色" },
   { id: "none", label: "无彩色" },
 ];
-export function App({ store, mouse }: { store: ProfileStore; mouse?: MouseSource }) {
+export function App({
+  store,
+  mouse,
+  clipboard,
+}: {
+  store: ProfileStore;
+  mouse?: MouseSource;
+  clipboard?: Clipboard;
+}) {
   return (
-    <TerminalInput {...(mouse ? { mouse } : {})}>
+    <TerminalInput {...(mouse ? { mouse } : {})} {...(clipboard ? { clipboard } : {})}>
       <Workspace store={store} />
     </TerminalInput>
   );
 }
 function Workspace({ store }: { store: ProfileStore }) {
   const { exit } = useApp();
+  const clipboardFeedback = useClipboardFeedback();
+  const pointer = usePointer();
   const { columns, rows } = useWindowSize();
   const [facts, setFacts] = useState(() => store.listFacts());
   const [page, setPage] = useState<Page>("chat");
@@ -122,10 +149,22 @@ function Workspace({ store }: { store: ProfileStore }) {
             : change,
       }));
   };
-  const [longEdit, setLongEdit] = useState<{ id: number; value: ReturnType<typeof editor> } | null>(
-    null,
-  );
-  const [longTop, setLongTop] = useState<number | undefined>();
+  const [longEditId, setLongEditId] = useState<number | null>(null);
+  const drag = useRef<"input" | "long" | null>(null);
+  const longPart = message.parts.find((part) => part.kind === "paste" && part.id === longEditId);
+  const longEdit =
+    longPart?.kind === "paste"
+      ? {
+          id: longPart.id,
+          ...(longPart.editing ?? { value: editor(longPart.text), top: undefined }),
+        }
+      : null;
+  const longTop = longEdit?.top;
+  function setLongEdit(next: (PasteEdit & { id: number }) | null) {
+    setLongEditId(next?.id ?? null);
+    if (next)
+      setMessage((current) => editPaste(current, next.id, { value: next.value, top: next.top }));
+  }
   const [messages, setMessages] = useState<string[]>([]);
   const [demoOwner, setDemoOwner] = useState("");
   const [conversationViews, setConversationViews] = useState<Record<string, ConversationView>>({});
@@ -155,6 +194,11 @@ function Workspace({ store }: { store: ProfileStore }) {
     (chatView.mode === "reading" || (chatView.mode === "auto" && running && demoOwner === owner));
   const split = splitConversation(layout.content, expanded);
   const bodyRect = split.business;
+  const longActionRect = {
+    ...layout.content,
+    y: layout.content.y + layout.content.height - 1,
+    height: 1,
+  };
   const showConversation = page === "chat" && !overlay;
   function updateChat(change: Partial<ConversationView>) {
     setConversationViews((current) => ({
@@ -168,9 +212,7 @@ function Workspace({ store }: { store: ProfileStore }) {
         ? adjacentPaste(message)
         : message.parts.find((part) => part.kind === "paste" && part.id === id);
     if (part?.kind === "paste") {
-      setLongEdit((current) =>
-        current?.id === part.id ? current : { id: part.id, value: editor(part.text) },
-      );
+      setLongEditId(part.id);
       setOverlay("long-text");
     }
   }
@@ -191,7 +233,7 @@ function Workspace({ store }: { store: ProfileStore }) {
     );
   } else if (overlay === "help") {
     addText(
-      "聊天：Enter 发送 · Shift+Enter / Ctrl+J 换行\n长文本：Ctrl+O 展开 · 两次退格删除\n表单：Ctrl+S 保存 · Esc 暂离\nTab 切区 · 方向键移动\nCtrl+P 命令 · Esc 返回\nCtrl+X 停止 · Ctrl+C 退出\n滚轮只滚动指针所在区域\n草稿仅在本次运行保留",
+      "聊天：Enter 发送 · Shift+Enter / Ctrl+J 换行\n输入：Ctrl+A 全选 · 拖动选择 · Ctrl+Backspace 删词\nCtrl+C 复制选区；无选区时退出\n右键粘贴 · 整页复制用 Shift+拖选后终端复制\n长文本：Ctrl+O 展开 · 两次退格删除\n表单：Ctrl+S 保存 · Esc 暂离\nTab / Shift+Tab 切页 · 导航方向键立即切页\nCtrl+P 命令 · Esc 返回\nCtrl+X 停止 · /quit 退出\n滚轮只滚动指针所在区域\n草稿仅在本次运行保留",
     );
     lines.push({ text: "关闭帮助", action: "back" });
   } else if (overlay === "more") {
@@ -327,6 +369,22 @@ function Workspace({ store }: { store: ProfileStore }) {
       },
     }));
   }
+  function cyclePage(direction: -1 | 1) {
+    const next =
+      navigation[
+        (navigation.findIndex((item) => item.id === page) + direction + navigation.length) %
+          navigation.length
+      ]!;
+    setPanelOpen(false);
+    go(next.id);
+    setNavIndex(
+      Math.max(
+        0,
+        nav.findIndex((item) => item.id === next.id || item.id === "more"),
+      ),
+    );
+    setFocus("navigation");
+  }
   function go(next: Page) {
     setPage(next);
     setOverlay(null);
@@ -440,10 +498,21 @@ function Workspace({ store }: { store: ProfileStore }) {
           setNotice("本地模拟已开始；不会写入资料");
         }
         break;
-      case "cancel":
-        setDemo((current) => (current ? cancelDemo(current) : null));
-        setNotice("已停止模拟");
+      case "demo-fail":
+      case "demo-interrupt":
+      case "cancel": {
+        if (!running) {
+          setNotice("当前没有进行中的模拟");
+          break;
+        }
+        const stop =
+          id === "demo-fail" ? failDemo : id === "demo-interrupt" ? interruptDemo : cancelDemo;
+        setDemo((current) => (current ? stop(current) : null));
+        setNotice(
+          `本地模拟${id === "demo-fail" ? "失败" : id === "demo-interrupt" ? "已中断" : "已停止"}；部分输出已保留`,
+        );
         break;
+      }
       case "quit":
         exit();
         break;
@@ -512,6 +581,10 @@ function Workspace({ store }: { store: ProfileStore }) {
   }
   useTerminalInput(
     (text, key) => {
+      if (key.tab) {
+        cyclePage(key.shift ? -1 : 1);
+        return;
+      }
       if (key.ctrl && text === "p") {
         setOverlay((current) => (current ? null : "commands"));
         return;
@@ -526,8 +599,7 @@ function Workspace({ store }: { store: ProfileStore }) {
           setLongEdit(null);
           setOverlay(null);
         } else {
-          setLongEdit({ ...longEdit, value: editKey(longEdit.value, text, key) });
-          setLongTop(undefined);
+          setLongEdit({ ...longEdit, value: editKey(longEdit.value, text, key), top: undefined });
         }
         return;
       }
@@ -539,26 +611,6 @@ function Workspace({ store }: { store: ProfileStore }) {
       }
       if (key.ctrl && text === "x") {
         runCommand("cancel");
-        return;
-      }
-      if (key.tab) {
-        const suggestions = input.text.startsWith("/") ? matchingCommands(input.text) : [];
-        if (
-          focus === "input" &&
-          !key.shift &&
-          suggestions.length &&
-          !commands.some((item) => `/${item.id}` === input.text)
-        ) {
-          setMessage(fromMessageText(`/${suggestions[0]?.id}`));
-          return;
-        }
-        const order: Focus[] = expanded
-          ? ["navigation", "content", "conversation", "input"]
-          : ["navigation", "content", "input"];
-        setFocus(
-          order[(order.indexOf(focus) + (key.shift ? order.length - 1 : 1)) % order.length] ??
-            "input",
-        );
         return;
       }
       if (focus === "conversation") {
@@ -593,7 +645,7 @@ function Workspace({ store }: { store: ProfileStore }) {
         return;
       }
       if (focus === "input") {
-        if (key.upArrow || key.downArrow) {
+        if ((key.upArrow || key.downArrow) && !key.shift && !key.ctrl) {
           const result = navigateMessage(message, history, key.upArrow ? -1 : 1);
           if (!result) {
             if (key.upArrow) setFocus("content");
@@ -613,8 +665,7 @@ function Workspace({ store }: { store: ProfileStore }) {
         return;
       }
       if (focus === "navigation") {
-        if (key.leftArrow || key.rightArrow)
-          setNavIndex((navIndex + (key.leftArrow ? nav.length - 1 : 1)) % nav.length);
+        if (key.leftArrow || key.rightArrow) cyclePage(key.leftArrow ? -1 : 1);
         else if (key.return) {
           const target = nav[clamp(navIndex, nav.length - 1)];
           if (target?.id === "more") setOverlay("more");
@@ -643,7 +694,7 @@ function Workspace({ store }: { store: ProfileStore }) {
     },
     (text) => {
       if (overlay === "long-text" && longEdit)
-        setLongEdit({ ...longEdit, value: insertText(longEdit.value, text) });
+        setLongEdit({ ...longEdit, value: insertText(longEdit.value, text), top: undefined });
       if (!overlay && focus === "input") {
         setMessage((value) => insertMessage(value, text, true));
         setInputTop(undefined);
@@ -654,20 +705,68 @@ function Workspace({ store }: { store: ProfileStore }) {
       columns >= 24 &&
       rows >= 12,
     onMouse,
+    () =>
+      overlay === "long-text" && longEdit
+        ? selectedText(longEdit.value)
+        : !overlay && focus === "input"
+          ? selectedMessageText(message)
+          : "",
   );
   function onMouse(event: MouseEvent) {
-    if (overlay === "long-text" && longEdit) {
-      if (event.kind === "wheel") {
+    if (event.kind === "up") {
+      drag.current = null;
+      return;
+    }
+    if (event.kind === "move" || event.kind === "right-click") return;
+    if (event.kind === "drag") {
+      if (drag.current === "long" && overlay === "long-text" && longEdit) {
         const view = editorView(
           longEdit.value,
           layout.content.width,
           layout.content.height - 1,
           longTop,
         );
-        setLongTop(clamp(view.top + event.direction * 3, view.maxTop));
+        const cursor = cursorAt(
+          longEdit.value,
+          layout.content.width,
+          event.x - layout.content.x,
+          event.y - layout.content.y + view.top,
+        );
+        setLongEdit({
+          ...longEdit,
+          value: {
+            ...longEdit.value,
+            cursor,
+            anchor: longEdit.value.anchor ?? longEdit.value.cursor,
+          },
+        });
+      } else if (drag.current === "input" && !overlay) {
+        const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
+        const result = clickMessage(
+          message,
+          layout.editor.width,
+          event.x - layout.editor.x,
+          event.y - layout.editor.y + view.top,
+        );
+        setMessage({ ...result.draft, anchor: message.anchor ?? message.cursor, selected: null });
+      } else if (formVisible && !overlay) formHandle.current?.onMouse(event);
+      return;
+    }
+    if (event.kind === "click") drag.current = null;
+    if (overlay === "long-text" && longEdit) {
+      if (event.kind === "wheel") {
+        if (!contains({ ...layout.content, height: layout.content.height - 1 }, event.x, event.y))
+          return;
+        const view = editorView(
+          longEdit.value,
+          layout.content.width,
+          layout.content.height - 1,
+          longTop,
+        );
+        setLongEdit({ ...longEdit, top: clamp(view.top + event.direction * 3, view.maxTop) });
         return;
       }
-      if (event.kind === "click" && event.y === layout.content.y + layout.content.height - 1) {
+      if (event.kind === "click" && contains(longActionRect, event.x, event.y)) {
         setMessage((current) => replacePaste(current, longEdit.id, longEdit.value.text));
         setLongEdit(null);
         setOverlay(null);
@@ -678,16 +777,19 @@ function Workspace({ store }: { store: ProfileStore }) {
           layout.content.height - 1,
           longTop,
         );
+        const cursor = cursorAt(
+          longEdit.value,
+          layout.content.width,
+          event.x - layout.content.x,
+          event.y - layout.content.y + view.top,
+        );
+        drag.current = "long";
         setLongEdit({
           ...longEdit,
           value: {
             ...longEdit.value,
-            cursor: cursorAt(
-              longEdit.value,
-              layout.content.width,
-              event.x - layout.content.x,
-              event.y - layout.content.y + view.top,
-            ),
+            cursor,
+            anchor: cursor,
           },
         });
       }
@@ -749,6 +851,7 @@ function Workspace({ store }: { store: ProfileStore }) {
           event.y - layout.editor.y + view.top,
         );
         setMessage(result.draft);
+        drag.current = "input";
         if (result.paste) openLongText(result.paste.id);
       } else {
         const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
@@ -763,160 +866,184 @@ function Workspace({ store }: { store: ProfileStore }) {
   const tooSmall = columns < 24 || rows < 12;
   if (tooSmall) return <Text>请放大终端至 24×12。Ctrl+C 退出。</Text>;
   return (
-    <Box flexDirection="column" width={columns} height={rows} paddingX={layout.margin}>
-      {layout.brandRows > 0 && (
-        <Text>
-          <Text {...(colors.blue ? { color: colors.blue } : {})} bold>
-            DAI
+    <SurfaceTheme value={colors}>
+      <Box flexDirection="column" width={columns} height={rows} paddingX={layout.margin}>
+        {layout.brandRows > 0 && (
+          <Text>
+            <Text {...(colors.blue ? { color: colors.blue } : {})} bold>
+              DAI
+            </Text>
+            <Text {...(colors.cyan ? { color: colors.cyan } : {})} bold>
+              JOB
+            </Text>{" "}
+            v0.1 · 大丈夫～
           </Text>
-          <Text {...(colors.cyan ? { color: colors.cyan } : {})} bold>
-            JOB
-          </Text>{" "}
-          v0.1 · 大丈夫～
-        </Text>
-      )}
-      <Links
-        links={nav}
-        rect={layout.navigation}
-        selected={
-          focus === "navigation"
-            ? (nav[clamp(navIndex, nav.length - 1)]?.id ?? page)
-            : columns < 40 && (page === "resume" || page === "settings")
-              ? "more"
-              : page
-        }
-        color={colors.blue}
-      />
-      <Text bold wrap="truncate">
-        {fit(
-          panelOpen && interaction
-            ? `交互计划 / ${interaction.plan.questions[interaction.index]?.title ?? interaction.plan.target.label}`
-            : formVisible && form && !overlay
-              ? `资料 / ${form.fact ? "编辑" : "新增"}${labels[form.type]} · 未保存`
-              : `${context}${page !== "chat" || overlay ? " · 返回" : " / 通用"}`,
-          layout.content.width,
         )}
-      </Text>
-      {panelOpen && interaction ? (
-        <InteractionPanel
-          state={interaction}
-          rect={{ ...layout.content, height: rows - layout.content.y }}
-          onChange={setInteraction}
-          onClose={() => {
-            setPanelOpen(false);
-            setFocus("input");
-          }}
-          onDiscuss={(id) => {
-            setDiscussionId(id);
-            setPanelOpen(false);
-            setFocus("input");
-            updateChat({ mode: "reading" });
-          }}
-          onConfirm={(revision) =>
-            setInteraction((current) =>
-              current ? confirmInteraction(current, revision, []) : null,
-            )
+        <Links
+          links={nav}
+          rect={layout.navigation}
+          selected={
+            focus === "navigation"
+              ? (nav[clamp(navIndex, nav.length - 1)]?.id ?? page)
+              : columns < 40 && (page === "resume" || page === "settings")
+                ? "more"
+                : page
           }
-          onAbandon={() =>
-            setInteraction((current) => (current ? abandonInteraction(current) : null))
-          }
+          color={colors.blue}
         />
-      ) : (
-        <>
-          {overlay === "long-text" && longEdit ? (
-            <Box height={layout.content.height} flexDirection="column">
-              <EditorView
-                value={longEdit.value}
-                columns={layout.content.width}
-                rows={layout.content.height - 1}
-                {...(longTop === undefined ? {} : { viewportTop: longTop })}
-                left={layout.content.x}
-                top={layout.content.y}
-                active
-              />
-              <Text>保存编辑 Ctrl+S · Esc 返回</Text>
-            </Box>
-          ) : formVisible && form && !overlay ? (
-            <ProfileForm
-              ref={formHandle}
-              type={form.type}
-              {...(form.fact ? { fact: form.fact } : {})}
-              {...(form.fact && store.getFact(form.fact.id)
-                ? { latest: store.getFact(form.fact.id)! }
-                : {})}
-              rect={bodyRect}
-              active={focus === "content"}
-              draft={form.draft}
-              onChange={(draft) => {
-                if (formId) setForms((current) => ({ ...current, [formId]: { ...form, draft } }));
-              }}
-              onClose={(discard) => {
-                closeForm(discard);
-                setFocus("input");
-              }}
-              onCommands={() => setOverlay("commands")}
-              onOutsideMouse={onMouse}
-              onSave={(content) => {
-                try {
-                  const saved = store.saveManual(content, form.fact);
-                  setFacts(store.listFacts());
-                  setSelectedId(saved.id);
-                  setSourceOpen(false);
-                  closeForm(true);
-                  setFocus("content");
-                  setNotice(`已保存${labels[content.type]} · 修订 ${saved.revision} · 用户自述`);
-                } catch (cause) {
-                  if (cause instanceof Error && cause.message.startsWith("资料已变更")) throw cause;
-                  throw new Error("保存失败，输入已保留；请检查数据目录或数据库", { cause });
-                }
-              }}
-            />
-          ) : (
-            <Lines lines={displayed} rect={bodyRect} top={top} />
+        <Text bold wrap="truncate" {...(colors.blue ? { color: colors.blue } : {})}>
+          {fit(
+            panelOpen && interaction
+              ? `交互计划 / ${interaction.plan.questions[interaction.index]?.title ?? interaction.plan.target.label}`
+              : formVisible && form && !overlay
+                ? `资料 / ${form.fact ? "编辑" : "新增"}${labels[form.type]} · 未保存`
+                : `${context}${page !== "chat" || overlay ? " · 返回" : ` / 通用${demo ? ` · 本地模拟 ${demoStatus(demo)}` : ""}`}`,
+            layout.content.width,
           )}
-          {expanded && (
-            <>
-              <Text wrap="truncate">
-                {columns < 40 ? "── 对话 · 收起 ──" : "── 对话 · 本地模拟 · 收起 ──"}
-              </Text>
-              <Conversation
-                demo={demo}
-                messages={messages}
-                rect={split.conversation}
-                view={chatView}
+        </Text>
+        {panelOpen && interaction ? (
+          <InteractionPanel
+            errorColor={colors.error}
+            onNavigate={cyclePage}
+            state={interaction}
+            rect={{ ...layout.content, height: rows - layout.content.y }}
+            onChange={setInteraction}
+            onClose={() => {
+              setPanelOpen(false);
+              setFocus("input");
+            }}
+            onDiscuss={(id) => {
+              setDiscussionId(id);
+              setPanelOpen(false);
+              setFocus("input");
+              updateChat({ mode: "reading" });
+            }}
+            onConfirm={(revision) =>
+              setInteraction((current) =>
+                current ? confirmInteraction(current, revision, []) : null,
+              )
+            }
+            onAbandon={() =>
+              setInteraction((current) => (current ? abandonInteraction(current) : null))
+            }
+          />
+        ) : (
+          <>
+            {overlay === "long-text" && longEdit ? (
+              <Box height={layout.content.height} flexDirection="column">
+                <EditorView
+                  value={longEdit.value}
+                  columns={layout.content.width}
+                  rows={layout.content.height - 1}
+                  {...(longTop === undefined ? {} : { viewportTop: longTop })}
+                  left={layout.content.x}
+                  top={layout.content.y}
+                  active
+                />
+                <Links
+                  links={[{ id: "save", label: "保存编辑 Ctrl+S · Esc 返回" }]}
+                  rect={longActionRect}
+                />
+              </Box>
+            ) : formVisible && form && !overlay ? (
+              <ProfileForm
+                errorColor={colors.error}
+                onNavigate={cyclePage}
+                ref={formHandle}
+                type={form.type}
+                {...(form.fact ? { fact: form.fact } : {})}
+                {...(form.fact && store.getFact(form.fact.id)
+                  ? { latest: store.getFact(form.fact.id)! }
+                  : {})}
+                rect={bodyRect}
+                active={focus === "content"}
+                draft={form.draft}
+                onChange={(draft) => {
+                  if (formId) setForms((current) => ({ ...current, [formId]: { ...form, draft } }));
+                }}
+                onClose={(discard) => {
+                  closeForm(discard);
+                  setFocus("input");
+                }}
+                onCommands={() => setOverlay("commands")}
+                onOutsideMouse={onMouse}
+                onSave={(content) => {
+                  try {
+                    const saved = store.saveManual(content, form.fact);
+                    setFacts(store.listFacts());
+                    setSelectedId(saved.id);
+                    setSourceOpen(false);
+                    closeForm(true);
+                    setFocus("content");
+                    setNotice(`已保存${labels[content.type]} · 修订 ${saved.revision} · 用户自述`);
+                  } catch (cause) {
+                    if (cause instanceof Error && cause.message.startsWith("资料已变更"))
+                      throw cause;
+                    throw new Error("保存失败，输入已保留；请检查数据目录或数据库", { cause });
+                  }
+                }}
               />
-            </>
-          )}
-          <Text>{"─".repeat(layout.input.width)}</Text>
-          <Box height={layout.editor.height}>
-            <Text>› </Text>
-            <EditorView
-              value={input}
-              columns={layout.editor.width}
-              rows={layout.editor.height}
-              left={layout.editor.x}
-              top={layout.editor.y}
-              active={focus === "input" && !overlay}
-              {...(inputTop === undefined ? {} : { viewportTop: inputTop })}
-            />
-          </Box>
-          <Text>{"─".repeat(layout.input.width)}</Text>
-          <Text wrap="truncate">
-            {fit(
-              message.selected !== null && !overlay
-                ? "长文本已选中 · Ctrl+O 编辑 · Ctrl+R 移除"
-                : overlay
-                  ? "Esc 返回 · ↑↓ 选择 · Enter 执行"
-                  : formVisible && focus === "content"
-                    ? "/ 命令 · Ctrl+S 保存 · Esc 暂离"
-                    : focus === "input"
-                      ? `/ 命令 · Enter 发送 · Ctrl+J 换行${history.index === null ? " · 未配置模型" : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
-                      : "/ 命令 · Tab 切区 · Enter 打开",
-              layout.content.width,
+            ) : (
+              <Lines lines={displayed} rect={bodyRect} top={top} />
             )}
-          </Text>
-        </>
-      )}
-    </Box>
+            {expanded && (
+              <>
+                <Text wrap="truncate" {...(colors.cyan ? { color: colors.cyan } : {})} underline>
+                  {columns < 40 ? "── 对话 · 收起 ──" : "── 对话 · 本地模拟 · 收起 ──"}
+                </Text>
+                <Conversation
+                  demo={demo}
+                  messages={messages}
+                  rect={split.conversation}
+                  view={chatView}
+                />
+              </>
+            )}
+            <Text {...(colors.muted ? { color: colors.muted } : {})}>
+              {"─".repeat(layout.input.width)}
+            </Text>
+            <Box height={layout.editor.height}>
+              <Text {...(colors.cyan ? { color: colors.cyan } : {})}>› </Text>
+              <EditorView
+                value={input}
+                columns={layout.editor.width}
+                rows={layout.editor.height}
+                left={layout.editor.x}
+                top={layout.editor.y}
+                active={focus === "input" && !overlay}
+                {...(inputTop === undefined ? {} : { viewportTop: inputTop })}
+              />
+            </Box>
+            <Text {...(colors.muted ? { color: colors.muted } : {})}>
+              {"─".repeat(layout.input.width)}
+            </Text>
+            <Text
+              wrap="truncate"
+              {...(colors.muted ? { color: colors.muted } : {})}
+              {...(pointer && contains(layout.footer, pointer.x, pointer.y) && colors.hover
+                ? { backgroundColor: colors.hover }
+                : {})}
+            >
+              {fit(
+                clipboardFeedback
+                  ? clipboardFeedback
+                  : message.selected !== null && !overlay
+                    ? "长文本已选中 · Ctrl+O 编辑 · Ctrl+R 移除"
+                    : overlay
+                      ? "Esc 返回 · ↑↓ 选择 · Enter 执行"
+                      : notice && showConversation && history.index === null
+                        ? notice
+                        : formVisible && focus === "content"
+                          ? "/ 命令 · Ctrl+S 保存 · Esc 暂离"
+                          : focus === "input"
+                            ? `/ 命令 · Enter 发送 · Ctrl+J 换行${history.index === null ? " · 未配置模型" : ` · 历史 ${history.index + 1}/${history.entries.length}`}`
+                            : "/ 命令 · Tab 切页 · ←→ 导航",
+                layout.content.width,
+              )}
+            </Text>
+          </>
+        )}
+      </Box>
+    </SurfaceTheme>
   );
 }
