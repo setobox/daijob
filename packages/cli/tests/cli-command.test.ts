@@ -14,6 +14,7 @@ test("runs only the selected subcommand and reserves TUI for the default path", 
   const root = createRootCommand({
     tui: command("tui"),
     help: command("help"),
+    provider: command("provider"),
     list: command("list"),
     agent: command("agent"),
     add: command("add"),

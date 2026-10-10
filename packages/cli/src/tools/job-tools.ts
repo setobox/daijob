@@ -1,3 +1,4 @@
+import { jobTaskTitle } from "../sessions/task-title.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SelectInteraction, SessionRecord } from "../domain/index.js";
@@ -143,7 +144,7 @@ export function createJobTool(
       try {
         session = await context.sessions.create({
           kind: "job",
-          title: `${created.job.company} / ${created.job.role}`,
+          title: `${created.job.company} · ${created.job.role}`,
           profileId,
           jobId: created.job.id,
         });
@@ -182,6 +183,7 @@ export function createJobTool(
           const owner = await context.sessions.get(context.sessionId);
           await context.sessions.save({
             ...owner,
+            title: jobTaskTitle(owner, created.job.company, created.job.role),
             profileId,
             jobId: created.job.id,
             updatedAt: createdAt,

@@ -1,3 +1,5 @@
+import { ModelRequestError } from "../providers/model-errors.js";
+import { LlmConfigError } from "../config.js";
 import { randomUUID } from "node:crypto";
 import { z, type ZodError } from "zod";
 import type {
@@ -22,6 +24,7 @@ import type {
 const persistedResultSchema = z.strictObject({
   output: z.unknown(),
   presentation: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("provider-open"), message: z.string() }),
     z.strictObject({ kind: z.literal("message"), message: z.string() }),
     z.strictObject({
       kind: z.literal("session-list"),
@@ -134,12 +137,22 @@ function createValidationInteraction(
     id: createId(),
     toolCallId,
     kind: "form",
-    title: "补充工具参数",
+    title: "补充任务信息",
     message: "缺少或无法识别必要参数，请补充后继续。",
     createdAt,
     fields: [...fieldPaths].map((fieldPath) => ({
       id: fieldPath.replaceAll(/[^a-z0-9._-]/giu, "-") || "input",
-      label: fieldPath,
+      label:
+        (
+          {
+            resumePath: "简历文件路径",
+            jd: "职位描述或本地文件路径",
+            sessionId: "目标记录",
+            profileId: "个人资料",
+            instructions: "修改要求",
+            fileName: "文件名",
+          } as Record<string, string>
+        )[fieldPath] ?? fieldPath,
       type: "text" as const,
       required: true,
     })),
@@ -229,7 +242,12 @@ export class ToolExecutor {
     invocation: ToolInvocationRecord,
     pendingInteraction?: PendingInteraction,
   ): Promise<SessionRecord> {
-    const session = setInvocation(owner, invocation, pendingInteraction);
+    const session = setInvocation(
+      owner,
+      invocation,
+      pendingInteraction ??
+        (invocation.toolId === "provider.manage" ? owner.pendingInteraction : undefined),
+    );
     await this.#sessions.save(session);
     return session;
   }
@@ -320,6 +338,7 @@ export class ToolExecutor {
       }
       return {
         status,
+        ...(error instanceof ModelRequestError || error instanceof LlmConfigError ? { error } : {}),
         toolCallId: invocation.toolCallId,
         message,
         reused: false,
@@ -339,6 +358,28 @@ export class ToolExecutor {
       };
     }
 
+    // Local read-only commands do not need an owner or a persisted invocation.
+    if (["help", "session.list", "provider.manage"].includes(request.toolId)) {
+      const parsed = definition.inputSchema.safeParse(request.input);
+      if (!parsed.success)
+        return {
+          status: "unavailable",
+          toolCallId: request.toolCallId,
+          reason: "无法识别参数。",
+          reused: false,
+        };
+      const output = await definition.execute(
+        await this.#context(request.entryPoint, request.sessionId, request.signal),
+        parsed.data,
+      );
+      return {
+        status: "completed",
+        toolCallId: request.toolCallId,
+        output,
+        presentation: definition.present(output),
+        reused: false,
+      };
+    }
     let owner = await this.#sessions.get(request.sessionId);
     const existing = owner.toolInvocations.find(
       (invocation) => invocation.toolCallId === request.toolCallId,
@@ -416,7 +457,7 @@ export class ToolExecutor {
       return terminalResult(cancelledInvocation);
     }
 
-    if (owner.pendingInteraction) {
+    if (owner.pendingInteraction && request.toolId !== "provider.manage") {
       return {
         status: "unavailable",
         toolCallId: request.toolCallId,

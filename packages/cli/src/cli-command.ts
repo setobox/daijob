@@ -4,6 +4,7 @@ type DaijobSubcommands = {
   [Name in
     | "tui"
     | "help"
+    | "provider"
     | "list"
     | "agent"
     | "add"

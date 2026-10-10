@@ -1,3 +1,5 @@
+import type { ModelRequestError } from "../providers/model-errors.js";
+import type { LlmConfigError } from "../config.js";
 import type { ZodType } from "zod";
 import type {
   JobRecord,
@@ -20,6 +22,7 @@ export type ToolAvailability =
     };
 
 export type ToolPresentation =
+  | { kind: "provider-open"; message: string }
   | {
       kind: "message";
       message: string;
@@ -155,6 +158,7 @@ export type ToolExecutionResult =
     }
   | {
       status: "failed" | "rejected" | "cancelled";
+      error?: ModelRequestError | LlmConfigError;
       toolCallId: string;
       message: string;
       reused: boolean;

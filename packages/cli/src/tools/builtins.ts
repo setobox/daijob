@@ -13,22 +13,23 @@ import {
 } from "./content-export-tool.js";
 
 const emptyInputSchema = z.strictObject({});
+const helpInputSchema = z.strictObject({ all: z.boolean().default(false) });
 const agentStartInputSchema = z.strictObject({
-  title: z.string().trim().min(1).default("通用 Agent"),
+  title: z.string().trim().min(1).default("自由对话"),
   profileId: z.string().trim().min(1).optional(),
 });
 const sessionDeleteInputSchema = z.strictObject({
   sessionId: z.string().trim().min(1),
 });
 
-const helpTool: ToolDefinition<z.infer<typeof emptyInputSchema>, { message: string }> = {
+const helpTool: ToolDefinition<z.infer<typeof helpInputSchema>, { message: string }> = {
   id: "help",
   title: "查看帮助",
   description: "展示当前 CLI 支持的命令与快捷操作。",
-  inputSchema: emptyInputSchema,
+  inputSchema: helpInputSchema,
   expose: { shell: true, slash: true, agent: true },
   checkAvailability: () => ({ available: true }),
-  async execute(context) {
+  async execute(context, input) {
     const owner = context.sessionSnapshot.find((session) => session.id === context.sessionId);
     const profileSession = context.sessionSnapshot.find(
       (session) => session.kind === "profile" && session.profileId === owner?.profileId,
@@ -36,14 +37,31 @@ const helpTool: ToolDefinition<z.infer<typeof emptyInputSchema>, { message: stri
     const jobSession = context.sessionSnapshot.find(
       (session) => session.kind === "job" && session.jobId === owner?.jobId,
     );
+    if (!input.all && context.entryPoint !== "shell")
+      return {
+        message: [
+          "常用操作",
+          "/job — 分析职位",
+          "/resume generate — 优化简历",
+          "/export — 保存内容",
+          "/provider — 模型配置",
+          "",
+          `我的资料：${profileSession?.title ?? "未选择"}`,
+          `当前职位：${jobSession?.title ?? "未选择"}`,
+          "",
+          "直接描述你的需求，我会引导你补充材料。",
+          "/help all 查看完整帮助 · Esc 返回",
+        ].join("\n"),
+      };
     return {
       message: [
         "当前上下文：",
-        `Profile：${profileSession?.title ?? owner?.profileId ?? "未选择"}`,
-        `Job：${jobSession?.title ?? owner?.jobId ?? "未选择"}`,
+        `我的资料：${profileSession?.title ?? owner?.profileId ?? "未选择"}`,
+        `当前职位：${jobSession?.title ?? owner?.jobId ?? "未选择"}`,
         "",
         "可用命令：",
         "/help — 查看帮助",
+        "/provider — 引导式管理模型配置",
         "/list — 返回会话列表",
         "/agent [标题] — 新建通用 Agent 会话",
         "/add <简历路径> — 导入并确认个人信息",
@@ -54,7 +72,8 @@ const helpTool: ToolDefinition<z.infer<typeof emptyInputSchema>, { message: stri
         "/delete [会话 ID] — 删除会话（必须确认）",
         "",
         "快捷键：↑↓ 选择，Enter/→ 确认，← 返回，Space 多选，PageUp/PageDown 滚动。",
-        "Esc、Ctrl+C、Ctrl+X 均需在两秒内按两次，分别用于返回、退出和删除。",
+        "Esc 单次返回或取消请求；Ctrl+C 取消请求，空闲时退出；Ctrl+X 打开删除确认。",
+        "高级兼容：Shell 的 --tool-call-id 保留用于已有自动化的交互恢复。",
       ].join("\n"),
     };
   },
@@ -239,6 +258,20 @@ export function createBuiltinToolRegistry(
   contentExportDependencies?: ContentExportToolDependencies,
 ): ToolRegistry {
   const registry = new ToolRegistry()
+    .register({
+      id: "provider.manage",
+      title: "模型配置",
+      description: "打开中文模型配置界面。",
+      inputSchema: emptyInputSchema,
+      expose: { shell: true, slash: true, agent: false },
+      checkAvailability: () => ({ available: true }),
+      async execute() {
+        return {};
+      },
+      present() {
+        return { kind: "provider-open", message: "打开模型配置" };
+      },
+    })
     .register(helpTool)
     .register(sessionListTool)
     .register(createAgentStartTool(profileDependencies?.profiles))

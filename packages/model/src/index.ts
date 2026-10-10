@@ -53,6 +53,8 @@ export function createModel({ languageModel }: CreateModelOptions): Model {
         return registered;
       }, {});
       const result = streamText({
+        // Errors are consumed through the response streams and sanitized by the application.
+        onError() {},
         model: languageModel,
         messages: request.messages,
         ...(request.system === undefined ? {} : { system: request.system }),

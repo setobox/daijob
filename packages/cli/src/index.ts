@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 
-import { defineCommand, runMain } from "citty";
+import { defineCommand } from "citty";
 import { render, renderToString } from "ink";
 import { createElement } from "react";
 import { createApplicationRuntime } from "./bootstrap.js";
 import { createRootCommand } from "./cli-command.js";
-import { LlmConfigError, loadLlmConfig } from "./config.js";
+import { CliInputError } from "./cli-errors.js";
+import { runCli } from "./cli-runner.js";
 import { DataStoreError, dataStoreErrorToUserMessage, discoverDataRoots } from "./storage/index.js";
 import type { ToolExecutionResult } from "./tools/index.js";
 import { App } from "./tui/app.js";
+import { ShellInteraction } from "./tui/shell-interaction.js";
+import type { PendingInteraction } from "./domain/index.js";
+import { ProviderWizard } from "./tui/provider-wizard.js";
 import { DataRootChoiceSummary, StartupApp } from "./tui/startup-app.js";
 
 function printToolResult(result: ToolExecutionResult): void {
@@ -18,43 +22,16 @@ function printToolResult(result: ToolExecutionResult): void {
   }
 
   if (result.status === "interaction-required") {
-    const nextStep =
+    const fields =
       result.interaction.kind === "form"
-        ? result.interaction.title === "确认个人信息"
-          ? "检查或修改后重新执行 add --confirm，并附加上面的 --tool-call-id；修改时可使用 --name、--role 和 --markdown。"
-          : "补充缺少的参数后重新执行命令，并附加上面的 --tool-call-id。"
-        : result.interaction.kind === "select"
-          ? "请在 TUI 中选择，或根据上面的 ID 使用相应 --profile、--job 或 --file 参数重新执行命令。"
-          : result.interaction.kind === "multi-select"
-            ? "选择后请重新执行 export --content <逗号分隔的内容 ID>，并附加上面的 --tool-call-id。"
-            : "确认后请重新执行命令，并附加 --confirm 与上面的 --tool-call-id。";
-    const formDetails =
-      result.interaction.kind === "form"
-        ? result.interaction.fields.flatMap((field) => [
-            "",
-            `${field.label}：`,
-            field.initialValue ?? "",
-          ])
+        ? result.interaction.fields
+            .filter((field) => field.required && !field.initialValue)
+            .map((field) => field.label)
         : [];
-    const selectionDetails =
-      result.interaction.kind === "select" || result.interaction.kind === "multi-select"
-        ? result.interaction.options.flatMap((option) => [
-            "",
-            `${option.label}：${option.id}`,
-            ...(option.description ? [option.description] : []),
-          ])
-        : [];
-    process.stdout.write(
-      [
-        result.interaction.message,
-        ...formDetails,
-        ...selectionDetails,
-        "",
-        `toolCallId: ${result.toolCallId}`,
-        nextStep,
-        "",
-      ].join("\n"),
+    process.stderr.write(
+      `${fields.length ? `缺少必要参数：${fields.join("、")}。` : result.interaction.message}\n此操作需要人工确认或选择。请进入 daijob 完成，或执行对应命令 --help 查看参数。\n`,
     );
+    process.exitCode = 1;
     return;
   }
 
@@ -66,24 +43,132 @@ function printToolResult(result: ToolExecutionResult): void {
   process.exitCode = 1;
 }
 
+async function promptInteraction(interaction: PendingInteraction): Promise<unknown> {
+  return new Promise((resolve) => {
+    const view = render(
+      createElement(ShellInteraction, {
+        interaction,
+        onComplete(value) {
+          view.unmount();
+          resolve(value);
+        },
+      }),
+      { exitOnCtrlC: false },
+    );
+  });
+}
+
 async function executeShellTool(input: {
   toolId: string;
   toolInput: unknown;
   approved?: boolean;
   toolCallId?: string;
-  requiresLlm?: boolean;
 }): Promise<void> {
+  if (input.toolId === "provider.manage" && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    process.stderr.write(
+      "请在交互式终端运行 daijob provider，或进入 daijob 后输入 /provider 管理模型配置。\n",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const required: Record<string, { field: string; usage: string }> = {
+    "session.delete": { field: "sessionId", usage: "daijob delete <sessionId>" },
+    "profile.add": { field: "resumePath", usage: "daijob add <简历路径>" },
+    "job.create": { field: "jd", usage: "daijob job <JD 文件或文本>" },
+  };
+  const operand = required[input.toolId];
+  if ((!process.stdin.isTTY || !process.stdout.isTTY) && operand && !input.toolCallId) {
+    const value =
+      typeof input.toolInput === "object" && input.toolInput !== null
+        ? (Reflect.get(input.toolInput, operand.field) as unknown)
+        : undefined;
+    if (typeof value !== "string" || !value.trim()) {
+      throw new CliInputError(`缺少必要参数 <${operand.field}>。\n用法：${operand.usage}`);
+    }
+  }
   try {
-    const runtime = await createApplicationRuntime(input.requiresLlm ? loadLlmConfig() : undefined);
-    const result = await runtime.executeCommand({
+    const runtime = await createApplicationRuntime();
+    const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+    const isLocal = ["help", "session.list", "provider.manage"].includes(input.toolId);
+    let toolInput = input.toolInput;
+    let target: string | undefined;
+    if (
+      input.toolId === "session.delete" &&
+      typeof toolInput === "object" &&
+      toolInput !== null &&
+      "sessionId" in toolInput
+    ) {
+      target = typeof toolInput.sessionId === "string" ? toolInput.sessionId : undefined;
+      if (!target && interactive) {
+        if (runtime.initialSessions.length === 0) {
+          process.stdout.write("暂无可删除的记录。\n");
+          return;
+        }
+        const value = await promptInteraction({
+          id: "delete-select",
+          toolCallId: "delete-select",
+          kind: "select",
+          title: "删除记录",
+          message: "选择要删除的记录：",
+          createdAt: new Date().toISOString(),
+          options: runtime.initialSessions.map((session) => ({
+            id: session.id,
+            label: session.title,
+          })),
+        });
+        if (typeof value !== "string") return;
+        target = value;
+        toolInput = { sessionId: target };
+      }
+    }
+    if (target && !runtime.initialSessions.some((session) => session.id === target)) {
+      throw new CliInputError("找不到目标记录。请执行 daijob list 查看现有记录。");
+    }
+    const resumedOwner = input.toolCallId
+      ? runtime.initialSessions.find((session) =>
+          session.toolInvocations.some((invocation) => invocation.toolCallId === input.toolCallId),
+        )
+      : undefined;
+    const ownerSessionId =
+      resumedOwner?.id ??
+      target ??
+      (runtime.initialSessionId ||
+        (isLocal ? "" : ((await runtime.createConversation?.())?.id ?? "")));
+    let result = await runtime.executeCommand({
       entryPoint: "shell",
-      sessionId: runtime.initialSessionId,
+      sessionId: ownerSessionId,
       toolId: input.toolId,
-      input: input.toolInput,
+      input: toolInput,
       ...(input.approved === undefined ? {} : { approved: input.approved }),
       ...(input.toolCallId === undefined ? {} : { toolCallId: input.toolCallId }),
     });
-    printToolResult(result);
+    while (interactive && result.status === "interaction-required") {
+      const value = await promptInteraction(result.interaction);
+      result = await runtime.resolveInteraction({
+        sessionId: ownerSessionId,
+        interactionId: result.interaction.id,
+        value,
+      });
+    }
+    if (
+      result.status === "completed" &&
+      result.presentation.kind === "provider-open" &&
+      runtime.providers
+    ) {
+      let saved = false;
+      const view = render(
+        createElement(ProviderWizard, {
+          service: runtime.providers,
+          onClose(value) {
+            saved = value;
+            view.unmount();
+          },
+        }),
+        { exitOnCtrlC: false },
+      );
+      await view.waitUntilExit();
+      process.stdout.write(saved ? "配置已保存并启用。\n" : "已取消配置。\n");
+    } else printToolResult(result);
   } catch (error) {
     if (error instanceof DataStoreError) {
       process.stderr.write(`${dataStoreErrorToUserMessage(error)}\n`);
@@ -97,6 +182,11 @@ async function executeShellTool(input: {
 const helpCommand = defineCommand({
   meta: { name: "help", description: "展示 daijob 命令帮助" },
   run: () => executeShellTool({ toolId: "help", toolInput: {}, approved: true }),
+});
+
+const providerCommand = defineCommand({
+  meta: { name: "provider", description: "引导式管理模型配置" },
+  run: () => executeShellTool({ toolId: "provider.manage", toolInput: {}, approved: true }),
 });
 
 const listCommand = defineCommand({
@@ -158,7 +248,6 @@ const addCommand = defineCommand({
         },
       },
       approved: args.confirm,
-      requiresLlm: !args.confirm && Boolean(args.resumePath),
       ...(args["tool-call-id"] === undefined ? {} : { toolCallId: args["tool-call-id"] }),
     }),
 });
@@ -198,7 +287,7 @@ const jobCommand = defineCommand({
   },
   run: ({ args }) => {
     if (args.file && args.text) {
-      throw new Error("--file 与 --text 不能同时使用。");
+      throw new CliInputError("--file 与 --text 不能同时使用。");
     }
     return executeShellTool({
       toolId: "job.create",
@@ -208,7 +297,6 @@ const jobCommand = defineCommand({
         sourceMode: args.file ? "file" : args.text ? "text" : "auto",
       },
       approved: Boolean(args["tool-call-id"] && args.profile),
-      requiresLlm: Boolean(args.jd),
       ...(args["tool-call-id"] === undefined ? {} : { toolCallId: args["tool-call-id"] }),
     });
   },
@@ -232,7 +320,7 @@ const resumeCommand = defineCommand({
   run: ({ args }) => {
     const action = String(args.action).toLowerCase();
     if (action !== "generate" && action !== "edit") {
-      throw new Error("resume 仅支持 generate 或 edit。");
+      throw new CliInputError("resume 仅支持 generate 或 edit。");
     }
     return executeShellTool({
       toolId: action === "generate" ? "resume.generate" : "resume.edit",
@@ -250,7 +338,6 @@ const resumeCommand = defineCommand({
               jobId: args.job,
             },
       approved: Boolean(args["tool-call-id"]),
-      requiresLlm: true,
       ...(args["tool-call-id"] === undefined ? {} : { toolCallId: args["tool-call-id"] }),
     });
   },
@@ -320,67 +407,47 @@ const tuiCommand = defineCommand({
     hidden: true,
   },
   async run() {
-    try {
-      const selection = await discoverDataRoots();
-      if (selection.kind !== "automatic") {
-        if (!process.stdin.isTTY || !process.stdout.isTTY) {
-          process.stdout.write(
-            `${renderToString(createElement(DataRootChoiceSummary, { selection }), {
-              columns: process.stdout.columns ?? 80,
-            })}\n`,
-          );
-          process.exitCode = 1;
-          return;
-        }
-        const { waitUntilExit } = render(
-          createElement(StartupApp, {
-            selection,
-            loadRuntime: (candidate) =>
-              createApplicationRuntime(loadLlmConfig(), { dataRootPath: candidate.path }),
-          }),
-          { alternateScreen: true, exitOnCtrlC: false },
-        );
-        await waitUntilExit();
-        return;
-      }
-
-      const runtime = await createApplicationRuntime(loadLlmConfig(), {
-        dataRootPath: selection.candidate.path,
-      });
-      if (!process.stdin.isTTY || !process.stdout.isTTY) {
-        const output = renderToString(
-          createElement(App, {
-            ...runtime,
-            viewport: {
-              columns: process.stdout.columns ?? 80,
-              rows: process.stdout.rows ?? 24,
-            },
-          }),
-        );
-        process.stdout.write(`${output}\n`);
-        return;
-      }
-
-      const { waitUntilExit } = render(createElement(App, runtime), {
-        alternateScreen: true,
-        exitOnCtrlC: false,
-      });
+    const selection = await discoverDataRoots();
+    if (process.stdin.isTTY && process.stdout.isTTY) {
+      const { waitUntilExit } = render(
+        createElement(StartupApp, {
+          selection,
+          loadRuntime: (candidate) =>
+            createApplicationRuntime(undefined, { dataRootPath: candidate.path }),
+        }),
+        { alternateScreen: true, exitOnCtrlC: false },
+      );
       await waitUntilExit();
-    } catch (error) {
-      if (error instanceof LlmConfigError || error instanceof DataStoreError) {
-        console.error(
-          `\n${error instanceof DataStoreError ? dataStoreErrorToUserMessage(error) : error.message}\n`,
-        );
-        process.exitCode = 1;
-        return;
-      }
-
-      throw error;
+      return;
     }
+    if (selection.kind !== "automatic") {
+      process.stdout.write(
+        `${renderToString(createElement(DataRootChoiceSummary, { selection }), {
+          columns: process.stdout.columns ?? 80,
+        })}\n`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const runtime = await createApplicationRuntime(undefined, {
+      dataRootPath: selection.candidate.path,
+    });
+    const output = renderToString(
+      createElement(App, {
+        ...runtime,
+        viewport: {
+          columns: process.stdout.columns ?? 80,
+          rows: process.stdout.rows ?? 24,
+        },
+      }),
+    );
+    process.stdout.write(`${output}\n`);
   },
 });
 
 const main = createRootCommand({
+  provider: providerCommand,
   tui: tuiCommand,
   help: helpCommand,
   list: listCommand,
@@ -393,4 +460,7 @@ const main = createRootCommand({
   delete: deleteCommand,
 });
 
-void runMain(main);
+const exitCode = await runCli(main, { rawArgs: process.argv.slice(2) });
+if (exitCode !== 0) {
+  process.exitCode = exitCode;
+}
