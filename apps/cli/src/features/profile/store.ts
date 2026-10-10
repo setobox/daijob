@@ -1,0 +1,173 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { ConfirmedFactSchema, ProfileContentSchema, type ConfirmedFact } from "./contracts.ts";
+import { SourceSchema, resolveCitation, type Source } from "../sources/contracts.ts";
+import { describeContent } from "./forms.ts";
+
+const applicationId = 0x444a4f42;
+const schemaVersion = 1;
+type Table = "source_revisions" | "fact_revisions";
+const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.string() });
+
+export function dataDirectory(explicit?: string): string {
+  const configured = explicit ?? process.env.DAIJOB_DATA_DIR;
+  if (configured !== undefined && !configured.trim()) throw new Error("数据目录不能为空");
+  return resolve(configured ?? resolve(homedir(), ".daijob", "tui"));
+}
+
+/** Append-only revisions. All reads validate payloads and their stored identity. */
+export class ProfileStore {
+  readonly filename: string;
+  private readonly db: DatabaseSync;
+
+  constructor(directory: string) {
+    mkdirSync(directory, { recursive: true });
+    this.filename = resolve(directory, "profile.sqlite3");
+    this.db = new DatabaseSync(this.filename);
+    try {
+      this.db.exec("PRAGMA busy_timeout = 3000; PRAGMA foreign_keys = ON;");
+      this.transaction(() => {
+        const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
+        const identity = this.db.prepare("PRAGMA application_id").get()?.application_id;
+        const tables = this.db
+          .prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
+          .all();
+        if (version === 0 && identity === 0 && tables.length === 0) {
+          this.db.exec(`
+            CREATE TABLE source_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0), payload TEXT NOT NULL, PRIMARY KEY (id, revision));
+            CREATE TABLE fact_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0), payload TEXT NOT NULL, PRIMARY KEY (id, revision));
+            PRAGMA application_id = ${applicationId}; PRAGMA user_version = ${schemaVersion};
+          `);
+        } else if (identity !== applicationId || version !== schemaVersion) {
+          throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
+        }
+      });
+      for (const row of this.db.prepare("SELECT * FROM source_revisions").all())
+        this.decode(row, SourceSchema);
+      for (const row of this.db.prepare("SELECT * FROM fact_revisions").all())
+        this.validateFact(this.decode(row, ConfirmedFactSchema));
+    } catch (cause) {
+      this.db.close();
+      throw new Error("资料数据库初始化失败（文件、版本或持久化数据无效）", { cause });
+    }
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private transaction<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
+  }
+
+  private decode<T extends { id: string; revision: number }>(
+    row: unknown,
+    schema: z.ZodType<T>,
+  ): T {
+    try {
+      const stored = RowSchema.parse(row);
+      const value = schema.parse(JSON.parse(stored.payload) as unknown);
+      if (stored.id !== value.id || stored.revision !== value.revision)
+        throw new Error("修订身份不一致");
+      return value;
+    } catch (cause) {
+      throw new Error("持久化数据无效；请检查资料数据库，未自动修复或覆盖", { cause });
+    }
+  }
+
+  private read(table: Table, id: string, revision?: number): unknown {
+    return revision === undefined
+      ? this.db
+          .prepare(`SELECT * FROM ${table} WHERE id = ? ORDER BY revision DESC LIMIT 1`)
+          .get(id)
+      : this.db.prepare(`SELECT * FROM ${table} WHERE id = ? AND revision = ?`).get(id, revision);
+  }
+
+  getSource(id: string, revision?: number): Source | undefined {
+    const row = this.read("source_revisions", id, revision);
+    return row ? this.decode(row, SourceSchema) : undefined;
+  }
+
+  private validateFact(fact: ConfirmedFact): ConfirmedFact {
+    for (const citation of fact.sources) {
+      const source = this.getSource(citation.source.id, citation.source.revision);
+      if (!source || resolveCitation(citation, source) === null)
+        throw new Error("持久化资料的来源引用无效");
+    }
+    return fact;
+  }
+
+  getFact(id: string, revision?: number): ConfirmedFact | undefined {
+    const row = this.read("fact_revisions", id, revision);
+    return row ? this.validateFact(this.decode(row, ConfirmedFactSchema)) : undefined;
+  }
+
+  listFacts(): ConfirmedFact[] {
+    return this.db
+      .prepare(`SELECT f.* FROM fact_revisions f
+      WHERE revision = (SELECT MAX(revision) FROM fact_revisions WHERE id = f.id) ORDER BY f.rowid`)
+      .all()
+      .map((row) => this.validateFact(this.decode(row, ConfirmedFactSchema)));
+  }
+
+  saveSource(input: unknown): Source {
+    const source = SourceSchema.parse(input);
+    return this.transaction(() => {
+      const previous = this.getSource(source.id);
+      if (source.revision !== (previous?.revision ?? 0) + 1) throw new Error("来源修订冲突");
+      this.insert("source_revisions", source);
+      return source;
+    });
+  }
+
+  private insert(table: Table, value: Source | ConfirmedFact): void {
+    this.db
+      .prepare(`INSERT INTO ${table} (id, revision, payload) VALUES (?, ?, ?)`)
+      .run(value.id, value.revision, JSON.stringify(value));
+  }
+
+  /** Explicit manual save: fact and user-statement evidence commit together. */
+  saveManual(input: unknown, expected?: { id: string; revision: number }): ConfirmedFact {
+    const content = ProfileContentSchema.parse(input);
+    return this.transaction(() => {
+      const previous = expected ? this.getFact(expected.id) : undefined;
+      if (expected && (!previous || previous.revision !== expected.revision))
+        throw new Error("资料已变更，请重新打开后编辑；本次未写入");
+      if (previous && previous.content.type !== content.type)
+        throw new Error("编辑不能改变资料类型");
+      const text = describeContent(content);
+      const source = SourceSchema.parse({
+        id: randomUUID(),
+        revision: 1,
+        kind: "source",
+        origin: { kind: "user-statement" },
+        text,
+      });
+      const fact = ConfirmedFactSchema.parse({
+        id: previous?.id ?? randomUUID(),
+        revision: (previous?.revision ?? 0) + 1,
+        kind: "confirmed-fact",
+        status: "active",
+        content,
+        sources: [
+          { source: { id: source.id, revision: 1 }, start: 0, end: text.length, quote: text },
+        ],
+      });
+      this.insert("source_revisions", source);
+      this.insert("fact_revisions", fact);
+      return fact;
+    });
+  }
+}

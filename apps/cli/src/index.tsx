@@ -1,7 +1,55 @@
 #!/usr/bin/env node
-import { render, Text } from "ink";
-const help = "DAIJOB — 个人职业资料与 Markdown 简历定制\n\n用法：daijob [--help] [--version]\n";
-if (process.argv.includes("--help")) process.stdout.write(help);
-else if (process.argv.includes("--version")) process.stdout.write("0.1.0\n");
-else if (!process.stdin.isTTY || !process.stdout.isTTY) process.stdout.write(help);
-else await render(<Text>DAIJOB · CLI 骨架已就绪。按 Ctrl+C 退出。</Text>).waitUntilExit();
+import { runTerminal } from "./terminal/session.tsx";
+import { ProfileStore, dataDirectory } from "./features/profile/store.ts";
+
+const help = `DAIJOB — 个人职业资料与 Markdown 简历定制
+
+用法：daijob [--help] [--version] [--data-dir <目录>]
+
+交互终端：Ctrl+P 命令面板，Tab 切换区域，Ctrl+C 退出。
+多行输入：Enter 换行，Ctrl+S 提交；支持中文与多行粘贴。
+无需 Provider 即可新增、编辑基本信息、任职、项目和技能自评。
+/demo 仅模拟流式输出，/cancel 或 Ctrl+X 取消，不调用网络。
+数据目录：--data-dir > DAIJOB_DATA_DIR > ~/.daijob/tui
+非 TTY 只输出帮助，不打开数据库。
+`;
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes("--help")) {
+    process.stdout.write(help);
+    return;
+  }
+  if (args.includes("--version")) {
+    process.stdout.write("0.1.0\n");
+    return;
+  }
+  let directory: string | undefined;
+  if (args.length) {
+    if (
+      args.length !== 2 ||
+      args[0] !== "--data-dir" ||
+      !args[1]?.trim() ||
+      args[1].startsWith("--")
+    ) {
+      throw new Error("参数无效，请运行 daijob --help");
+    }
+    directory = args[1];
+  }
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    process.stdout.write(help);
+    return;
+  }
+  const store = new ProfileStore(dataDirectory(directory));
+  try {
+    await runTerminal(store);
+  } finally {
+    store.close();
+  }
+}
+try {
+  await main();
+} catch (error) {
+  process.stderr.write(`DAIJOB：${error instanceof Error ? error.message : "启动失败"}\n`);
+  process.exitCode = 1;
+}
