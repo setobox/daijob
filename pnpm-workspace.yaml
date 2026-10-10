@@ -1,36 +1,37 @@
 packages:
   - apps/*
-  - packages/*
-  - tools/*
-
 catalogMode: prefer
-
 allowBuilds:
   better-sqlite3: true
-  vue-demi: true
-
+  vue-demi: false
 catalog:
-  "@ai-sdk/openai-compatible": ^3.0.43
-  "@iconify/json": ^2.2.538
   "@types/node": ^24.13.3
-  ai: ^7.0.90
-  mammoth: ^1.12.2
-  reka-ui: ^2.10.5
+  "@types/react": 19.3.0
   typescript: ^7.0.2
-  unpdf: ^1.8.1
   vite: npm:@voidzero-dev/vite-plus-core@0.2.8
   vite-plus: 0.2.8
+  ink: 8.0.0
+  react: 19.3.0
+  ink-testing-library: ^4.0.0
+  string-width: ^8.2.2
   zod: ^4.5.4
+  ai: 7.0.90
+  "@ai-sdk/openai-compatible": 3.0.43
+  "@ai-sdk/openai": 4.0.91
+  "@ai-sdk/anthropic": 4.0.78
+  "@ai-sdk/google": 4.0.93
+  better-sqlite3: ^12.6.0
+  "@types/better-sqlite3": ^7.6.13
+  mammoth: ^1.12.2
+  unpdf: ^1.8.1
 overrides:
   vite: "catalog:"
 peerDependencyRules:
   allowAny:
     - vite
-  allowedVersions:
-    vite: "*"
 minimumReleaseAgeExclude:
-  - "@ai-sdk/gateway@4.0.72"
-  - "@ai-sdk/openai-compatible@3.0.43"
-  - "@ai-sdk/provider-utils@5.0.36"
-  - "@ai-sdk/provider@4.0.10"
+  - "@ai-sdk/*"
   - ai@7.0.90
+  - ink@8.0.0
+  - react@19.3.0
+  - "@types/react@19.3.0"
