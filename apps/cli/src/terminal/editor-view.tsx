@@ -1,6 +1,12 @@
 import { Box, Text, useCursor } from "ink";
 import { editorView, type Editor } from "./editor.ts";
 
+function Cursor({ x, y }: { x: number; y: number }) {
+  const { setCursorPosition } = useCursor();
+  setCursorPosition({ x, y });
+  return null;
+}
+
 export function EditorView({
   value,
   columns,
@@ -19,14 +25,10 @@ export function EditorView({
   viewportTop?: number;
 }) {
   const view = editorView(value, columns, rows, viewportTop);
-  const { setCursorPosition } = useCursor();
-  // Ink 8 captures this ref in its insertion effect before painting the same frame.
-  setCursorPosition(
-    active && view.cursorVisible ? { x: left + view.cursor.x, y: top + view.cursor.y } : undefined,
-  );
   return (
     <Box height={rows} flexDirection="column" aria-role="textbox" aria-label="多行输入">
       <Text>{view.lines.join("\n") || " "}</Text>
+      {active && view.cursorVisible && <Cursor x={left + view.cursor.x} y={top + view.cursor.y} />}
     </Box>
   );
 }

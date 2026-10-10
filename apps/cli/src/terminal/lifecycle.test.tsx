@@ -199,8 +199,8 @@ it.each(["q", "\u0003"])(
       const layout = workspaceLayout(80, 24);
       await send(click(layout.editor.x, layout.editor.y) + paste("/skill"));
       await send("\u0013");
-      await send(click(2, 2) + paste("真实协议自评") + click(2, 1) + paste("中文技能👩‍💻"));
-      await send(click(2, 21));
+      await send(click(2, 4) + paste("真实协议自评") + click(2, 3) + paste("中文技能👩‍💻"));
+      await send(click(2, 17));
       expect(store.listFacts()[0]?.content).toMatchObject({
         name: "中文技能👩‍💻",
         selfAssessment: "真实协议自评",

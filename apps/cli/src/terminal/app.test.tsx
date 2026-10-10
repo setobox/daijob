@@ -169,3 +169,107 @@ describe("page shell", () => {
     expect(app.lastFrame()).not.toContain("通用对话 · 未配置模型");
   });
 });
+
+describe("compact local profile forms", () => {
+  it.each([
+    ["personal", ["姓名值"], { field: "name", value: "姓名值" }],
+    ["employment", ["公司", "工程师", "任职描述"], { employer: "公司", role: "工程师" }],
+    [
+      "project",
+      ["项目", "开发", "本人贡献", "团队成果"],
+      { name: "项目", contribution: "本人贡献" },
+    ],
+    ["skill", ["技能", "自评"], { name: "技能", selfAssessment: "自评" }],
+  ] as const)(
+    "saves %s using real storage and keyboard without a model",
+    async (type, values, content) => {
+      const app = await screen();
+      await app.key(`/${type}`);
+      await app.key("\u0013");
+      if (type === "personal") await app.key("\r");
+      for (const [i, value] of values.entries()) {
+        await app.key(value);
+        if (i < values.length - 1) await app.key("\u001b[B");
+      }
+      expect(app.lastFrame()).toContain(values[0]);
+      await app.key("\u0013");
+      expect(store.listFacts()[0]?.content).toMatchObject(content);
+      expect(app.lastFrame()).toContain("已保存");
+    },
+  );
+  it("keeps all fields on validation/write failure and exposes revision conflicts without overwriting", async () => {
+    const fact = store.saveManual({ type: "project", name: "原项目", contribution: "原贡献" });
+    const app = await screen();
+    await app.key("/me");
+    await app.key("\u0013");
+    await app.key("\u001b[F");
+    await app.key("\r");
+    await app.key("\u001b[B");
+    await app.key("\r");
+    await app.key("草稿");
+    store.saveManual({ type: "project", name: "最新项目", contribution: "最新贡献" }, fact);
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("资料已变更");
+    expect(app.lastFrame()).toContain("原项目草稿");
+    await app.key("\u000f");
+    expect(app.lastFrame()).toContain("最新项目");
+    expect(app.lastFrame()).toContain("原贡献");
+    await app.key("\u001b");
+    expect(app.lastFrame()).toContain("原项目草稿");
+    expect(store.getFact(fact.id)?.revision).toBe(2);
+  });
+  it("preserves independent drafts across pages and cancels only the chosen form", async () => {
+    const app = await screen();
+    await app.key("/project");
+    await app.key("\u0013");
+    await app.key("项目草稿");
+    await app.mouse({ kind: "click", x: 3, y: 1 });
+    await app.key("/skill");
+    await app.key("\u0013");
+    await app.key("技能草稿");
+    await app.mouse({ kind: "click", x: 3, y: 1 });
+    await app.key("/project");
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("项目草稿");
+    await app.resize(24, 12);
+    expect(app.lastFrame()?.split("\n").length).toBeLessThanOrEqual(12);
+    expect(app.lastFrame()).toContain("保存修改");
+    await app.resize(80, 24);
+    await app.key("\u001b[B");
+    await app.key("\u001b[B");
+    await app.key("贡献");
+    const fail = vi.spyOn(store, "saveManual").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("保存失败，输入已保留");
+    expect(app.lastFrame()).toContain("项目草稿");
+    fail.mockRestore();
+    await app.key("\u0013");
+    expect(store.listFacts()).toHaveLength(1);
+    await app.mouse({ kind: "click", x: 3, y: 1 });
+    await app.key("/skill");
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("技能草稿");
+    await app.mouse({ kind: "click", x: 13, y: 17 });
+    await app.mouse({ kind: "click", x: 3, y: 1 });
+    await app.key("/skill");
+    await app.key("\u0013");
+    expect(app.lastFrame()).not.toContain("技能草稿");
+  });
+  it("focuses invalid fields and never saves a multiline paste as a command", async () => {
+    const app = await screen();
+    await app.key("/skill");
+    await app.key("\u0013");
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("请填写有效的名称");
+    await app.key("测试");
+    await app.key("\r");
+    await app.key(paste("仅自评\n/quit\n不执行"));
+    expect(store.listFacts()).toHaveLength(0);
+    await app.key("\u0013");
+    expect(store.listFacts()[0]?.content).toMatchObject({
+      selfAssessment: "仅自评\n/quit\n不执行",
+    });
+  });
+});

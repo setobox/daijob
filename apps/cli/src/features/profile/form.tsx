@@ -1,91 +1,219 @@
-import { useState } from "react";
+import stringWidth from "string-width";
+import { useEffect, useEffectEvent } from "react";
 import { Box, Text } from "ink";
-import type { ConfirmedFact, ProfileContent } from "./contracts.ts";
-import { contentFromFields, formFields, labels, personalFields } from "./forms.ts";
-import { editor, editorView, editKey, insertText, type Editor } from "../../terminal/editor.ts";
+import { ProfileContentSchema, type ConfirmedFact, type ProfileContent } from "./contracts.ts";
+import { contentFromFields, describeContent, formFields, labels, personalFields } from "./forms.ts";
+import {
+  editor,
+  editorView,
+  editKey,
+  insertText,
+  layoutText,
+  type Editor,
+} from "../../terminal/editor.ts";
 import { EditorView } from "../../terminal/editor-view.tsx";
 import { useTerminalInput } from "../../terminal/input.tsx";
 import { moveLogicalLine } from "../../terminal/navigation.ts";
-import { contains, contentRect, type Rect } from "../../terminal/layout.ts";
+import { clamp, contains, fit, linkPositions, type Rect } from "../../terminal/layout.ts";
+import { Links } from "../../terminal/surface.tsx";
+import type { MouseEvent } from "../../terminal/mouse.ts";
 
-export function ProfileForm({
-  type,
-  fact,
-  columns,
-  rows,
-  onSave,
-  onClose,
-  active = true,
-}: {
-  type: ProfileContent["type"];
-  fact?: ConfirmedFact;
-  columns: number;
-  rows: number;
-  onSave: (content: ProfileContent) => void;
-  onClose: () => void;
-  active?: boolean;
-}) {
-  const fields = formFields[type];
-  const [values, setValues] = useState<Record<string, Editor>>(() =>
-    Object.fromEntries(
-      fields.map((key) => {
+export type FormDraft = {
+  values: Record<string, Editor>;
+  index: number;
+  top: number;
+  error: string;
+  invalidField: string | null;
+  expanded: boolean;
+  conflictOpen: boolean;
+  editorTop: number | null;
+};
+export function createFormDraft(type: ProfileContent["type"], fact?: ConfirmedFact): FormDraft {
+  return {
+    values: Object.fromEntries(
+      formFields[type].map((key) => {
         const value = fact
           ? Object.entries(fact.content).find(([name]) => name === key)?.[1]
           : undefined;
         return [key, editor(value ?? (key === "field" ? "name" : ""))];
       }),
     ),
-  );
-  const [index, setIndex] = useState(0);
-  const [error, setError] = useState("");
-  const [viewportTop, setViewportTop] = useState<number | undefined>();
-  const field = fields[index];
-  const value = (field && values[field]) || editor();
-  const panel: Rect = {
-    x: 0,
-    y: fields.length + 1,
-    width: columns,
-    height: Math.max(4, rows - fields.length - 4),
+    index: 0,
+    top: 0,
+    error: "",
+    invalidField: null,
+    expanded: false,
+    conflictOpen: false,
+    editorTop: null,
   };
-  const inputRect = contentRect(panel);
-  const saveRect: Rect = { x: 0, y: rows - 3, width: Math.floor(columns / 2), height: 1 };
-  const cancelRect: Rect = {
-    x: saveRect.width,
-    y: rows - 3,
-    width: columns - saveRect.width,
-    height: 1,
-  };
-  function update(next: Editor) {
-    if (field) setValues((previous) => ({ ...previous, [field]: next }));
+}
+const padCells = (text: string, width: number) => {
+  const clipped = fit(text, width);
+  return clipped + " ".repeat(Math.max(0, width - stringWidth(clipped)));
+};
+const multiline = new Set([
+  "value",
+  "description",
+  "contribution",
+  "teamOutcome",
+  "selfAssessment",
+]);
+export function ProfileForm({
+  type,
+  fact,
+  latest,
+  rect,
+  draft,
+  onChange,
+  onSave,
+  onClose,
+  onCommands,
+  onOutsideMouse,
+}: {
+  type: ProfileContent["type"];
+  fact?: ConfirmedFact;
+  latest?: ConfirmedFact;
+  rect: Rect;
+  draft: FormDraft;
+  onChange: (draft: FormDraft) => void;
+  onSave: (content: ProfileContent) => void;
+  onClose: (discard: boolean) => void;
+  onCommands: () => void;
+  onOutsideMouse: (event: MouseEvent) => void;
+}) {
+  const fields = formFields[type];
+  const field = fields[draft.index];
+  const value = (field && draft.values[field]) || editor();
+  const areaHeight = Math.max(1, rect.height - 3);
+  const narrow = rect.width < 38;
+  const labelWidth = 14;
+  const conflict = Boolean(fact && latest && fact.revision !== latest.revision);
+  const actionRect = { ...rect, y: rect.y + rect.height - 3, height: 1 };
+  const actions = [
+    { id: "save", label: "保存修改" },
+    { id: "cancel", label: "取消修改" },
+  ];
+  type FieldRow = { field: number; text: string; editor?: boolean };
+  const fieldRows: FieldRow[] = [];
+  for (const [i, name] of fields.entries()) {
+    const current = draft.values[name] ?? editor();
+    const active = i === draft.index;
+    const label = labels[name]?.replace(/（.*）/, "") ?? name;
+    const display = name === "field" ? `${labels[current.text]} ←→` : current.text || "（未填写）";
+    if (narrow || (active && draft.expanded)) {
+      fieldRows.push({
+        field: i,
+        text: `${active ? "› " : "  "}${label}${draft.invalidField === name ? " · 必填" : ""}`,
+      });
+      const count =
+        active && name !== "field"
+          ? draft.expanded
+            ? areaHeight - 1
+            : Math.min(3, layoutText(current.text, rect.width - 3).lines.length)
+          : 1;
+      for (let row = 0; row < Math.max(1, count); row++)
+        fieldRows.push({
+          field: i,
+          text: display,
+          ...(active && name !== "field" ? { editor: true } : {}),
+        });
+    } else
+      fieldRows.push({
+        field: i,
+        text: `${padCells(`${active ? "› " : "  "}${label}`, labelWidth)}${display}`,
+        ...(active && name !== "field" ? { editor: true } : {}),
+      });
   }
-  function focus(next: number) {
-    setIndex(Math.max(0, Math.min(fields.length + 1, next)));
-    setViewportTop(undefined);
+  const first = fieldRows.findIndex((row) => row.field === draft.index);
+  const requested = clamp(draft.top, fieldRows.length - areaHeight);
+  const top = draft.expanded ? Math.max(0, first) : requested;
+  const visible = fieldRows.slice(top, top + areaHeight);
+  const editorStart = visible.findIndex((row) => row.editor);
+  const editorRows = visible.filter((row) => row.editor).length;
+  const editorRect = {
+    x: rect.x + (narrow || draft.expanded ? 2 : labelWidth),
+    y: rect.y + Math.max(0, editorStart),
+    width: rect.width - (narrow || draft.expanded ? 2 : labelWidth),
+    height: Math.max(1, editorRows),
+  };
+  function update(next: Partial<FormDraft>) {
+    onChange({ ...draft, ...next });
+  }
+  const revealOnResize = useEffectEvent(() => {
+    if (field && (first < top || first >= top + areaHeight))
+      update({ top: Math.max(0, first), editorTop: null });
+  });
+  useEffect(() => {
+    revealOnResize();
+  }, [rect.width, rect.height]);
+  function edit(next: Editor) {
+    if (field) update({ values: { ...draft.values, [field]: next }, editorTop: null });
+  }
+  function focus(index: number) {
+    const next = clamp(index, fields.length + 1);
+    const row = fieldRows.findIndex((item) => item.field === next);
+    update({
+      index: next,
+      expanded: false,
+      editorTop: null,
+      top: row < top ? Math.max(0, row) : row >= top + areaHeight ? row - areaHeight + 1 : top,
+    });
   }
   function save() {
-    try {
-      onSave(
-        contentFromFields(
-          type,
-          Object.fromEntries(Object.entries(values).map(([key, state]) => [key, state.text])),
+    const values = Object.fromEntries(
+      Object.entries(draft.values).map(([key, state]) => [key, state.text.trim()]),
+    );
+    const result = ProfileContentSchema.safeParse({
+      type,
+      ...Object.fromEntries(Object.entries(values).filter(([, value]) => value)),
+    });
+    if (!result.success) {
+      const key = String(result.error.issues[0]?.path[0]);
+      const index = fields.indexOf(key);
+      update({
+        index: Math.max(0, index),
+        top: Math.max(
+          0,
+          fieldRows.findIndex((row) => row.field === index),
         ),
-      );
+        invalidField: key,
+        error: `请填写有效的${labels[key] ?? "内容"}`,
+      });
+      return;
+    }
+    try {
+      onSave(contentFromFields(type, values));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "保存失败，输入已保留");
+      update({ error: cause instanceof Error ? cause.message : "保存失败，输入已保留" });
     }
   }
   useTerminalInput(
     (input, key) => {
       if (key.escape) {
-        onClose();
+        if (draft.conflictOpen) update({ conflictOpen: false });
+        else if (draft.expanded) update({ expanded: false });
+        else onClose(false);
+        return;
+      }
+      if (key.ctrl && input === "p") {
+        onCommands();
+        return;
+      }
+      if (draft.conflictOpen) {
+        if (key.upArrow || key.downArrow)
+          update({ top: Math.max(0, draft.top + (key.upArrow ? -1 : 1)) });
         return;
       }
       if (key.ctrl && input === "s") {
         save();
         return;
       }
+      if (key.ctrl && input === "o") {
+        update({ conflictOpen: conflict, expanded: !conflict && !draft.expanded, top: 0 });
+        return;
+      }
       if (key.tab) {
-        focus((index + (key.shift ? fields.length + 1 : 1)) % (fields.length + 2));
+        focus((draft.index + (key.shift ? fields.length + 1 : 1)) % (fields.length + 2));
         return;
       }
       if (key.upArrow || key.downArrow) {
@@ -93,124 +221,174 @@ export function ProfileForm({
         const result =
           field && field !== "field"
             ? moveLogicalLine(value, direction)
-            : ({ kind: "boundary" } as const);
-        if (result.kind === "handled") {
-          update(result.value);
-          setViewportTop(undefined);
-        } else focus(index + direction);
+            : { kind: "boundary" as const };
+        if (result.kind === "handled") edit(result.value);
+        else focus(draft.index + direction);
         return;
       }
-      if (index === fields.length && key.return) {
-        save();
-        return;
-      }
-      if (index === fields.length + 1 && key.return) {
-        onClose();
+      if (!field) {
+        if (key.return) {
+          if (draft.index === fields.length) save();
+          else onClose(true);
+        }
         return;
       }
       if (field === "field") {
-        if (key.leftArrow || key.rightArrow || key.return) {
-          const current = personalFields.findIndex((name) => name === value.text);
-          update(
-            editor(personalFields[(current + (key.leftArrow ? 4 : 1)) % personalFields.length]),
+        if (key.return) focus(draft.index + 1);
+        else if (key.leftArrow || key.rightArrow)
+          edit(
+            editor(
+              personalFields[
+                (personalFields.findIndex((name) => name === value.text) +
+                  (key.leftArrow ? 4 : 1)) %
+                  personalFields.length
+              ],
+            ),
           );
-        }
         return;
       }
-      if (field) {
-        update(editKey(value, input, key));
-        setViewportTop(undefined);
+      if (key.return && !multiline.has(field)) {
+        focus(draft.index + 1);
+        return;
       }
+      edit(editKey(value, input, key));
     },
     (text) => {
-      if (field && field !== "field") {
-        update(insertText(value, text));
-        setViewportTop(undefined);
-      }
+      if (!draft.conflictOpen && field && field !== "field") edit(insertText(value, text));
     },
-    active && columns >= 24 && rows >= 12,
+    true,
     (event) => {
+      if (!contains(rect, event.x, event.y)) {
+        onOutsideMouse(event);
+        return;
+      }
       if (event.kind === "wheel") {
-        if (field && field !== "field" && contains(panel, event.x, event.y)) {
-          const view = editorView(value, inputRect.width, inputRect.height, viewportTop);
-          setViewportTop(Math.max(0, Math.min(view.maxTop, view.top + event.direction * 3)));
+        if (editorStart >= 0 && contains(editorRect, event.x, event.y)) {
+          const view = editorView(
+            value,
+            editorRect.width,
+            editorRect.height,
+            draft.editorTop ?? undefined,
+          );
+          update({ editorTop: clamp(view.top + event.direction * 3, view.maxTop) });
+          return;
         }
+        update({ top: Math.max(0, draft.top + event.direction * 3) });
         return;
       }
-      if (event.y >= 1 && event.y <= fields.length && event.x >= 0 && event.x < columns) {
-        focus(event.y - 1);
+      if (draft.conflictOpen) {
+        if (event.y === actionRect.y) update({ conflictOpen: false, top: 0 });
         return;
       }
-      if (contains(saveRect, event.x, event.y)) {
-        save();
+      const action = linkPositions(actions, actionRect).find((item) =>
+        contains(item.rect, event.x, event.y),
+      );
+      if (action) {
+        if (action.id === "save") save();
+        else onClose(true);
         return;
       }
-      if (contains(cancelRect, event.x, event.y)) {
-        onClose();
+      if (event.y === rect.y + rect.height - 2 && conflict) {
+        update({ conflictOpen: true, top: 0 });
         return;
       }
-      if (contains(panel, event.x, event.y)) {
-        if (!field) focus(fields.length - 1);
-        else if (field === "field") {
-          const current = personalFields.findIndex((name) => name === value.text);
-          update(editor(personalFields[(current + 1) % personalFields.length]));
-        }
+      if (event.y === rect.y + rect.height - 1) {
+        update({ expanded: !draft.expanded });
+        return;
+      }
+      const row = visible[event.y - rect.y];
+      if (row) {
+        if (fields[row.field] === "field" && row.field === draft.index)
+          edit(
+            editor(
+              personalFields[
+                (personalFields.findIndex((name) => name === value.text) + 1) %
+                  personalFields.length
+              ],
+            ),
+          );
+        else if (row.field === draft.index && multiline.has(field ?? ""))
+          update({ expanded: !draft.expanded });
+        else focus(row.field);
       }
     },
   );
-  if (columns < 24 || rows < 12) return <Text>请放大终端至 24×12。Ctrl+C 退出。</Text>;
+  if (draft.conflictOpen) {
+    const diff = layoutText(
+      `原修订 ${fact?.revision}\n${fact ? describeContent(fact.content) : ""}\n最新修订 ${latest?.revision}\n${latest ? describeContent(latest.content) : ""}\n本次输入仍保留；不会覆盖新修订。`,
+      rect.width,
+    ).lines;
+    return (
+      <Box height={rect.height} flexDirection="column">
+        <Box height={areaHeight} flexDirection="column">
+          <Text>
+            {diff
+              .slice(
+                clamp(draft.top, diff.length - areaHeight),
+                clamp(draft.top, diff.length - areaHeight) + areaHeight,
+              )
+              .join("\n")}
+          </Text>
+        </Box>
+        <Text>返回编辑（Esc / 点击）</Text>
+        <Text>请核对最新内容后重新打开编辑</Text>
+        <Text>草稿已保留</Text>
+      </Box>
+    );
+  }
   return (
-    <Box flexDirection="column" width={columns} height={rows}>
-      <Text bold wrap="truncate">
-        {fact ? "编辑" : "新增"}
-        {labels[type]} · 来源：用户自述
-      </Text>
-      {fields.map((key, i) => (
-        <Text key={key} bold={index === i} wrap="truncate">
-          {index === i ? "▶ 当前 " : "  "}
-          {labels[key]}
-        </Text>
-      ))}
-      <Box
-        width={panel.width}
-        height={panel.height}
-        flexDirection="column"
-        borderStyle="single"
-        borderColor={field ? "cyan" : "gray"}
-      >
-        <Text bold={Boolean(field)} wrap="truncate">
-          {field ? `▶ 当前 · ${labels[field]}` : "操作"}
-        </Text>
-        {field === "field" ? (
-          <Text wrap="truncate">{labels[value.text]}（←/→ 或点击选择）</Text>
-        ) : (
-          <EditorView
-            value={value}
-            columns={inputRect.width}
-            rows={inputRect.height}
-            left={inputRect.x}
-            top={inputRect.y}
-            active={active && Boolean(field)}
-            {...(viewportTop === undefined ? {} : { viewportTop })}
-          />
+    <Box width={rect.width} height={rect.height} flexDirection="column">
+      <Box height={areaHeight} flexDirection="column" overflow="hidden">
+        {Array.from({ length: areaHeight }, (_, i) => {
+          const row = visible[i];
+          if (row?.editor) {
+            if (i !== editorStart) return null;
+            return (
+              <Box key={`editor-${field}`} height={editorRows}>
+                <Text>
+                  {narrow || draft.expanded
+                    ? "  "
+                    : padCells(`› ${labels[field ?? ""]?.replace(/（.*）/, "") ?? ""}`, labelWidth)}
+                </Text>
+                <EditorView
+                  value={value}
+                  columns={editorRect.width}
+                  rows={editorRect.height}
+                  left={editorRect.x}
+                  top={editorRect.y}
+                  active
+                  {...(draft.editorTop === null ? {} : { viewportTop: draft.editorTop })}
+                />
+              </Box>
+            );
+          }
+          return (
+            <Text key={i} wrap="truncate">
+              {fit(row?.text ?? " ", rect.width)}
+            </Text>
+          );
+        })}
+      </Box>
+      <Links
+        links={actions}
+        rect={actionRect}
+        selected={
+          draft.index === fields.length ? "save" : draft.index === fields.length + 1 ? "cancel" : ""
+        }
+      />
+      <Text wrap="truncate" {...(draft.error ? { color: "red" } : {})}>
+        {fit(
+          draft.error ||
+            (conflict ? "资料已变更 · 点击查看差异 / Ctrl+O" : "未知可选项留空；保存为用户自述"),
+          rect.width,
         )}
-      </Box>
-      <Box height={1}>
-        <Box width={saveRect.width}>
-          <Text bold={index === fields.length} wrap="truncate">
-            {index === fields.length ? "▶ 当前" : ""}[保存]
-          </Text>
-        </Box>
-        <Box width={cancelRect.width}>
-          <Text bold={index === fields.length + 1} wrap="truncate">
-            {index === fields.length + 1 ? "▶ 当前" : ""}[取消]
-          </Text>
-        </Box>
-      </Box>
-      <Text color="red" wrap="truncate">
-        {error || "未知可选项留空；保存即确认本人输入"}
       </Text>
-      <Text wrap="truncate">↑/↓ 行或字段 · Ctrl+S 保存 · Esc 取消</Text>
+      <Text wrap="truncate">
+        {fit(
+          draft.expanded ? "Esc 收起 · Ctrl+S 保存" : "Ctrl+O 展开 · Ctrl+S 保存 · Esc 暂离",
+          rect.width,
+        )}
+      </Text>
     </Box>
   );
 }
