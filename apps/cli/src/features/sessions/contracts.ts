@@ -16,6 +16,8 @@ import { ExtractionIntentSchema, ExtractionBatchSchema } from "../sources/extrac
 import { ProfileReviewSchema, reviewedProposals } from "../proposals/review.ts";
 import { JobDraftDataSchema } from "../jobs/contracts.ts";
 
+import { RequirementsReviewSchema } from "../jobs/requirements.ts";
+
 const EditorSchema = z
   .strictObject({
     text: z.string(),
@@ -126,10 +128,22 @@ export const SessionSchema = z
     extractionIntent: ExtractionIntentSchema.nullable().default(null),
     extractions: z.array(ExtractionBatchSchema).default([]),
     profileReview: ProfileReviewSchema.nullable().default(null),
+    requirementsReview: RequirementsReviewSchema.nullable().default(null),
     jobDraft: JobDraftDataSchema.nullable().default(null),
     draftContent: MessageContentSchema.default([]),
   })
   .superRefine((session, ctx) => {
+    const requirements = session.requirementsReview;
+    if (
+      requirements &&
+      (session.workspace.kind !== "job" ||
+        session.workspace.jobId !== requirements.job.id ||
+        (requirements.submission &&
+          session.interaction?.plan.id === requirements.id &&
+          session.interaction.status !==
+            (requirements.submission === "confirmed" ? "completed" : "abandoned")))
+    )
+      ctx.addIssue({ code: "custom", message: "岗位要求计划归属或提交状态无效" });
     const review = session.profileReview;
     if (
       review?.submission &&
@@ -188,6 +202,7 @@ export function newSession(): Session {
     extractionIntent: null,
     extractions: [],
     profileReview: null,
+    requirementsReview: null,
     jobDraft: null,
     draftContent: [],
   };

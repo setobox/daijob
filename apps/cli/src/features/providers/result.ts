@@ -3,6 +3,8 @@ import { IdSchema, RevisionRefSchema, TextSchema } from "../../domain/revisions.
 import { ProfileContentSchema } from "../profile/contracts.ts";
 import { SourceCitationSchema } from "../sources/contracts.ts";
 
+import { RequirementSchema } from "../jobs/requirements.ts";
+
 export const CandidateSchema = z.strictObject({
   id: IdSchema,
   content: ProfileContentSchema,
@@ -34,6 +36,12 @@ export const ModelChangeSchema = z.strictObject({
 export const ProviderResultSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("message"), text: TextSchema }),
   z.strictObject({
+    kind: z.literal("job-requirements"),
+    text: TextSchema,
+    items: z.array(RequirementSchema),
+    questions: z.array(TextSchema),
+  }),
+  z.strictObject({
     kind: z.literal("extraction"),
     text: TextSchema,
     transcriptions: z.array(z.strictObject({ asset: RevisionRefSchema, text: TextSchema })),
@@ -58,7 +66,9 @@ export function parseProviderResult(text: string, purpose: ProviderResult["kind"
       ? []
       : result.kind === "extraction"
         ? result.candidates.map((item) => item.id)
-        : result.changes.map((item) => item.id);
+        : result.kind === "job-requirements"
+          ? result.items.map((item) => item.id)
+          : result.changes.map((item) => item.id);
   if (new Set(ids).size !== ids.length) throw new Error("结果项目标识重复");
   return result;
 }

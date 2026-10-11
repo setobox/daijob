@@ -32,7 +32,7 @@ export const ExecutionMetadataSchema = z.strictObject({
     config: ProviderConfigSchema,
     messages: z.array(RequestMessageSchema),
     facts: z.array(ConfirmedFactSchema),
-    purpose: z.enum(["message", "extraction", "profile-plan"]),
+    purpose: z.enum(["message", "extraction", "profile-plan", "job-requirements"]),
     instruction: z.string().optional(),
   }),
   startedAt: z.int().nonnegative(),
@@ -58,6 +58,7 @@ export const ExecutionMetadataSchema = z.strictObject({
       target: z.enum(["profile", "resume"]),
     })
     .optional(),
+  requirementsContext: z.strictObject({ id: IdSchema, revision: z.int().positive() }).optional(),
   reviewTarget: z.enum(["profile", "resume"]).optional(),
 });
 export type ExecutionMetadata = z.infer<typeof ExecutionMetadataSchema>;
@@ -88,7 +89,12 @@ export function createExecution(
       id: randomUUID(),
       revision: 1,
       kind: "task",
-      purpose: request.purpose === "message" ? "conversation" : "profile-proposal",
+      purpose:
+        request.purpose === "message"
+          ? "conversation"
+          : request.purpose === "job-requirements"
+            ? "job-requirements"
+            : "profile-proposal",
       owner,
       inputs,
       provider: {
@@ -256,7 +262,12 @@ export class TaskRunner {
               result: {
                 id: `${value.task.id}/${value.task.attemptId}/result`,
                 revision: 1,
-                kind: value.task.purpose === "conversation" ? "message" : "profile-change-proposal",
+                kind:
+                  value.task.purpose === "conversation"
+                    ? "message"
+                    : value.task.purpose === "job-requirements"
+                      ? "job-requirements-review"
+                      : "profile-change-proposal",
               },
             });
             active.value = {

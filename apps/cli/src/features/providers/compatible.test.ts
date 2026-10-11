@@ -199,3 +199,38 @@ it("fully validates structured output and rejects wrong purpose, extra fields an
   ).toThrow();
   expect(new ProviderFailure("provider-error").message).toContain("脱敏");
 });
+
+it("transports and validates a JD requirement result with its classification and exact source", async () => {
+  const result = {
+    kind: "job-requirements",
+    text: "待核对",
+    items: [
+      {
+        id: "vue",
+        category: "required",
+        basis: "explicit",
+        text: "Vue",
+        reason: "JD 明示",
+        citations: [
+          { document: { kind: "job", id: "job", revision: 1 }, start: 0, end: 3, quote: "Vue" },
+        ],
+      },
+    ],
+    questions: [],
+  };
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      response(frame(JSON.stringify(result)) + frame(null, "stop") + "data: [DONE]\n\n"),
+    );
+  const events = await collect(
+    compatibleProvider({ fetch: send, env: { TEST_KEY: "test-secret" } }),
+    {
+      ...input,
+      purpose: "job-requirements",
+      instruction: "仅拆解当前已保存岗位 JD，推断不能冒充明示条件",
+    },
+  );
+  expect(events.at(-1)).toEqual({ type: "result", result });
+  expect(send.mock.calls[0]?.[1]?.body).toContain("job-requirements");
+});
