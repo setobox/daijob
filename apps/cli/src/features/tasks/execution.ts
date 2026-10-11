@@ -66,6 +66,7 @@ export const ExecutionMetadataSchema = z.strictObject({
     .optional(),
   requirementsContext: z.strictObject({ id: IdSchema, revision: z.int().positive() }).optional(),
   suggestionsContext: z.strictObject({ id: IdSchema, revision: z.int().positive() }).optional(),
+  followupContext: z.strictObject({ id: IdSchema, revision: z.int().positive() }).optional(),
   reviewTarget: z.enum(["profile", "resume"]).optional(),
 });
 export type ExecutionMetadata = z.infer<typeof ExecutionMetadataSchema>;

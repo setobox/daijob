@@ -428,7 +428,7 @@ it.each([false, true])(
         const reopened = open(paths[0]);
         expect(reopened.openGeneralSession()).toEqual(session);
         expect(reopened.listFacts()).toEqual([]);
-        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(11);
+        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(12);
       }
     } finally {
       db.close();

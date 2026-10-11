@@ -23,7 +23,366 @@ import {
   type Requirement,
 } from "../features/jobs/requirements.ts";
 import { answerQuestion, visitQuestion } from "../features/interaction/plan.ts";
-import { suggestionBefore, type Suggestion } from "../features/jobs/suggestions.ts";
+import {
+  suggestionBefore,
+  suggestionsInteraction,
+  type Suggestion,
+} from "../features/jobs/suggestions.ts";
+function followupUiFixture() {
+  const text = "Vue Docker";
+  const job = store.createJob("补充岗位", {
+    text,
+    material: [{ kind: "text", text, importMethod: "typed" }],
+    transcriptions: [],
+  });
+  const docs = store.requirementDocuments(job);
+  const requirements = prepareRequirements(
+    job,
+    docs,
+    ["Vue", "Docker"].map((term, i) => ({
+      id: i ? "docker" : "vue",
+      text: term,
+      category: "required",
+      basis: "explicit",
+      reason: "原文",
+      citations: [{ document: docs[0]!.ref, start: i ? 4 : 0, end: i ? 10 : 3, quote: term }],
+    })),
+    [],
+  );
+  let panel = requirementsInteraction(requirements);
+  for (const q of panel.plan.questions)
+    if (q.kind === "change")
+      panel = answerQuestion(panel, q.id, { kind: "change", decision: "accept", text: q.after });
+  panel = visitQuestion(panel, panel.plan.questions.length);
+  store.submitRequirementsReview(
+    store.saveSession({
+      ...store.openJobSession(job.id),
+      requirementsReview: requirements,
+      interaction: panel,
+    }),
+    requirements.revision,
+  );
+  const current = store.getJob(job.id)!;
+  const fact = store.saveManual({
+    type: "project",
+    name: "中文页面👩‍💻",
+    contribution: "使用 Vue 开发页面",
+  });
+  const item: Suggestion = {
+    id: "vue",
+    kind: "expression",
+    requirements: ["vue"],
+    facts: [{ id: fact.id, revision: fact.revision }],
+    sources: fact.sources,
+    before: suggestionBefore([fact]),
+    after: "使用 Vue 开发页面",
+    claim: "practice",
+    reason: "本人实践",
+    support: "supported",
+  };
+  const review = store.prepareJobSuggestions(
+    { id: current.id, revision: current.revision },
+    {
+      kind: "job-suggestions",
+      text: "建议",
+      items: [item, { ...item, id: "exclude" }],
+      questions: [{ id: "gap", requirements: ["docker"], text: "请补充 Docker 个人实践" }],
+    },
+    [fact],
+  );
+  panel = suggestionsInteraction(review);
+  panel = answerQuestion(panel, "suggestion/vue", {
+    kind: "change",
+    decision: "edit",
+    text: "使用 Vue 完成页面开发",
+  });
+  panel = answerQuestion(panel, "suggestion/exclude", {
+    kind: "change",
+    decision: "exclude",
+    text: "",
+  });
+  const session = store.saveSession({
+    ...store.openJobSession(job.id),
+    suggestionReview: review,
+    interaction: panel,
+  });
+  return { job: current, fact, review, session };
+}
+async function enterFollowup(app: Awaited<ReturnType<typeof screen>>) {
+  await chooseCommand(app, "jobs");
+  await clickText(app, "补充岗位");
+  await chooseCommand(app, "followup");
+  await app.key("\r");
+  await app.key(paste("我负责平台项目的 Docker 部署"));
+  await app.key("\r");
+}
+it("P2.6 collects, discusses, confirms facts and refreshes suggestions while preserving unchanged choices", async () => {
+  const f = followupUiFixture();
+  requirementsProvider();
+  const { id: _id, revision, ...config } = store.getProvider()!;
+  store.saveProvider({ ...config, sendingScope: "profile-without-contacts" }, revision);
+  let calls = 0;
+  const stream: ProviderStream = async function* (request) {
+    calls++;
+    if (request.purpose === "job-suggestions") {
+      const docker = request.facts.find(
+        (fact) => fact.content.type === "project" && fact.content.name === "平台",
+      )!;
+      expect(docker).toBeDefined();
+      expect(store.searchFacts({ query: "Docker" }).items).toHaveLength(1);
+      yield {
+        type: "result",
+        result: {
+          kind: "job-suggestions",
+          text: "重建建议",
+          questions: [],
+          items: [
+            ...f.review.items,
+            {
+              ...f.review.items[0]!,
+              id: "docker",
+              requirements: ["docker"],
+              facts: [{ id: docker.id, revision: docker.revision }],
+              sources: docker.sources,
+              before: suggestionBefore([docker]),
+              after: "本人负责 Docker 部署",
+            },
+          ],
+        },
+      };
+      return;
+    }
+    expect(request.purpose).toBe("profile-plan");
+    const flow = store.getSession(f.job.sessionId)!.jobFollowup!;
+    const source = flow.sources[0]!;
+    const after = {
+      type: "project" as const,
+      name: "平台",
+      contribution: calls === 1 ? "我负责 Docker 部署" : "我负责平台项目的 Docker 部署",
+    };
+    yield {
+      type: "result",
+      result: {
+        kind: "profile-plan",
+        text: "请核对补充事实",
+        questions: [],
+        changes: [
+          {
+            id: "docker-fact",
+            target: "profile",
+            before: "",
+            reason: "本人补充",
+            support: "supported",
+            change: {
+              type: "create",
+              targetId: "docker-project",
+              after,
+              sources: [
+                {
+                  source: { id: source.id, revision: source.revision },
+                  start: 0,
+                  end: source.text.length,
+                  quote: source.text,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    };
+  };
+  const app = await screen(undefined, undefined, stream);
+  await app.resize(100, 30);
+  await enterFollowup(app);
+  captureFrame(app, "followup-answers-dark", 100, 30);
+  await clickText(app, "整理补充事实候选");
+  expect(calls).toBe(1);
+  expect(store.listFacts()).toEqual([f.fact]);
+  await clickText(app, "接受建议");
+  await app.key("\u001b[D");
+  await clickText(app, "讨论");
+  await app.key("请保留平台项目说明");
+  await app.key("\r");
+  expect(calls).toBe(2);
+  expect(store.getSession(f.job.sessionId)?.tasks.at(-1)?.task.state).toMatchObject({
+    status: "succeeded",
+  });
+  expect(store.getSession(f.job.sessionId)?.profileReview?.changes[0]?.change.after).toMatchObject({
+    contribution: "我负责平台项目的 Docker 部署",
+  });
+  expect(
+    store.getSession(f.job.sessionId)?.interaction?.progress["docker-fact"]?.answer,
+  ).toBeNull();
+  await chooseCommand(app, "plan");
+  await app.key("\r");
+  captureFrame(app, "followup-confirm-dark", 100, 30);
+  await clickText(app, "确认并更新个人资料");
+  expect(calls).toBe(3);
+  const saved = store.getSession(f.job.sessionId)!;
+  expect(saved.jobFollowup).toBeNull();
+  expect(saved.suggestionReview?.items).toHaveLength(3);
+  expect(saved.interaction?.progress["suggestion/vue"]?.answer).toEqual(
+    f.session.interaction?.progress["suggestion/vue"]?.answer,
+  );
+  expect(saved.interaction?.progress["suggestion/exclude"]?.answer).toEqual(
+    f.session.interaction?.progress["suggestion/exclude"]?.answer,
+  );
+  expect(saved.interaction?.progress["suggestion/docker"]?.answer).toBeNull();
+  expect(saved.interaction?.status).toBe("pending");
+  expect(store.getJob(f.job.id)).toEqual(f.job);
+  expect(store.listFacts()).toHaveLength(2);
+  captureFrame(app, "followup-returned-dark", 100, 30);
+}, 15000);
+it("P2.6 manually organizes a no-provider answer and restores the same job after confirmation", async () => {
+  const f = followupUiFixture();
+  const app = await screen();
+  await app.resize(100, 30);
+  await enterFollowup(app);
+  await clickText(app, "整理补充事实候选");
+  expect(app.lastFrame()).toContain("未配置模型");
+  await clickText(app, "手动整理事实");
+  expect(app.lastFrame()).toContain("选择类型");
+  await clickText(app, "项目");
+  expect(app.lastFrame()).toContain("保存候选并审阅");
+  await app.key("平台");
+  await app.key("\r");
+  await app.key("\r");
+  await app.key("我负责 Docker 部署");
+  await app.key("\u0013");
+  expect(store.listFacts()).toEqual([f.fact]);
+  await clickText(app, "新建资料");
+  await app.key("\r");
+  captureFrame(app, "followup-manual-confirm-dark", 100, 30);
+  await clickText(app, "确认并更新个人资料");
+  const saved = store.getSession(f.job.sessionId)!;
+  expect(saved.jobFollowup).toBeNull();
+  expect(saved.tasks).toEqual([]);
+  expect(store.searchFacts({ query: "Docker" }).items).toHaveLength(1);
+  expect(saved.interaction?.progress["suggestion/vue"]?.answer).toEqual(
+    f.session.interaction?.progress["suggestion/vue"]?.answer,
+  );
+}, 15000);
+it.each([
+  [100, 30, "dark"],
+  [80, 24, "light"],
+  [24, 12, "dark"],
+  [24, 12, "light"],
+  [80, 24, "none"],
+] as const)(
+  "P2.6 restores optional answers and skip controls at %ix%i in %s",
+  async (columns, rows, theme) => {
+    const f = followupUiFixture();
+    const app = await screen();
+    await app.resize(columns, rows);
+    if (theme !== "dark") {
+      await chooseCommand(app, "settings");
+      await clickText(app, theme === "light" ? "浅色" : "无彩色");
+    }
+    await enterFollowup(app);
+    captureFrame(app, `followup-summary-${theme}`, columns, rows);
+    await app.key("\u001b");
+    await act(async () => app.unmount());
+    const reopened = await screen();
+    await reopened.resize(columns, rows);
+    await chooseCommand(reopened, "jobs");
+    await clickText(reopened, "补充岗位");
+    await chooseCommand(reopened, "plan");
+    expect(
+      store.getSession(f.job.sessionId)?.jobFollowup?.collection.progress["followup/gap"]?.answer,
+    ).toMatchObject({ text: "我负责平台项目的 Docker 部署" });
+    captureFrame(reopened, `followup-restored-${theme}`, columns, rows);
+    await reopened.key("\u001b");
+    await chooseCommand(reopened, "return-suggestions");
+    expect(store.getSession(f.job.sessionId)?.jobFollowup).toBeNull();
+    const restored = store.getSession(f.job.sessionId)!.interaction!;
+    expect(restored.plan).toEqual(f.session.interaction!.plan);
+    for (const [id, progress] of Object.entries(f.session.interaction!.progress)) {
+      expect(restored.progress[id]?.answer).toEqual(progress.answer);
+      expect(restored.progress[id]?.editor).toEqual(progress.editor);
+    }
+    expect(store.listFacts()).toEqual([f.fact]);
+  },
+  15000,
+);
+it.each(["background", "cancel", "failed-refresh"] as const)(
+  "P2.6 preserves progress through %s",
+  async (scenario) => {
+    const f = followupUiFixture();
+    requirementsProvider();
+    if (scenario === "failed-refresh") {
+      const { id: _id, revision, ...config } = store.getProvider()!;
+      store.saveProvider({ ...config, sendingScope: "profile-without-contacts" }, revision);
+    }
+    let release: (() => void) | undefined;
+    const stream: ProviderStream = async function* (request) {
+      if (request.purpose === "job-suggestions") throw new Error("刷新失败");
+      const source = store.getSession(f.job.sessionId)!.jobFollowup!.sources[0]!;
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      yield {
+        type: "result",
+        result: {
+          kind: "profile-plan",
+          text: "候选",
+          questions: [],
+          changes: [
+            {
+              id: "docker",
+              target: "profile",
+              before: "",
+              reason: "本人",
+              support: "supported",
+              change: {
+                type: "create",
+                targetId: "docker",
+                after: { type: "project", name: "平台", contribution: "我负责 Docker 部署" },
+                sources: [
+                  {
+                    source: { id: source.id, revision: source.revision },
+                    start: 0,
+                    end: source.text.length,
+                    quote: source.text,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      };
+    };
+    const app = await screen(undefined, undefined, stream);
+    await enterFollowup(app);
+    await clickText(app, "整理补充事实候选");
+    if (scenario === "cancel") {
+      await app.key("\u001b");
+      await chooseCommand(app, "cancel");
+    }
+    if (scenario === "background") {
+      await app.key("\u001b");
+      await chooseCommand(app, "general");
+    }
+    await act(async () => {
+      release?.();
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    const saved = store.getSession(f.job.sessionId)!;
+    expect(saved.jobFollowup?.profile !== null).toBe(scenario !== "cancel");
+    expect(store.listFacts()).toEqual([f.fact]);
+    if (scenario === "failed-refresh") {
+      await clickText(app, "接受建议");
+      await clickText(app, "确认并更新个人资料");
+      const returned = store.getSession(f.job.sessionId)!;
+      expect(returned.jobFollowup).toBeNull();
+      expect(store.listFacts()).toHaveLength(2);
+      expect(returned.interaction?.progress["suggestion/vue"]?.answer).toEqual(
+        f.session.interaction?.progress["suggestion/vue"]?.answer,
+      );
+      expect(returned.tasks.at(-1)?.task.state.status).toBe("failed");
+    }
+  },
+  15000,
+);
 function suggestionFixture(count = 8) {
   const job = confirmRetrievalFixture("Vue");
   const fact = store.saveManual({

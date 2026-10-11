@@ -61,9 +61,10 @@ import {
   prepareSuggestions,
   type SuggestionReview,
 } from "../jobs/suggestions.ts";
+import { followupInteraction, followupAnswers, refreshSuggestions } from "../jobs/followup.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 11;
+const schemaVersion = 12;
 type Table = "source_revisions" | "fact_revisions" | "job_revisions";
 export type ProfileStateChange = {
   id: string;
@@ -107,7 +108,7 @@ export class ProfileStore {
           `);
         } else if (
           identity !== applicationId ||
-          ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, schemaVersion].includes(Number(version))
+          ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, schemaVersion].includes(Number(version))
         ) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
@@ -665,98 +666,109 @@ export class ProfileStore {
     decision: "confirm" | "reject" = "confirm",
   ): { session: Session; facts: ConfirmedFact[]; outcome: "applied" | "unchanged" } {
     const requested = SessionSchema.parse(input);
-    return this.transaction(() => {
-      const stored = this.getSession(requested.id);
-      const review = stored?.profileReview;
-      const panel = requested.interaction;
-      if (
-        !stored ||
-        !review ||
-        !panel ||
-        review.target !== "profile" ||
-        requested.profileReview?.id !== review.id ||
-        panel.plan.id !== review.id ||
-        review.revision !== expectedPlanRevision ||
-        panel.plan.revision !== review.revision
-      )
-        throw new Error("计划版本或更新对象已变化，请返回核对；整批未提交");
-      if (review.submission) return { session: stored, facts: [], outcome: "unchanged" };
-      if (
-        stored.revision !== requested.revision ||
-        JSON.stringify(requested.profileReview) !== JSON.stringify(review) ||
-        stored.interaction?.status !== "pending" ||
-        panel.status !== "pending" ||
-        JSON.stringify(stored.interaction.plan) !== JSON.stringify(panel.plan) ||
-        panel.plan.target.kind !== "profile" ||
-        JSON.stringify(panel.plan.questions) !==
-          JSON.stringify(reviewInteraction(review).plan.questions)
-      )
-        throw new Error("会话、计划或提案修订已变化，请重新打开核对；整批未提交");
+    if (requested.jobFollowup)
+      return this.submitJobFollowup(requested, expectedPlanRevision, decision);
+    return this.transaction(() =>
+      this.submitProfileReviewTransaction(requested, expectedPlanRevision, decision),
+    );
+  }
+  private submitProfileReviewTransaction(
+    requested: Session,
+    expectedPlanRevision: number,
+    decision: "confirm" | "reject",
+  ): { session: Session; facts: ConfirmedFact[]; outcome: "applied" | "unchanged" } {
+    const stored = this.getSession(requested.id);
+    const review = stored?.profileReview;
+    const panel = requested.interaction;
+    if (stored?.jobFollowup && !requested.jobFollowup)
+      throw new Error("补充事实返回进度缺失；整批未提交");
+    if (
+      !stored ||
+      !review ||
+      !panel ||
+      review.target !== "profile" ||
+      requested.profileReview?.id !== review.id ||
+      panel.plan.id !== review.id ||
+      review.revision !== expectedPlanRevision ||
+      panel.plan.revision !== review.revision
+    )
+      throw new Error("计划版本或更新对象已变化，请返回核对；整批未提交");
+    if (review.submission) return { session: stored, facts: [], outcome: "unchanged" };
+    if (
+      stored.revision !== requested.revision ||
+      JSON.stringify(requested.profileReview) !== JSON.stringify(review) ||
+      stored.interaction?.status !== "pending" ||
+      panel.status !== "pending" ||
+      JSON.stringify(stored.interaction.plan) !== JSON.stringify(panel.plan) ||
+      panel.plan.target.kind !== "profile" ||
+      JSON.stringify(panel.plan.questions) !==
+        JSON.stringify(reviewInteraction(review).plan.questions)
+    )
+      throw new Error("会话、计划或提案修订已变化，请重新打开核对；整批未提交");
 
-      const facts: ConfirmedFact[] = [];
-      let proposals: Proposal[];
-      let interaction: Interaction;
-      if (decision === "reject") {
-        interaction = abandonInteraction(panel);
-        proposals = review.proposals.map((proposal) => rejectProposal(proposal, proposal.revision));
-      } else {
-        if (panel.summaryRevision !== expectedPlanRevision)
-          throw new Error("汇总版本已变化，请返回核对；整批未提交");
-        const currentInputs = this.currentInputs(review.inputs);
-        if (!this.importMatchesCurrent(review))
-          throw new Error("重复资料集合已变化，计划已过期；整批未提交，选择已保留");
-        if (!inputsAreCurrent(review.inputs, currentInputs)) {
-          const expired = review.proposals.find(
-            (proposal) => !inputsAreCurrent(proposal.inputs, currentInputs),
-          );
-          throw new Error(
-            `${expired ? `「${factTitle(expired.change.after)}」` : "计划"}的依据已过期；整批未提交，审阅选择已保留`,
-          );
-        }
-        interaction = confirmInteraction(panel, expectedPlanRevision, currentInputs);
-        if (interaction.status !== "completed") throw new Error(interaction.error);
-        const retained = reviewedProposals(review, panel, currentInputs);
-        // Check excluded targets too: a stale item blocks this entire plan.
-        proposals = review.proposals.map((original) => {
-          const proposal = retained.find((item) => item.id === original.id) ?? original;
-          const change = proposal.change;
-          const targetId = change.type === "create" ? change.targetId : change.target.id;
-          const currentFact = this.getFact(targetId) ?? null;
-          if (currentFact && currentFact.content.type !== change.after.type)
-            throw new Error("目标资料类型已变化；整批未提交");
-          const result = confirmProposal(proposal, original.revision, {
-            currentFact,
-            currentInputs: this.currentInputs(proposal.inputs),
-            sources: change.sources.flatMap((citation) => {
-              const source = this.getSource(citation.source.id, citation.source.revision);
-              return source ? [source] : [];
-            }),
-          });
-          if (result.outcome !== "apply")
-            throw new Error(
-              `「${factTitle(change.after)}」的目标或依据已过期或无效；整批未提交，审阅选择已保留`,
-            );
-          if (!retained.some((item) => item.id === original.id))
-            return rejectProposal(original, original.revision);
-          facts.push(result.fact);
-          return result.proposal;
-        });
-        if (new Set(facts.map((fact) => fact.id)).size !== facts.length)
-          throw new Error("计划包含重复资料目标；整批未提交");
+    const facts: ConfirmedFact[] = [];
+    let proposals: Proposal[];
+    let interaction: Interaction;
+    if (decision === "reject") {
+      interaction = abandonInteraction(panel);
+      proposals = review.proposals.map((proposal) => rejectProposal(proposal, proposal.revision));
+    } else {
+      if (panel.summaryRevision !== expectedPlanRevision)
+        throw new Error("汇总版本已变化，请返回核对；整批未提交");
+      const currentInputs = this.currentInputs(review.inputs);
+      if (!this.importMatchesCurrent(review))
+        throw new Error("重复资料集合已变化，计划已过期；整批未提交，选择已保留");
+      if (!inputsAreCurrent(review.inputs, currentInputs)) {
+        const expired = review.proposals.find(
+          (proposal) => !inputsAreCurrent(proposal.inputs, currentInputs),
+        );
+        throw new Error(
+          `${expired ? `「${factTitle(expired.change.after)}」` : "计划"}的依据已过期；整批未提交，审阅选择已保留`,
+        );
       }
-      for (const fact of facts) this.insert("fact_revisions", this.validateFact(fact));
-      const session = this.writeSession(
-        SessionSchema.parse({
-          ...requested,
-          interaction,
-          profileReview: {
-            ...review,
-            submission: { status: decision === "confirm" ? "confirmed" : "rejected", proposals },
-          },
-        }),
-      );
-      return { session, facts, outcome: "applied" };
-    });
+      interaction = confirmInteraction(panel, expectedPlanRevision, currentInputs);
+      if (interaction.status !== "completed") throw new Error(interaction.error);
+      const retained = reviewedProposals(review, panel, currentInputs);
+      // Check excluded targets too: a stale item blocks this entire plan.
+      proposals = review.proposals.map((original) => {
+        const proposal = retained.find((item) => item.id === original.id) ?? original;
+        const change = proposal.change;
+        const targetId = change.type === "create" ? change.targetId : change.target.id;
+        const currentFact = this.getFact(targetId) ?? null;
+        if (currentFact && currentFact.content.type !== change.after.type)
+          throw new Error("目标资料类型已变化；整批未提交");
+        const result = confirmProposal(proposal, original.revision, {
+          currentFact,
+          currentInputs: this.currentInputs(proposal.inputs),
+          sources: change.sources.flatMap((citation) => {
+            const source = this.getSource(citation.source.id, citation.source.revision);
+            return source ? [source] : [];
+          }),
+        });
+        if (result.outcome !== "apply")
+          throw new Error(
+            `「${factTitle(change.after)}」的目标或依据已过期或无效；整批未提交，审阅选择已保留`,
+          );
+        if (!retained.some((item) => item.id === original.id))
+          return rejectProposal(original, original.revision);
+        facts.push(result.fact);
+        return result.proposal;
+      });
+      if (new Set(facts.map((fact) => fact.id)).size !== facts.length)
+        throw new Error("计划包含重复资料目标；整批未提交");
+    }
+    for (const fact of facts) this.insert("fact_revisions", this.validateFact(fact));
+    const session = this.writeSession(
+      SessionSchema.parse({
+        ...requested,
+        interaction,
+        profileReview: {
+          ...review,
+          submission: { status: decision === "confirm" ? "confirmed" : "rejected", proposals },
+        },
+      }),
+    );
+    return { session, facts, outcome: "applied" };
   }
 
   private currentInputs(inputs: InputSnapshot): InputSnapshot {
@@ -826,6 +838,29 @@ export class ProfileStore {
   }
 
   private validateMessageSources(session: Session): void {
+    if (session.jobFollowup) {
+      const flow = session.jobFollowup;
+      const review = session.suggestionReview!;
+      const expected = followupInteraction(review, flow.suspended).plan;
+      if (
+        JSON.stringify({ ...expected, id: flow.id }) !== JSON.stringify(flow.collection.plan) ||
+        JSON.stringify(flow.suspended.plan) !== JSON.stringify(suggestionsInteraction(review).plan)
+      )
+        throw new Error("补充事实的回答题目或返回计划无效");
+      for (const source of flow.sources)
+        if (JSON.stringify(this.getSource(source.id, source.revision)) !== JSON.stringify(source))
+          throw new Error("补充事实来源快照无效");
+      if (
+        flow.profile &&
+        session.profileReview?.changes.some(
+          (item) =>
+            !item.change.sources.some((c) =>
+              flow.sources.some((s) => s.id === c.source.id && s.revision === c.source.revision),
+            ),
+        )
+      )
+        throw new Error("补充事实候选必须引用本人回答");
+    }
     if (session.suggestionReview) {
       const review = session.suggestionReview;
       const row = this.read("job_revisions", review.job.id, review.job.revision);
@@ -1136,6 +1171,246 @@ export class ProfileStore {
       unique.set(key, ref);
     }
     return [...unique.values()];
+  }
+  beginJobFollowup(input: unknown): Session {
+    const requested = SessionSchema.parse(input);
+    return this.transaction(() => {
+      const stored = this.getSession(requested.id);
+      const review = requested.suggestionReview;
+      const suspended = requested.interaction;
+      if (
+        !stored ||
+        stored.revision !== requested.revision ||
+        requested.jobFollowup ||
+        !review ||
+        !suspended ||
+        JSON.stringify(stored.suggestionReview) !== JSON.stringify(review) ||
+        !inputsAreCurrent(review.inputs, this.currentInputs(review.inputs)) ||
+        JSON.stringify(suspended.plan) !== JSON.stringify(suggestionsInteraction(review).plan)
+      )
+        throw new Error("建议或会话依据已变化，请重新核对后补充事实");
+      const collection = followupInteraction(review, suspended);
+      return this.writeSession({
+        ...requested,
+        interaction: collection,
+        jobFollowup: {
+          id: collection.plan.id,
+          revision: 1,
+          suggestion: { id: review.id, revision: review.revision },
+          suspended,
+          collection,
+          sources: [],
+          profile: null,
+        },
+      });
+    });
+  }
+  recordJobFollowup(input: unknown, discussion?: string): Session {
+    const requested = SessionSchema.parse(input);
+    return this.transaction(() => {
+      const stored = this.getSession(requested.id);
+      const flow = requested.jobFollowup;
+      if (
+        !stored ||
+        !flow ||
+        stored.revision !== requested.revision ||
+        stored.jobFollowup?.id !== flow.id ||
+        stored.jobFollowup.revision !== flow.revision ||
+        JSON.stringify(stored.jobFollowup.suspended) !== JSON.stringify(flow.suspended) ||
+        !inputsAreCurrent(
+          requested.suggestionReview!.inputs,
+          this.currentInputs(requested.suggestionReview!.inputs),
+        )
+      )
+        throw new Error("补充事实或原岗位依据已变化，回答已保留");
+      const answers =
+        discussion === undefined
+          ? followupAnswers(flow.collection)
+          : [{ id: "discussion", text: discussion }];
+      if (!answers.length || answers.every((answer) => !answer.text.trim()))
+        throw new Error("没有补充回答；可以返回原建议继续");
+      const sources = answers.map((answer) =>
+        SourceSchema.parse({
+          id: randomUUID(),
+          revision: 1,
+          kind: "source",
+          origin: { kind: "user-statement" },
+          text: answer.text,
+        }),
+      );
+      for (const source of sources) this.insert("source_revisions", source);
+      return this.writeSession({
+        ...requested,
+        jobFollowup: {
+          ...flow,
+          revision: flow.revision + 1,
+          sources: discussion === undefined ? sources : [...flow.sources, ...sources],
+        },
+        messages: [
+          ...requested.messages,
+          ...sources.map((source, i) => ({
+            id: source.id,
+            role: "user" as const,
+            text: source.text,
+            content: [
+              {
+                kind: "text" as const,
+                text: source.text,
+                importMethod: "typed" as const,
+                source: { id: source.id, revision: source.revision },
+              },
+            ],
+            inputs: [{ kind: "source" as const, id: source.id, revision: source.revision }],
+            discussionId: answers[i]!.id,
+          })),
+        ],
+      });
+    });
+  }
+  stageJobFollowupManual(input: unknown, contentInput: unknown): Session {
+    const requested = SessionSchema.parse(input);
+    const content = ProfileContentSchema.parse(contentInput);
+    return this.transaction(() => {
+      const flow = requested.jobFollowup;
+      const stored = this.getSession(requested.id);
+      if (
+        !flow ||
+        flow.profile ||
+        !flow.sources.length ||
+        !stored ||
+        stored.revision !== requested.revision ||
+        JSON.stringify(stored.jobFollowup) !== JSON.stringify(flow) ||
+        !inputsAreCurrent(
+          requested.suggestionReview!.inputs,
+          this.currentInputs(requested.suggestionReview!.inputs),
+        )
+      )
+        throw new Error("补充回答或依据已变化，请返回重新核对");
+      const batch = ExtractionBatchSchema.parse({
+        id: randomUUID(),
+        revision: 1,
+        taskId: `manual/${flow.id}`,
+        attemptId: randomUUID(),
+        purpose: "本人整理证据缺口回答",
+        sources: flow.sources,
+        questions: [],
+        status: "unreviewed",
+        candidates: [
+          {
+            id: "followup-candidate",
+            content,
+            reason: "本人依据补充回答整理，尚待确认",
+            support: "supported",
+            sources: flow.sources.map((source) => ({
+              source: { id: source.id, revision: source.revision },
+              start: 0,
+              end: source.text.length,
+              quote: source.text,
+            })),
+          },
+        ],
+      });
+      const review = extractionReview(
+        batch,
+        [
+          { kind: "job", ...requested.suggestionReview!.job },
+          ...flow.sources.map((source) => ({
+            kind: "source" as const,
+            id: source.id,
+            revision: source.revision,
+          })),
+        ],
+        this.listFacts(),
+        flow.sources,
+        true,
+      );
+      return this.writeSession({
+        ...requested,
+        jobFollowup: { ...flow, profile: { id: review.id, revision: review.revision } },
+        profileReview: review,
+        interaction: reviewInteraction(review),
+        extractions: [...requested.extractions, batch],
+      });
+    });
+  }
+  submitJobFollowup(
+    input: unknown,
+    expectedRevision: number,
+    decision: "confirm" | "reject" = "confirm",
+  ): { session: Session; facts: ConfirmedFact[]; outcome: "applied" | "unchanged" } {
+    const requested = SessionSchema.parse(input);
+    return this.transaction(() => {
+      const stored = this.getSession(requested.id);
+      const flow = stored?.jobFollowup;
+      if (!flow) {
+        if (
+          stored?.profileReview?.submission &&
+          stored.profileReview.id === requested.profileReview?.id
+        )
+          return { session: stored, facts: [], outcome: "unchanged" };
+        throw new Error("补充事实流程已变化，请重新打开");
+      }
+      if (!flow.profile || JSON.stringify(requested.jobFollowup) !== JSON.stringify(flow))
+        throw new Error("补充事实返回进度已变化");
+      if (
+        decision === "confirm" &&
+        !inputsAreCurrent(
+          requested.suggestionReview!.inputs,
+          this.currentInputs(requested.suggestionReview!.inputs),
+        )
+      )
+        throw new Error("原岗位建议依据已过期；补充事实整批未提交，选择已保留");
+      const result = this.submitProfileReviewTransaction(requested, expectedRevision, decision);
+      const review = requested.suggestionReview!;
+      const job = this.getJob(review.job.id)!;
+      let nextReview = review;
+      let interaction = flow.suspended;
+      if (result.facts.length) {
+        const facts = [
+          ...new Map(
+            [
+              ...review.facts
+                .map((fact) => this.getFact(fact.id)!)
+                .filter((fact) => fact.status === "active"),
+              ...result.facts,
+            ].map((fact) => [fact.id, fact]),
+          ).values(),
+        ];
+        const updated = refreshSuggestions(
+          review,
+          flow.suspended,
+          facts,
+          this.suggestionInputs(job, facts),
+        );
+        nextReview = updated.review;
+        interaction = updated.interaction;
+      }
+      const session = this.writeSession({
+        ...result.session,
+        suggestionReview: nextReview,
+        interaction,
+        jobFollowup: null,
+      });
+      return { ...result, session };
+    });
+  }
+  skipJobFollowup(input: unknown): Session {
+    const requested = SessionSchema.parse(input);
+    if (requested.jobFollowup?.profile)
+      return this.submitJobFollowup(requested, requested.jobFollowup.profile.revision, "reject")
+        .session;
+    return this.transaction(() => {
+      const stored = this.getSession(requested.id);
+      const flow = requested.jobFollowup;
+      if (
+        !flow ||
+        stored?.revision !== requested.revision ||
+        stored.jobFollowup?.id !== flow.id ||
+        JSON.stringify(stored.jobFollowup.suspended) !== JSON.stringify(flow.suspended)
+      )
+        throw new Error("补充事实进度已变化");
+      return this.writeSession({ ...requested, interaction: flow.suspended, jobFollowup: null });
+    });
   }
   prepareJobSuggestions(
     jobRef: RevisionRef,

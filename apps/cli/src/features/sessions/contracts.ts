@@ -18,6 +18,8 @@ import { JobDraftDataSchema } from "../jobs/contracts.ts";
 
 import { RequirementsReviewSchema } from "../jobs/requirements.ts";
 import { SuggestionReviewSchema, selectedSuggestions } from "../jobs/suggestions.ts";
+import { SourceSchema } from "../sources/contracts.ts";
+import { RevisionRefSchema } from "../../domain/revisions.ts";
 
 const EditorSchema = z
   .strictObject({
@@ -87,6 +89,15 @@ export const InteractionSchema = z
   });
 // Keep the runtime contract checked against the persistent schema.
 export const parseInteraction = (value: unknown): Interaction => InteractionSchema.parse(value);
+export const JobFollowupSchema = z.strictObject({
+  id: IdSchema,
+  revision: RevisionSchema,
+  suggestion: RevisionRefSchema,
+  suspended: InteractionSchema,
+  collection: InteractionSchema,
+  sources: z.array(SourceSchema),
+  profile: RevisionRefSchema.nullable(),
+});
 export const HistorySchema = z
   .array(z.string().refine((text) => Boolean(text.trim())))
   .max(100)
@@ -131,10 +142,41 @@ export const SessionSchema = z
     profileReview: ProfileReviewSchema.nullable().default(null),
     requirementsReview: RequirementsReviewSchema.nullable().default(null),
     suggestionReview: SuggestionReviewSchema.nullable().default(null),
+    jobFollowup: JobFollowupSchema.nullable().default(null),
     jobDraft: JobDraftDataSchema.nullable().default(null),
     draftContent: MessageContentSchema.default([]),
   })
   .superRefine((session, ctx) => {
+    const followup = session.jobFollowup;
+    if (followup) {
+      const review = session.suggestionReview;
+      const active = session.interaction;
+      if (
+        !review ||
+        session.workspace.kind !== "job" ||
+        review.submission ||
+        followup.suggestion.id !== review.id ||
+        followup.suggestion.revision !== review.revision ||
+        followup.suspended.plan.id !== review.id ||
+        followup.suspended.plan.revision !== review.revision ||
+        followup.suspended.status !== "pending" ||
+        followup.id !== followup.collection.plan.id ||
+        followup.collection.plan.target.kind !== "profile" ||
+        followup.collection.status !== "pending" ||
+        new Set(followup.sources.map((s) => s.id)).size !== followup.sources.length ||
+        followup.sources.some((s) => s.origin.kind !== "user-statement") ||
+        (followup.profile
+          ? !session.profileReview ||
+            session.profileReview.target !== "profile" ||
+            session.profileReview.id !== followup.profile.id ||
+            session.profileReview.revision !== followup.profile.revision ||
+            active?.plan.id !== followup.profile.id ||
+            active.plan.revision !== followup.profile.revision
+          : active?.plan.id !== followup.id ||
+            JSON.stringify(active) !== JSON.stringify(followup.collection))
+      )
+        ctx.addIssue({ code: "custom", message: "补充事实的原岗位、计划或返回进度无效" });
+    }
     const suggestions = session.suggestionReview;
     if (suggestions) {
       if (session.workspace.kind !== "job" || session.workspace.jobId !== suggestions.job.id)
@@ -229,6 +271,7 @@ export function newSession(): Session {
     profileReview: null,
     requirementsReview: null,
     suggestionReview: null,
+    jobFollowup: null,
     jobDraft: null,
     draftContent: [],
   };
