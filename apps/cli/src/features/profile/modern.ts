@@ -101,6 +101,15 @@ export const ProfileDraftSchema = z.strictObject({
   revision: z.number().int().positive(),
   type: z.enum(["personal", "employment", "project", "skill", "education", "certificate"]),
   target: z.strictObject({ id: IdSchema, revision: z.number().int().positive() }).optional(),
+  replaces: z
+    .array(
+      z.strictObject({
+        id: IdSchema,
+        revision: z.number().int().positive().nullable(),
+        draftRevision: z.number().int().positive().nullable(),
+      }),
+    )
+    .optional(),
   fields: z.record(z.string(), z.string()),
   items: z.record(z.string(), orderedItems),
 });

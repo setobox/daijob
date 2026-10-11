@@ -32,6 +32,143 @@ afterEach(() => {
   vi.useRealTimers();
 });
 const active = () => store.listFacts().filter((fact) => fact.status === "active");
+it("edits all old skills in one text operation, preserving original sources through undo and redo", () => {
+  const old = [
+    store.saveManual({ type: "skill", name: "Vue", selfAssessment: "熟悉" }),
+    store.saveManual({
+      type: "skill",
+      formatVersion: 2,
+      name: "TypeScript",
+      level: "advanced",
+      selfAssessment: "严格类型",
+    }),
+  ];
+  editing.refresh();
+  const before = editing.skillsText();
+  expect(before).toContain("待分级：Vue\n熟悉");
+  expect(before).toContain("深入掌握：TypeScript\n严格类型");
+  const id = editing.skillSection();
+  editing.editSkills(id, before);
+  editing.flush();
+  expect(store.listFacts()).toEqual(old);
+  editing.editSkills(id, "Vue：熟练\nTypeScript：深入掌握");
+  vi.advanceTimersByTime(800);
+  expect(active()).toHaveLength(1);
+  expect(active()[0]?.content).toEqual({
+    type: "skill",
+    formatVersion: 2,
+    name: "Vue：熟练\nTypeScript：深入掌握",
+  });
+  expect(store.getFact(old[1]!.id)?.status).toBe("archived");
+  expect(editing.undo()).toBe(id);
+  expect(old.map((fact) => store.getFact(fact.id)?.content)).toEqual(
+    old.map((fact) => fact.content),
+  );
+  expect(old.map((fact) => store.getFact(fact.id)?.sources)).toEqual(
+    old.map((fact) => fact.sources),
+  );
+  expect(active()).toHaveLength(2);
+  expect(editing.redo()).toBe(id);
+  expect(active()).toHaveLength(1);
+  editing.editSkills(id, "");
+  editing.flush();
+  expect(active()).toEqual([]);
+  editing.undo();
+  expect(editing.skillsText()).toBe("Vue：熟练\nTypeScript：深入掌握");
+});
+it("rolls back an entire skill text save on a member failure and recovers its draft after restart", () => {
+  const old = ["Vue", "React"].map((name) =>
+    store.saveManual({ type: "skill", name, selfAssessment: "了解" }),
+  );
+  editing.refresh();
+  const id = editing.skillSection();
+  editing.editSkills(id, "新的完整技能文本");
+  const db = new DatabaseSync(store.filename);
+  try {
+    db.exec(
+      "CREATE TRIGGER fail_skill BEFORE INSERT ON fact_revisions WHEN json_extract(NEW.payload, '$.status') = 'archived' BEGIN SELECT RAISE(ABORT, 'archive failure'); END",
+    );
+    expect(editing.flush()).toBe(false);
+    expect(store.listFacts()).toEqual(old);
+    expect(store.listProfileDrafts()[0]?.replaces).toHaveLength(1);
+    editing.dispose();
+    store.close();
+    store = new ProfileStore(path);
+    editing = new ProfileEditing(store);
+    expect(editing.skillsText()).toBe("新的完整技能文本");
+    expect(editing.get(old[1]!.id)?.fact?.revision).toBe(store.getFact(old[1]!.id)?.revision);
+    expect(active()).toEqual(old);
+    db.exec("DROP TRIGGER fail_skill");
+    editing.editSkills(id, "恢复后继续填写");
+    expect(editing.flush()).toBe(true);
+    expect(active()).toHaveLength(1);
+    expect(active()[0]?.content).toMatchObject({ name: "恢复后继续填写" });
+    expect(store.listProfileDrafts()).toEqual([]);
+    expect(editing.undo()).toBe(id);
+    expect(old.map((fact) => store.getFact(fact.id)?.content)).toEqual(
+      old.map((fact) => fact.content),
+    );
+    expect(active()).toHaveLength(2);
+    expect(editing.skillsText()).toBe("新的完整技能文本");
+    editing.editSkills(id, "撤销后继续填写");
+    expect(editing.flush()).toBe(true);
+    expect(active()[0]?.content).toMatchObject({ name: "撤销后继续填写" });
+    expect(active()).toHaveLength(1);
+  } finally {
+    db.close();
+  }
+});
+it("does not partially overwrite skills when another process changes a member during save or undo", () => {
+  const old = ["Vue", "React"].map((name) =>
+    store.saveManual({ type: "skill", name, selfAssessment: "了解" }),
+  );
+  editing.refresh();
+  const id = editing.skillSection();
+  editing.editSkills(id, "完整文本");
+  const other = new ProfileStore(path);
+  try {
+    other.saveManual(
+      { type: "skill", name: "外部技能", selfAssessment: "新修订" },
+      other.getFact(old[1]!.id)!,
+    );
+    expect(editing.flush()).toBe(false);
+    expect(store.getFact(id)).toEqual(old[0]);
+    expect(store.getFact(old[1]!.id)?.content).toMatchObject({ name: "外部技能" });
+    expect(editing.skillsText()).toBe("完整文本");
+    expect(editing.undo()).toBeUndefined();
+    expect(store.getFact(id)).toEqual(old[0]);
+  } finally {
+    other.close();
+  }
+});
+it("shows all existing skills again after explicitly adopting the latest main revision", () => {
+  const originals = ["Vue", "React"].map((name) =>
+    store.saveManual({ type: "skill", name, selfAssessment: "了解" }),
+  );
+  editing.refresh();
+  const id = editing.skillSection();
+  editing.editSkills(id, "本地整段技能");
+  const other = new ProfileStore(path);
+  try {
+    other.saveManual(
+      { type: "skill", name: "外部技能", selfAssessment: "熟练" },
+      other.getFact(id)!,
+    );
+    expect(editing.flush()).toBe(false);
+    expect(editing.useLatest(id)).toBe(true);
+    expect(editing.skillsText()).toContain("外部技能");
+    expect(editing.skillsText()).toContain("React");
+    expect(active()).toHaveLength(2);
+    expect(editing.undo()).toBe(id);
+    expect(editing.skillsText()).toBe("本地整段技能");
+    editing.editSkills(id, "继续本地编辑");
+    expect(editing.flush()).toBe(true);
+    expect(active()).toHaveLength(1);
+    expect(store.getFact(originals[1]!.id)?.status).toBe("archived");
+  } finally {
+    other.close();
+  }
+});
 it.each(["personal", "skill", "employment", "project", "education", "certificate"] as const)(
   "autosaves %s after 800ms, with no empty record written",
   (type) => {
