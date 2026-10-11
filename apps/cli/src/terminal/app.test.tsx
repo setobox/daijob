@@ -23,6 +23,246 @@ import {
   type Requirement,
 } from "../features/jobs/requirements.ts";
 import { answerQuestion, visitQuestion } from "../features/interaction/plan.ts";
+import { suggestionBefore, type Suggestion } from "../features/jobs/suggestions.ts";
+function suggestionFixture(count = 8) {
+  const job = confirmRetrievalFixture("Vue");
+  const fact = store.saveManual({
+    type: "project",
+    name: "中文页面👩‍💻",
+    contribution: "使用 Vue 开发页面",
+  });
+  const items: Suggestion[] = Array.from({ length: count }, (_, i) => ({
+    id: `s${i}`,
+    kind: "expression",
+    requirements: ["requirement"],
+    facts: [{ id: fact.id, revision: fact.revision }],
+    sources: fact.sources,
+    claim: "practice",
+    before: suggestionBefore([fact]),
+    after: "使用 Vue 开发页面",
+    reason: "突出已确认的个人实践",
+    support: "supported",
+  }));
+  requirementsProvider();
+  const { id: _id, revision, ...config } = store.getProvider()!;
+  store.saveProvider({ ...config, sendingScope: "profile-without-contacts" }, revision);
+  return { job, fact, items };
+}
+it("P2.5 respects conversation-only scope and keeps unsupported replies as questions", async () => {
+  const { job, items } = suggestionFixture(1);
+  const { id: _id, revision, ...config } = store.getProvider()!;
+  store.saveProvider({ ...config, sendingScope: "conversation" }, revision);
+  const stream: ProviderStream = async function* (request) {
+    expect(request.facts).toEqual([]);
+    expect(request.instruction).not.toContain(items[0]!.facts[0]!.id);
+    yield {
+      type: "result",
+      result: { kind: "job-suggestions", text: "核对", items, questions: [] },
+    };
+  };
+  const app = await screen(undefined, undefined, stream);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "匹配岗位");
+  await chooseCommand(app, "suggest");
+  const review = store.getSession(job.sessionId)?.suggestionReview;
+  expect(review?.items).toEqual([]);
+  expect(review?.questions).toHaveLength(1);
+});
+it("P2.5 refuses an oversized requirement request before sending or saving a task", async () => {
+  requirementsProvider();
+  const huge = confirmRetrievalFixture("Vue" + "要求".repeat(12000));
+  const stream = vi.fn<ProviderStream>();
+  const app = await screen(undefined, undefined, stream);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "匹配岗位");
+  await chooseCommand(app, "suggest");
+  expect(stream).not.toHaveBeenCalled();
+  expect(store.getSession(huge.sessionId)?.tasks).toEqual([]);
+  expect(app.lastFrame()).toContain("预算");
+}, 15000);
+it("P2.5 generates eight suggestions, discusses changed items, restores choices and saves five candidates only", async () => {
+  const { job, fact, items } = suggestionFixture();
+  const privateFact = store.saveManual({
+    type: "personal",
+    field: "email",
+    value: "private@example.test",
+  });
+  const unrelated = store.saveManual({ type: "skill", name: "Rust", selfAssessment: "了解" });
+  let calls = 0;
+  const stream: ProviderStream = async function* (request) {
+    calls++;
+    expect(request.purpose).toBe("job-suggestions");
+    expect(request.facts).toEqual([fact]);
+    expect(JSON.stringify(request)).not.toContain(privateFact.id);
+    expect(JSON.stringify(request)).not.toContain(unrelated.id);
+    if (calls === 2) {
+      expect(request.instruction).toContain('"decision":"exclude"');
+      expect(request.messages[0]?.text).toBe("请改写第八项");
+    }
+    yield {
+      type: "result",
+      result: {
+        kind: "job-suggestions",
+        text: "候选建议待审阅",
+        questions: [],
+        items:
+          calls === 1
+            ? items
+            : items.map((item, i) =>
+                i === 7 ? { ...item, after: "使用 Vue 完成页面开发" } : item,
+              ),
+      },
+    };
+  };
+  const app = await screen(undefined, undefined, stream);
+  await app.resize(100, 30);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "匹配岗位");
+  await chooseCommand(app, "suggest");
+  expect(calls).toBe(1);
+  expect(store.getSession(job.sessionId)?.suggestionReview?.items).toHaveLength(8);
+  const pendingId = store.getSession(job.sessionId)?.interaction?.plan.id;
+  for (const command of [
+    "demo-panel",
+    "demo-revise",
+    "review-extraction",
+    "extract",
+    "propose",
+    "requirements",
+  ]) {
+    await chooseCommand(app, command);
+    expect(store.getSession(job.sessionId)?.interaction?.plan.id).toBe(pendingId);
+    expect(calls).toBe(1);
+  }
+  await chooseCommand(app, "plan");
+  await app.key("\r");
+  await app.key("\u001b[B");
+  await app.key("\r");
+  await app.key("\u0001");
+  await app.key(paste("使用 Vue 完成页面开发"));
+  await app.key("\r");
+  for (let i = 2; i < 5; i++) await app.key("\r");
+  for (let i = 5; i < 7; i++) {
+    await app.key("\u001b[B".repeat(2));
+    await app.key("\r");
+  }
+  await clickText(app, "讨论");
+  await app.key("请改写第八项");
+  await app.key("\r");
+  expect(calls).toBe(2);
+  const changed = store.getSession(job.sessionId)!;
+  expect(changed.interaction?.progress["suggestion/s0"]?.answer).toMatchObject({
+    decision: "accept",
+  });
+  expect(changed.interaction?.progress["suggestion/s1"]?.answer).toMatchObject({
+    decision: "edit",
+  });
+  expect(changed.interaction?.progress["suggestion/s5"]?.answer).toMatchObject({
+    decision: "exclude",
+  });
+  expect(changed.interaction?.progress["suggestion/s7"]?.changed).toBe(true);
+  expect(changed.interaction?.progress["suggestion/s7"]?.answer).toBeNull();
+  expect(changed.suggestionReview?.submission).toBeNull();
+  await act(async () => app.unmount());
+  const reopened = await screen();
+  await reopened.resize(100, 30);
+  await chooseCommand(reopened, "jobs");
+  await clickText(reopened, "匹配岗位");
+  await chooseCommand(reopened, "plan");
+  captureFrame(reopened, "suggestions-revised-dark", 100, 30);
+  await reopened.key("\u001b[B".repeat(2));
+  await reopened.key("\r");
+  captureFrame(reopened, "suggestions-summary-dark", 100, 30);
+  await clickText(reopened, "保存待提交建议");
+  const saved = store.getSession(job.sessionId)!;
+  expect(saved.suggestionReview?.submission?.selected).toHaveLength(5);
+  expect(saved.suggestionReview?.submission?.selected[1]?.text).toBe("使用 Vue 完成页面开发");
+  expect(saved.interaction?.status).toBe("completed");
+  expect(store.getFact(fact.id)).toEqual(fact);
+  expect(store.getJob(job.id)).toEqual(job);
+  captureFrame(reopened, "suggestions-saved-dark", 100, 30);
+}, 15000);
+it.each([
+  [100, 30, "dark"],
+  [80, 24, "light"],
+  [24, 12, "dark"],
+  [24, 12, "light"],
+  [80, 24, "none"],
+] as const)(
+  "P2.5 keeps review, overview and summary within %ix%i in %s",
+  async (columns, rows, theme) => {
+    const { job, fact, items } = suggestionFixture(2);
+    const review = store.prepareJobSuggestions(
+      { id: job.id, revision: job.revision },
+      { kind: "job-suggestions", text: "核对", items, questions: [] },
+      [fact],
+    );
+    const { suggestionsInteraction } = await import("../features/jobs/suggestions.ts");
+    store.saveSession({
+      ...store.openJobSession(job.id),
+      suggestionReview: review,
+      interaction: suggestionsInteraction(review),
+    });
+    const app = await screen();
+    await app.resize(columns, rows);
+    if (theme !== "dark") {
+      await chooseCommand(app, "settings");
+      await clickText(app, theme === "light" ? "浅色" : "无彩色");
+    }
+    await chooseCommand(app, "jobs");
+    await clickText(app, "匹配岗位");
+    await scrollToText(app, "查看建议概览");
+    await clickText(app, "查看建议概览");
+    captureFrame(app, `suggestions-overview-${theme}`, columns, rows);
+    await scrollToText(app, "继续审阅建议");
+    await clickText(app, "继续审阅建议");
+    captureFrame(app, `suggestions-review-${theme}`, columns, rows);
+    await app.key("\r");
+    await app.key("\u0013");
+    captureFrame(app, `suggestions-summary-${theme}`, columns, rows);
+    expect(app.lastFrame()).toContain("保存待提交建议");
+    expect(store.getSession(job.sessionId)?.suggestionReview?.submission).toBeNull();
+  },
+  15000,
+);
+it.each(["background", "cancel", "stale"] as const)(
+  "P2.5 isolates %s completion and preserves the job",
+  async (scenario) => {
+    const { job, fact, items } = suggestionFixture(1);
+    const other = store.createJob("其他岗位");
+    let release: (() => void) | undefined;
+    const stream: ProviderStream = async function* () {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      yield {
+        type: "result",
+        result: { kind: "job-suggestions", text: "建议", items, questions: [] },
+      };
+    };
+    const app = await screen(undefined, undefined, stream);
+    await chooseCommand(app, "jobs");
+    await clickText(app, "匹配岗位");
+    await chooseCommand(app, "suggest");
+    if (scenario === "cancel") await chooseCommand(app, "cancel");
+    if (scenario === "stale")
+      store.saveManual({ type: "project", name: "变化", contribution: "React" }, fact);
+    await clickText(app, "返回岗位列表");
+    await clickText(app, "其他岗位");
+    await act(async () => {
+      release?.();
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(store.getSession(other.sessionId)?.suggestionReview).toBeNull();
+    const saved = store.getSession(job.sessionId)!;
+    expect(saved.suggestionReview?.items.length ?? 0).toBe(scenario === "background" ? 1 : 0);
+    expect(saved.tasks.at(-1)?.task.state.status).toBe(
+      scenario === "background" ? "succeeded" : scenario === "cancel" ? "cancelled" : "expired",
+    );
+    expect(store.getJob(job.id)).toEqual(job);
+  },
+  15000,
+);
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 it("executes real-contract requests, persists snapshots and preserves drafts and navigation across completion", async () => {

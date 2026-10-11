@@ -9,7 +9,13 @@ import {
 import { ProviderSnapshotSchema } from "../providers/contracts.ts";
 
 export const TaskResultSchema = RevisionRefSchema.extend({
-  kind: z.enum(["message", "profile-change-proposal", "output-plan", "job-requirements-review"]),
+  kind: z.enum([
+    "message",
+    "profile-change-proposal",
+    "output-plan",
+    "job-requirements-review",
+    "job-suggestions-review",
+  ]),
 });
 const FailureCodeSchema = z.enum([
   "timeout",
@@ -31,7 +37,13 @@ export const TaskStateSchema = z.discriminatedUnion("status", [
 
 export const TaskSchema = RevisionRefSchema.extend({
   kind: z.literal("task"),
-  purpose: z.enum(["conversation", "profile-proposal", "output-plan", "job-requirements"]),
+  purpose: z.enum([
+    "conversation",
+    "profile-proposal",
+    "output-plan",
+    "job-requirements",
+    "job-suggestions",
+  ]),
   owner: z.strictObject({ sessionId: IdSchema, workspace: WorkspaceSchema }),
   inputs: InputSnapshotSchema,
   provider: ProviderSnapshotSchema,
@@ -40,7 +52,10 @@ export const TaskSchema = RevisionRefSchema.extend({
   lastSequence: z.int().nonnegative(),
   state: TaskStateSchema,
 }).superRefine((task, ctx) => {
-  if (task.purpose === "job-requirements" && task.owner.workspace.kind !== "job")
+  if (
+    ["job-requirements", "job-suggestions"].includes(task.purpose) &&
+    task.owner.workspace.kind !== "job"
+  )
     ctx.addIssue({ code: "custom", path: ["owner"], message: "岗位要求任务必须属于岗位工作区" });
   const attempts = [...task.previousAttemptIds, task.attemptId];
   if (new Set(attempts).size !== attempts.length) {
@@ -84,7 +99,9 @@ export function resultMatchesPurpose(
         ? "profile-change-proposal"
         : purpose === "job-requirements"
           ? "job-requirements-review"
-          : "output-plan")
+          : purpose === "job-suggestions"
+            ? "job-suggestions-review"
+            : "output-plan")
   );
 }
 

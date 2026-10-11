@@ -5,6 +5,7 @@ export const commands = [
   { id: "new-job", label: "新增岗位与独立对话" },
   { id: "analyze-jd", label: "拆解当前岗位 JD 要求" },
   { id: "requirements", label: "核对／编辑／补充岗位要求" },
+  { id: "suggest", label: "生成当前岗位的结构化建议" },
   { id: "review-jd", label: "核对当前岗位的识别文字" },
   { id: "general", label: "返回通用工作区" },
   { id: "resume", label: "简历（待实现）" },

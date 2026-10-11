@@ -55,9 +55,15 @@ import {
 } from "../jobs/retrieval.ts";
 import { RevisionRefSchema, type RevisionRef } from "../../domain/revisions.ts";
 import type { EvidenceLocation } from "../jobs/evidence.ts";
+import {
+  suggestionsInteraction,
+  selectedSuggestions,
+  prepareSuggestions,
+  type SuggestionReview,
+} from "../jobs/suggestions.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 10;
+const schemaVersion = 11;
 type Table = "source_revisions" | "fact_revisions" | "job_revisions";
 export type ProfileStateChange = {
   id: string;
@@ -101,7 +107,7 @@ export class ProfileStore {
           `);
         } else if (
           identity !== applicationId ||
-          ![1, 2, 3, 4, 5, 6, 7, 8, 9, schemaVersion].includes(Number(version))
+          ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, schemaVersion].includes(Number(version))
         ) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
@@ -820,6 +826,31 @@ export class ProfileStore {
   }
 
   private validateMessageSources(session: Session): void {
+    if (session.suggestionReview) {
+      const review = session.suggestionReview;
+      const row = this.read("job_revisions", review.job.id, review.job.revision);
+      const job = row ? this.decode(row, JobSchema) : undefined;
+      if (
+        !job ||
+        job.sessionId !== session.id ||
+        job.requirements?.status !== "confirmed" ||
+        JSON.stringify(job.requirements.items) !== JSON.stringify(review.requirements)
+      )
+        throw new Error("建议岗位或要求快照无效");
+      for (const fact of review.facts) {
+        if (JSON.stringify(this.getFact(fact.id, fact.revision)) !== JSON.stringify(fact))
+          throw new Error("建议事实快照与确认修订不一致");
+      }
+      const expected = this.suggestionInputs(job, review.facts);
+      if (expected.length !== review.inputs.length || !inputsAreCurrent(expected, review.inputs))
+        throw new Error("建议输入快照无效");
+      if (
+        session.interaction?.plan.id === review.id &&
+        JSON.stringify(session.interaction.plan) !==
+          JSON.stringify(suggestionsInteraction(review).plan)
+      )
+        throw new Error("建议面板与计划不一致");
+    }
     if (session.requirementsReview) {
       const review = session.requirementsReview;
       const row = this.read("job_revisions", review.job.id, review.job.revision);
@@ -1086,6 +1117,100 @@ export class ProfileStore {
           .map(({ id, revision }) => ({ id, revision })),
       );
     }, "read");
+  }
+  suggestionInputs(job: Job, facts: ConfirmedFact[]): InputSnapshot {
+    const inputs: InputSnapshot = [
+      { kind: "job" as const, id: job.id, revision: job.revision },
+      ...(job.requirements?.inputs.filter((ref) => ref.kind !== "job") ?? []),
+      ...facts.flatMap((fact) => [
+        { kind: "profile" as const, id: fact.id, revision: fact.revision },
+        ...fact.sources.map((c) => ({ kind: "source" as const, ...c.source })),
+      ]),
+    ];
+    const unique = new Map<string, InputSnapshot[number]>();
+    for (const ref of inputs) {
+      const key = `${ref.kind}:${ref.id}`;
+      const previous = unique.get(key);
+      if (previous && previous.revision !== ref.revision)
+        throw new Error("建议来源引用包含多个修订，请重新核对资料");
+      unique.set(key, ref);
+    }
+    return [...unique.values()];
+  }
+  prepareJobSuggestions(
+    jobRef: RevisionRef,
+    input: unknown,
+    facts: ConfirmedFact[],
+    previous: SuggestionReview | null = null,
+  ): SuggestionReview {
+    const job = this.getJob(jobRef.id);
+    if (!job || job.revision !== jobRef.revision || job.requirements?.status !== "confirmed")
+      throw new Error("岗位要求已过期，请重新核对");
+    for (const fact of facts)
+      if (
+        fact.status !== "active" ||
+        JSON.stringify(this.getFact(fact.id)) !== JSON.stringify(fact)
+      )
+        throw new Error("建议事实已变化，请重新生成");
+    return prepareSuggestions(
+      input,
+      {
+        job: jobRef,
+        inputs: this.suggestionInputs(job, facts),
+        requirements: job.requirements.items,
+        facts,
+      },
+      previous,
+    );
+  }
+  submitSuggestions(
+    input: unknown,
+    revision: number,
+    decision: "prepare" | "discard" = "prepare",
+  ): Session {
+    const requested = SessionSchema.parse(input);
+    return this.transaction(() => {
+      const stored = this.getSession(requested.id);
+      const review = stored?.suggestionReview;
+      const panel = requested.interaction;
+      if (
+        !stored ||
+        !review ||
+        !panel ||
+        review.id !== requested.suggestionReview?.id ||
+        review.revision !== revision ||
+        panel.plan.id !== review.id ||
+        panel.plan.revision !== revision
+      )
+        throw new Error("建议计划版本已变化");
+      if (review.submission) return stored;
+      if (
+        stored.revision !== requested.revision ||
+        JSON.stringify(review) !== JSON.stringify(requested.suggestionReview) ||
+        stored.interaction?.status !== "pending" ||
+        panel.status !== "pending"
+      )
+        throw new Error("建议或会话已变化，选择未提交");
+      let selected: { id: string; text: string }[] = [];
+      if (decision === "prepare") {
+        if (panel.index !== panel.plan.questions.length || panel.summaryRevision !== revision)
+          throw new Error("请先核对最终汇总");
+        selected = selectedSuggestions(review, panel, this.currentInputs(review.inputs));
+      }
+      return this.writeSession(
+        SessionSchema.parse({
+          ...requested,
+          interaction:
+            decision === "prepare"
+              ? confirmInteraction(panel, revision, this.currentInputs(review.inputs))
+              : abandonInteraction(panel),
+          suggestionReview: {
+            ...review,
+            submission: { status: decision === "prepare" ? "prepared" : "discarded", selected },
+          },
+        }),
+      );
+    });
   }
   isRetrievalCurrent(report: RetrievalReport): boolean {
     const job = this.getJob(report.job.id);

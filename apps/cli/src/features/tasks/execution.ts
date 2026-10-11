@@ -32,7 +32,13 @@ export const ExecutionMetadataSchema = z.strictObject({
     config: ProviderConfigSchema,
     messages: z.array(RequestMessageSchema),
     facts: z.array(ConfirmedFactSchema),
-    purpose: z.enum(["message", "extraction", "profile-plan", "job-requirements"]),
+    purpose: z.enum([
+      "message",
+      "extraction",
+      "profile-plan",
+      "job-requirements",
+      "job-suggestions",
+    ]),
     instruction: z.string().optional(),
   }),
   startedAt: z.int().nonnegative(),
@@ -59,6 +65,7 @@ export const ExecutionMetadataSchema = z.strictObject({
     })
     .optional(),
   requirementsContext: z.strictObject({ id: IdSchema, revision: z.int().positive() }).optional(),
+  suggestionsContext: z.strictObject({ id: IdSchema, revision: z.int().positive() }).optional(),
   reviewTarget: z.enum(["profile", "resume"]).optional(),
 });
 export type ExecutionMetadata = z.infer<typeof ExecutionMetadataSchema>;
@@ -92,8 +99,8 @@ export function createExecution(
       purpose:
         request.purpose === "message"
           ? "conversation"
-          : request.purpose === "job-requirements"
-            ? "job-requirements"
+          : request.purpose === "job-requirements" || request.purpose === "job-suggestions"
+            ? request.purpose
             : "profile-proposal",
       owner,
       inputs,
@@ -267,7 +274,9 @@ export class TaskRunner {
                     ? "message"
                     : value.task.purpose === "job-requirements"
                       ? "job-requirements-review"
-                      : "profile-change-proposal",
+                      : value.task.purpose === "job-suggestions"
+                        ? "job-suggestions-review"
+                        : "profile-change-proposal",
               },
             });
             active.value = {
