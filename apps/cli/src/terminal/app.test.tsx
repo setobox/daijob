@@ -2473,7 +2473,7 @@ describe("Windows Terminal acceptance feedback", () => {
     const app = await screen();
     await app.resize(columns, rows);
     await app.key("导航草稿");
-    for (const text of ["姓名：________", "岗位列表", "简历功能待 P2", "显示设置", "通用对话"]) {
+    for (const text of ["姓名：________", "岗位列表", "简历列表", "显示设置", "通用对话"]) {
       await app.key("\t");
       expect(app.lastFrame()).toContain(text);
       expect(app.lastFrame()).toContain("导航草稿");
@@ -2481,7 +2481,7 @@ describe("Windows Terminal acceptance feedback", () => {
     await app.key("\u001b[Z");
     expect(app.lastFrame()).toContain("显示设置");
     await app.key("\u001b[D");
-    expect(app.lastFrame()).toContain("简历功能待 P2");
+    expect(app.lastFrame()).toContain("简历列表");
     await app.key("\u001b[C");
     expect(app.lastFrame()).toContain("显示设置");
   });

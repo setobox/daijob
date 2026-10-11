@@ -62,9 +62,16 @@ import {
   type SuggestionReview,
 } from "../jobs/suggestions.ts";
 import { followupInteraction, followupAnswers, refreshSuggestions } from "../jobs/followup.ts";
+import {
+  ResumeSchema,
+  newResume,
+  editResume,
+  type Resume,
+  type ResumeEdit,
+} from "../output-plans/resume.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 12;
+const schemaVersion = 13;
 type Table = "source_revisions" | "fact_revisions" | "job_revisions";
 export type ProfileStateChange = {
   id: string;
@@ -108,7 +115,7 @@ export class ProfileStore {
           `);
         } else if (
           identity !== applicationId ||
-          ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, schemaVersion].includes(Number(version))
+          ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, schemaVersion].includes(Number(version))
         ) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
@@ -186,6 +193,12 @@ export class ProfileStore {
         for (const row of this.db.prepare("SELECT * FROM profile_drafts").all())
           this.validateDraftTarget(validateProfileDraft(this.decode(row, ProfileDraftSchema)));
         this.searchIndex.ensure(() => this.listFacts());
+        if (Number(this.db.prepare("PRAGMA user_version").get()?.user_version) < 13)
+          this.db.exec(
+            "CREATE TABLE IF NOT EXISTS resumes (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL)",
+          );
+        for (const row of this.db.prepare("SELECT * FROM resumes").all())
+          this.validateResume(this.decode(row, ResumeSchema));
         this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
       });
     } catch (cause) {
@@ -196,6 +209,63 @@ export class ProfileStore {
 
   close(): void {
     this.db.close();
+  }
+  listResumes(): Resume[] {
+    return this.db
+      .prepare("SELECT * FROM resumes ORDER BY rowid")
+      .all()
+      .map((row) => this.readResume(row));
+  }
+  getResume(id: string): Resume | undefined {
+    const row = this.db.prepare("SELECT * FROM resumes WHERE id = ?").get(id);
+    return row ? this.readResume(row) : undefined;
+  }
+  private readResume(row: unknown): Resume {
+    const value = this.validateResume(this.decode(row, ResumeSchema));
+    if (!inputsAreCurrent(value.plan.inputs, this.currentInputs(value.plan.inputs)))
+      return { ...value, plan: { ...value.plan, state: { status: "expired" } } };
+    return value;
+  }
+  private validateResume(value: Resume): Resume {
+    for (const material of value.materials) {
+      if (
+        JSON.stringify(this.getFact(material.fact.id, material.fact.revision)) !==
+        JSON.stringify(material.fact)
+      )
+        throw new Error("简历事实快照无效");
+    }
+    if (value.plan.workspace.kind === "job" && !this.getJob(value.plan.workspace.jobId))
+      throw new Error("简历所属岗位不存在");
+    return value;
+  }
+  createResume(title: string, workspace: Workspace = { kind: "general" }): Resume {
+    return this.transaction(() => {
+      const job = workspace.kind === "job" ? this.getJob(workspace.jobId) : undefined;
+      if (workspace.kind === "job" && !job) throw new Error("岗位不存在");
+      return this.writeResume(newResume(title, workspace, job?.revision));
+    });
+  }
+  editResume(id: string, revision: number, edit: ResumeEdit): Resume {
+    return this.transaction(() => {
+      const previous = this.getResume(id);
+      if (!previous || previous.revision !== revision)
+        throw new Error("简历已变更，请重新打开；本次未覆盖");
+      if (
+        edit.kind === "add" &&
+        JSON.stringify(this.getFact(edit.fact.id)) !== JSON.stringify(edit.fact)
+      )
+        throw new Error("资料已变更，请重新选材");
+      return this.writeResume(editResume(previous, edit));
+    });
+  }
+  private writeResume(value: Resume): Resume {
+    const checked = this.validateResume(ResumeSchema.parse(value));
+    this.db
+      .prepare(
+        "INSERT INTO resumes VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, payload = excluded.payload",
+      )
+      .run(checked.id, checked.revision, JSON.stringify(checked));
+    return checked;
   }
   getProvider(revision?: number): ProviderConfig | undefined {
     const row =

@@ -440,7 +440,7 @@ it.each([false, true])(
       store = new ProfileStore(directory);
       expect(store.getSession(f.base.id)?.jobFollowup).toBeNull();
       expect(store.getSession(f.base.id)?.interaction).toEqual(f.base.interaction);
-      expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(12);
+      expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(13);
     } finally {
       db.close();
     }
