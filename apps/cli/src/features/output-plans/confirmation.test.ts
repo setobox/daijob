@@ -43,6 +43,7 @@ it("confirms all final content once, persists receipt and preserves facts", () =
   r = store.confirmResume(r.id, r.revision, r.confirmation!.id);
   expect(r.plan.state.status).toBe("confirmed");
   expect(r.confirmation?.confirmedRevision).toBe(r.plan.revision);
+  expect(store.prepareResumeConfirmation(r.id, r.revision)).toEqual(r);
   expect(store.confirmResume(before.id, before.revision, before.confirmation!.id)).toEqual(r);
   expect(store.getFact(f.fact.id)).toEqual(f.fact);
   store.close();

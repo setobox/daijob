@@ -1,5 +1,6 @@
 import type { ProviderStream } from "../providers/compatible.ts";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -12,7 +13,8 @@ import { ProfileStore } from "../profile/store.ts";
 import { workspaceLayout } from "../../terminal/layout.ts";
 import type { MouseEvent } from "../../terminal/mouse.ts";
 import { commands } from "../../terminal/commands.ts";
-import { applicationFixture } from "./testing.ts";
+import { applicationFixture, confirmFixture } from "./testing.ts";
+import type { Clipboard } from "../../terminal/clipboard.ts";
 import { renderMarkdown } from "./markdown.ts";
 vi.hoisted(() => {
   vi.stubEnv("FORCE_COLOR", "3");
@@ -20,9 +22,21 @@ vi.hoisted(() => {
 });
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const exportGate = vi.hoisted(() => ({ current: null as Promise<void> | null }));
+vi.mock("./export.ts", async (original) => {
+  const actual = await original<typeof import("./export.ts")>();
+  return {
+    ...actual,
+    exportResume: async (options: Parameters<typeof actual.exportResume>[0]) => {
+      if (exportGate.current) await exportGate.current;
+      return actual.exportResume(options);
+    },
+  };
+});
 let path: string;
 let store: ProfileStore;
 beforeEach(() => {
+  exportGate.current = null;
   vi.stubEnv("COLORTERM", "truecolor");
   vi.useFakeTimers();
   path = mkdtempSync(join(tmpdir(), "daijob-profile-page-"));
@@ -34,7 +48,12 @@ afterEach(async () => {
   rmSync(path, { recursive: true, force: true });
   vi.useRealTimers();
 });
-async function screen(columns = 80, rows = 24, providerStream?: ProviderStream) {
+async function screen(
+  columns = 80,
+  rows = 24,
+  providerStream?: ProviderStream,
+  clipboard?: Clipboard,
+) {
   let instance: ReturnType<typeof render> | undefined;
   let listener: ((event: MouseEvent) => void) | undefined;
   await act(async () => {
@@ -42,6 +61,7 @@ async function screen(columns = 80, rows = 24, providerStream?: ProviderStream) 
       <App
         store={store}
         {...(providerStream ? { providerStream } : {})}
+        {...(clipboard ? { clipboard } : {})}
         mouse={{
           subscribe(handler) {
             listener = handler;
@@ -71,6 +91,15 @@ async function screen(columns = 80, rows = 24, providerStream?: ProviderStream) 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ms);
     });
+  }
+  async function settled(text: string) {
+    for (let i = 0; i < 100 && !frame().includes(text); i++) {
+      await act(async () => {
+        await delay(10);
+        await vi.advanceTimersByTimeAsync(30);
+      });
+    }
+    expect(frame()).toContain(text);
   }
   async function mouse(event: MouseEvent) {
     await act(async () => {
@@ -125,8 +154,70 @@ async function screen(columns = 80, rows = 24, providerStream?: ProviderStream) 
       );
     }
   }
-  return { app, frame, key, tick, mouse, command, click, home, capture, columns, rows };
+  return { app, frame, key, tick, settled, mouse, command, click, home, capture, columns, rows };
 }
+it.each([
+  [120, 36, "dark"],
+  [80, 24, "light"],
+  [60, 18, "dark"],
+  [24, 12, "light"],
+] as const)(
+  "exports safely and recovers after same-name failure at %ix%i %s",
+  async (columns, rows, theme) => {
+    const output = join(path, "中文 输出目录");
+    mkdirSync(output);
+    const fact = store.saveManual({
+      type: "project",
+      name: "工具",
+      contribution: "本人开发 Vue 页面",
+    });
+    let resume = store.createResume("投递样本");
+    resume = store.editResume(resume.id, resume.revision, {
+      kind: "add",
+      fact,
+      part: "contribution",
+    });
+    resume = confirmFixture(store, resume);
+    const copies: string[] = [];
+    const app = await screen(columns, rows, undefined, {
+      read: async () => "",
+      write: async (text) => {
+        copies.push(text);
+      },
+    });
+    await app.command("settings");
+    await app.click(theme === "light" ? "浅色" : "深色");
+    await app.command("resume");
+    await app.click("投递样本 ·");
+    await app.click("预览正文");
+    await app.click("导出");
+    app.capture("export-form", theme);
+    await app.key("\u0001");
+    await app.key("投递 简历.md");
+    await app.key("\u000e");
+    await app.key("\u0001");
+    await app.key(output);
+    writeFileSync(join(output, "投递 简历.md"), "同名原文");
+    await app.key("\u0013");
+    await app.settled("同名");
+    app.capture("export-error", theme);
+    expect(readFileSync(join(output, "投递 简历.md"), "utf8")).toBe("同名原文");
+    await app.key("\u000e");
+    await app.key("\u0001");
+    await app.key("新简历.md");
+    await app.key("\u0013");
+    await app.settled("已完成");
+    app.capture("export-success", theme);
+    await app.click("复制路径");
+    expect(copies).toEqual([join(output, "新简历.md")]);
+    expect(readFileSync(join(output, "新简历.md"), "utf8")).toBe(renderMarkdown(resume));
+    expect(readdirSync(output).sort()).toEqual(["投递 简历.md", "新简历.md"].sort());
+    expect(store.getResume(resume.id)).toEqual(resume);
+    await app.key("\u001b");
+    expect(app.frame()).toContain("本人开发");
+    app.capture("export-return", theme);
+  },
+);
 it("creates, selects granular materials and edits only the resume", async () => {
   const fact = store.saveManual({
     type: "project",
@@ -169,6 +260,16 @@ it("confirms every final expression through the explicit final summary without a
   expect(store.getFact(fact.id)).toEqual(fact);
   await app.click("返回页面");
   expect(app.frame()).toContain("已确认");
+  await app.click("导出 Markdown");
+  const layout = workspaceLayout(app.columns, app.rows);
+  await app.mouse({ kind: "click", x: layout.content.x + 8, y: app.rows - 5 });
+  await app.key("\u0001");
+  await app.key(path);
+  await app.key("\u0013");
+  await app.settled("已完成");
+  const current = store.listResumes()[0]!;
+  expect(readFileSync(join(path, "通用简历.md"), "utf8")).toBe(renderMarkdown(current));
+  expect(store.getFact(fact.id)).toEqual(fact);
 });
 it.each([
   [120, 36, "dark"],
@@ -337,4 +438,48 @@ it("sends bounded resume discussion context and keeps candidates unchanged after
   expect(store.getResume(f.resume.id)?.plan.entries).toEqual(f.resume.plan.entries);
   await app.command("resume");
   expect(app.frame()).toContain("表达建议");
+});
+
+it("cancels and retries an export while retaining fields, and isolates completion after navigation", async () => {
+  const output = join(path, "cancel-output");
+  mkdirSync(output);
+  const fact = store.saveManual({ type: "project", name: "项目", contribution: "本人实现界面" });
+  let r = store.createResume("取消样本");
+  r = store.editResume(r.id, r.revision, { kind: "add", fact, part: "contribution" });
+  r = confirmFixture(store, r);
+  const app = await screen();
+  await app.command("resume");
+  await app.click("取消样本 ·");
+  await app.click("导出 Markdown");
+  await app.key("\u000e");
+  await app.key("\u0001");
+  await app.key(output);
+  let release!: () => void;
+  exportGate.current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await app.key("\u0013");
+  expect(app.frame()).toContain("正在导出");
+  await app.key("\u001b");
+  release();
+  await app.settled("已取消");
+  expect(readdirSync(output)).toEqual([]);
+  expect(app.frame().replace(/\n +/g, "")).toContain(output);
+  expect(app.frame()).toContain("取消样本.md");
+  exportGate.current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await app.key("\u0013");
+  await app.key("\t");
+  release();
+  await app.tick(50);
+  expect(app.frame()).toContain("深色");
+  await app.command("resume");
+  await app.settled("已取消");
+  expect(readdirSync(output)).toEqual([]);
+  exportGate.current = null;
+  await app.key("\u0013");
+  await app.settled("已完成");
+  expect(readFileSync(join(output, "取消样本.md"), "utf8")).toBe(renderMarkdown(r));
+  expect(store.getResume(r.id)).toEqual(r);
 });

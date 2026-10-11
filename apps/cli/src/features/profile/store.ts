@@ -346,6 +346,11 @@ export class ProfileStore {
       if (resume.plan.state.status === "expired")
         throw new Error("来源或岗位已变更，请先重新核对并刷新依据");
       if (
+        resume.plan.state.status === "confirmed" &&
+        resume.confirmation?.confirmedRevision === resume.plan.revision
+      )
+        return resume;
+      if (
         resume.confirmation?.basePlanRevision === resume.plan.revision &&
         resume.confirmation.panel.status === "pending"
       )
@@ -402,6 +407,19 @@ export class ProfileStore {
           this.currentInputs(resume.application.review.inputs),
         )),
     );
+  }
+  /** The filesystem's final, synchronous no-replace commit runs while revisions are locked. */
+  withConfirmedResume(id: string, revision: number, operation: (resume: Resume) => string): string {
+    return this.transaction(() => {
+      const resume = this.requireResume(id, revision);
+      if (
+        resume.plan.state.status !== "confirmed" ||
+        resume.confirmation?.confirmedRevision !== resume.plan.revision ||
+        !inputsAreCurrent(resume.plan.inputs, this.currentInputs(resume.plan.inputs))
+      )
+        throw new Error("简历尚未确认或依据已变化，请重新核对全部正文后确认");
+      return operation(resume);
+    });
   }
   createResume(title: string, workspace: Workspace = { kind: "general" }): Resume {
     return this.transaction(() => {
