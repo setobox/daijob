@@ -194,7 +194,8 @@ it("joins offline entry, HTTP chat, text import, discussion, rollback, restart a
   let app = await screen();
   await app.command("skill");
   await app.key("Vue");
-  await app.key("\u001b[B");
+  await app.key("\u001b");
+  await app.click("能力说明");
   await app.key("了解");
   await app.key("\u0013");
   const original = store.listFacts()[0]!;
@@ -301,10 +302,10 @@ it("joins offline entry, HTTP chat, text import, discussion, rollback, restart a
   await app.click("确认并更新个人资料");
   expect(session().interaction?.status, app.lastFrame()).toBe("completed");
   const committed = store.getFact(original.id)!;
-  expect(committed.revision).toBe(2);
+  expect(committed.revision).toBe(original.revision + 1);
   expect(committed.content).toMatchObject({ selfAssessment: "了解\n熟悉，仍属本人自评" });
   expect(committed.sources).toHaveLength(2);
-  expect(store.getFact(original.id, 1)).toEqual(original);
+  expect(store.getFact(original.id, original.revision)).toEqual(original);
   capture(app, "text-committed");
   const receipt = session();
   app = await reopen();

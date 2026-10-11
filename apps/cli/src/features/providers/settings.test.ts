@@ -176,7 +176,7 @@ it("migrates schema 3 and missing image capability to unknown; a conflicting sch
     const { path, store } = fixture();
     const saved = store.saveProvider(fields);
     const db = new DatabaseSync(store.filename);
-    db.exec("DROP TABLE provider_revisions; PRAGMA user_version = 3");
+    db.exec("DROP TABLE provider_revisions; DROP TABLE profile_drafts; PRAGMA user_version = 3");
     if (fail) db.exec("CREATE TABLE provider_revisions (invalid TEXT)");
     db.close();
     const before = readFileSync(store.filename);

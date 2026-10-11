@@ -310,7 +310,7 @@ it("migrates v5 pending plans without granting consent and rolls back invalid mi
       JSON.stringify(legacy),
       session.id,
     );
-    db.exec("PRAGMA user_version = 5");
+    db.exec("DROP TABLE profile_drafts; PRAGMA user_version = 5");
     db.close();
     const before = readFileSync(store.filename);
     if (corrupt) {

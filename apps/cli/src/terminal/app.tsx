@@ -48,7 +48,19 @@ import {
   selectedText,
 } from "./editor.ts";
 import { EditorView } from "./editor-view.tsx";
-import { TerminalInput, useTerminalInput, useClipboardFeedback, usePointer } from "./input.tsx";
+import {
+  TerminalInput,
+  useTerminalInput,
+  useClipboardFeedback,
+  usePointer,
+  useExitHandler,
+} from "./input.tsx";
+import { ProfileEditing } from "../features/profile/editing.ts";
+import {
+  ProfilePage,
+  createProfileView,
+  type ProfilePageHandle,
+} from "../features/profile/page.tsx";
 import type { Clipboard } from "./clipboard.ts";
 import {
   emptyMessage,
@@ -153,20 +165,6 @@ function profileTitle(content: ProfileContent): string {
     ? `${personalFieldLabels[content.field]}：${content.value}`
     : factTitle(content);
 }
-function profileDescription(content: ProfileContent): string {
-  return content.type === "personal" ? profileTitle(content) : describeContent(content);
-}
-function profileSummary(content: ProfileContent): string {
-  const preview =
-    content.type === "skill"
-      ? content.selfAssessment
-      : content.type === "project"
-        ? content.contribution
-        : "";
-  return `${profileTitle(content)} · ${labels[content.type]} · 已保存${preview ? ` · ${preview}` : ""}`
-    .replace(/\s+/gu, " ")
-    .trim();
-}
 const navigation = [
   { id: "chat", label: "对话" },
   { id: "me", label: "资料" },
@@ -186,12 +184,14 @@ export function App({
   clipboard,
   connectionProbe,
   providerStream,
+  registerExit,
 }: {
   store: ProfileStore;
   mouse?: MouseSource;
   clipboard?: Clipboard;
   connectionProbe?: ConnectionProbe;
   providerStream?: ProviderStream;
+  registerExit?: (handler: (() => void) | null) => void;
 }) {
   return (
     <TerminalInput {...(mouse ? { mouse } : {})} {...(clipboard ? { clipboard } : {})}>
@@ -199,6 +199,7 @@ export function App({
         store={store}
         {...(connectionProbe ? { connectionProbe } : {})}
         {...(providerStream ? { providerStream } : {})}
+        {...(registerExit ? { registerExit } : {})}
       />
     </TerminalInput>
   );
@@ -207,10 +208,12 @@ function Workspace({
   store,
   connectionProbe,
   providerStream,
+  registerExit,
 }: {
   store: ProfileStore;
   connectionProbe?: ConnectionProbe;
   providerStream?: ProviderStream;
+  registerExit?: (handler: (() => void) | null) => void;
 }) {
   const [restored] = useState(() => store.openGeneralSession());
   const savedSession = useRef(restored);
@@ -219,6 +222,24 @@ function Workspace({
   const pointer = usePointer();
   const { columns, rows } = useWindowSize();
   const [facts, setFacts] = useState(() => store.listFacts());
+  const [profileEditing] = useState(() => new ProfileEditing(store));
+  const [profileView] = useState(createProfileView);
+  const profileHandle = useRef<ProfilePageHandle>(null);
+  const [profileOpen, setProfileOpen] = useState<{
+    type: ProfileContent["type"];
+    id?: string;
+    field?: string;
+  } | null>(null);
+  useEffect(
+    () => profileEditing.subscribe(() => setFacts(store.listFacts())),
+    [profileEditing, store],
+  );
+  useEffect(() => () => profileEditing.dispose(), [profileEditing]);
+  useExitHandler(requestExit);
+  useEffect(() => {
+    registerExit?.(requestExit);
+    return () => registerExit?.(null);
+  }, [registerExit, profileEditing]);
   const [page, setPage] = useState<Page>("chat");
   const [focus, setFocus] = useState<Focus>("input");
   const [navIndex, setNavIndex] = useState(0);
@@ -295,23 +316,26 @@ function Workspace({
   const [conversationViews, setConversationViews] = useState<Record<string, ConversationView>>({});
   const [inputTop, setInputTop] = useState<number | undefined>();
   const [overlay, setOverlay] = useState<
-    | "commands"
-    | "help"
-    | "more"
-    | "long-text"
-    | "extraction"
-    | "organize"
-    | "profile-new"
-    | "profile-category"
-    | "profile-drafts"
-    | null
+    "commands" | "help" | "more" | "long-text" | "extraction" | "organize" | "profile-exit" | null
   >(null);
   const [forms, setForms] = useState<Record<string, Form>>({});
   const formHandle = useRef<ProfileFormHandle>(null);
   const [formId, setFormId] = useState<string | null>(null);
   const form = formId ? forms[formId] : undefined;
-  const [category, setCategory] = useState<ProfileContent["type"] | "all">("all");
   const [formVisible, setFormVisible] = useState(false);
+  useEffect(() => {
+    if (
+      profileOpen &&
+      page === "me" &&
+      !formVisible &&
+      !overlay &&
+      !panelOpen &&
+      profileHandle.current
+    ) {
+      profileHandle.current.open(profileOpen.type, profileOpen.id, profileOpen.field);
+      setProfileOpen(null);
+    }
+  }, [profileOpen, page, formVisible, overlay, panelOpen]);
   const [demo, setDemo] = useState<Demo | null>(restored.tasks.at(-1) ?? null);
   const [theme, setTheme] = useState<Theme>("auto");
   const [provider, setProvider] = useState(() => store.getProvider());
@@ -472,6 +496,7 @@ function Workspace({
       savedSession.current = result.session;
       setInteraction(result.session.interaction);
       setProfileReview(result.session.profileReview);
+      profileEditing.refresh();
       setFacts((current) => [
         ...current.filter((fact) => !result.facts.some((updated) => updated.id === fact.id)),
         ...result.facts,
@@ -584,40 +609,35 @@ function Workspace({
   const selected = facts.find((fact) => fact.id === selectedId);
   const nav =
     columns < 40 ? [...navigation.slice(0, 3), { id: "more", label: "更多" }] : [...navigation];
-  const viewId = overlay ?? `${page}/${selectedId ?? "list"}/${sourceOpen}/${category}`;
+  const viewId = overlay ?? `${page}/${selectedId ?? "list"}/${sourceOpen}`;
   const position = positions[viewId] ?? { top: 0, index: 0 };
   const lines: Line[] = [];
   const addText = (text: string) =>
     lines.push(...layoutText(plainText(text), bodyRect.width).lines.map((text) => ({ text })));
-  if (overlay === "commands") {
+  if (overlay === "profile-exit") {
+    addText(profileEditing.lastError || "退出前保存失败，编辑内容仍保留");
+    lines.push(
+      { text: "重试", action: "profile:exit-retry" },
+      { text: "仍然退出", action: "profile:exit-anyway" },
+      { text: "返回继续编辑", action: "back" },
+    );
+  } else if (overlay === "commands") {
     lines.push(
       ...commands.map((command) => ({
         text: `/${command.id} ${command.label}`,
         action: `command:${command.id}`,
       })),
     );
-  } else if (overlay === "profile-new") {
-    addText("新增资料 · 选择类型");
-    for (const type of ["personal", "employment", "project", "skill"] as const)
-      lines.push({ text: `新增${labels[type]}`, action: `command:${type}` });
-    lines.push({ text: "返回资料库", action: "back" });
-  } else if (overlay === "profile-category") {
-    addText("查看资料 · 选择分类");
-    for (const id of ["all", "personal", "employment", "project", "skill"] as const)
-      lines.push({
-        text: id === "all" ? "全部资料" : labels[id]!,
-        checked: category === id,
-        action: `category:${id}`,
-      });
-    lines.push({ text: "返回资料库", action: "back" });
-  } else if (overlay === "profile-drafts") {
-    addText("未保存草稿 · 本次运行保留");
-    for (const [id, saved] of Object.entries(forms).filter(([, saved]) => hasFormChanges(saved)))
-      lines.push({ text: `继续填写：${formLabel(saved)} · 未保存`, action: `form:${id}` });
-    lines.push({ text: "返回资料库", action: "back" });
   } else if (overlay === "organize") {
     addText("手动整理 · 选择类型");
-    for (const type of ["personal", "employment", "project", "skill"] as const)
+    for (const type of [
+      "personal",
+      "employment",
+      "project",
+      "skill",
+      "education",
+      "certificate",
+    ] as const)
       lines.push({ text: labels[type]!, action: `organize:${type}` });
     lines.push({ text: "返回", action: "back" });
     addText("保存候选后统一审阅");
@@ -649,7 +669,7 @@ function Workspace({
     lines.push({ text: "返回", action: "back" });
   } else if (overlay === "help") {
     addText(
-      "聊天：Enter 发送 · Shift+Enter / Ctrl+J 换行\n输入：Ctrl+A 全选 · 拖动选择 · Ctrl+Backspace 删词\nCtrl+C 复制选区；无选区时退出\n右键粘贴 · 整页复制用 Shift+拖选后终端复制\n长文本：Ctrl+O 展开 · 两次退格删除\n表单：Ctrl+S 保存 · Esc 暂离\nTab / Shift+Tab 切页 · 导航方向键立即切页\nCtrl+P 命令 · Esc 返回\nCtrl+X 停止 · /quit 退出\n滚轮只滚动指针所在区域\n草稿仅在本次运行保留",
+      "聊天：Enter 发送 · Shift+Enter / Ctrl+J 换行\n输入：Ctrl+A 全选 · 拖动选择 · Ctrl+Backspace 删词\nCtrl+C 复制选区；无选区时退出\n右键粘贴 · 整页复制用 Shift+拖选后终端复制\n长文本：Ctrl+O 展开 · 两次退格删除\n资料：停止输入 800ms 自动保存 · Ctrl+Z 撤销 · Ctrl+Y / Ctrl+Shift+Z 重做 · Esc 结束编辑\nTab / Shift+Tab 切页 · 导航方向键立即切页\nCtrl+P 命令 · Esc 返回\nCtrl+X 停止 · /quit 退出\n滚轮只滚动指针所在区域\n资料草稿自动保存，重启可恢复",
     );
     lines.push({ text: "关闭帮助", action: "back" });
   } else if (overlay === "more") {
@@ -666,56 +686,7 @@ function Workspace({
       );
     } else addText(conversationLines(demo, messages, bodyRect.width).join("\n"));
   } else if (page === "me") {
-    if (selected) {
-      lines.push({ text: "返回资料列表", action: "back" });
-      if (sourceOpen) {
-        for (const citation of selected.sources) {
-          const source = store.getSource(citation.source.id, citation.source.revision);
-          addText(
-            `${source?.origin.kind === "user-statement" ? "用户自述" : (source?.origin.kind ?? "来源缺失")} · 修订 ${citation.source.revision}\n引用片段：${citation.quote}\n全文：${source?.text ?? "来源不可用，未替换为最新修订"}`,
-          );
-        }
-      } else {
-        lines.push(
-          { text: "编辑资料", action: "command:edit" },
-          { text: "查看来源", action: "source" },
-        );
-        addText(
-          `${labels[selected.content.type]} · 已保存${bodyRect.width < 38 ? "" : ` · 修订 ${selected.revision}`}\n${profileDescription(selected.content)}`,
-        );
-      }
-    } else {
-      const shown = facts.filter((fact) => category === "all" || fact.content.type === category);
-      addText(`资料库 · ${facts.length} 项已保存`);
-      if (facts.length) lines.push({ text: "新增资料 · 选择类型", action: "profile:new" });
-      else
-        lines.push(
-          ...(["personal", "employment", "project", "skill"] as const).map((type) => ({
-            text: `新增${labels[type]}`,
-            action: `command:${type}`,
-          })),
-        );
-      lines.push({
-        text: `查看：${category === "all" ? "全部资料" : labels[category]} · 切换分类`,
-        action: "profile:category",
-      });
-      const drafts = Object.values(forms).filter(hasFormChanges).length;
-      if (drafts)
-        lines.push({ text: `未保存草稿 · ${drafts} 项 · 继续填写`, action: "profile:drafts" });
-      addText(`已保存资料 · ${shown.length} 项`);
-      if (!shown.length)
-        addText(
-          facts.length
-            ? "此分类还没有资料；可新增或切换分类。"
-            : "还没有保存资料；选择上方新增入口填写。无需模型。",
-        );
-      lines.push(
-        ...shown.map((fact) => ({
-          text: profileSummary(fact.content),
-          action: `fact:${fact.id}`,
-        })),
-      );
-    }
+    // The resume page owns its rows and stable-record selection.
   } else if (page === "settings") {
     addText("显示设置 · 本次运行有效");
     lines.push(
@@ -766,7 +737,7 @@ function Workspace({
     ? lines.findIndex((line) => line.action === position.action)
     : -1;
   const initialIndex =
-    (page === "me" && !overlay) || overlay?.startsWith("profile-")
+    page === "me" && !overlay
       ? Math.max(
           0,
           lines.findIndex((line) => line.action),
@@ -820,8 +791,23 @@ function Workspace({
     );
     setFocus("navigation");
   }
+  function requestExit() {
+    if (!profileEditing.flush()) {
+      setPanelOpen(false);
+      setFormVisible(false);
+      setOverlay("profile-exit");
+      setFocus("content");
+      return;
+    }
+    exit();
+  }
   function go(next: Page) {
-    if (next === "me") setFacts(store.listFacts());
+    profileHandle.current?.blur();
+    profileEditing.flush();
+    if (next === "me") {
+      profileEditing.refresh();
+      setFacts(store.listFacts());
+    }
     setPage(next);
     setOverlay(null);
     setFormVisible(false);
@@ -837,10 +823,7 @@ function Workspace({
       setSourceOpen(false);
       return;
     }
-    if (page === "me" && selectedId) {
-      setSelectedId(null);
-      return;
-    }
+    if (page === "me" && profileHandle.current?.back()) return;
     go("chat");
   }
   function openForm(
@@ -849,6 +832,15 @@ function Workspace({
     importMaterial?: MessageContent,
     personalField?: (typeof personalFields)[number],
   ) {
+    if (!importMaterial) {
+      go("me");
+      setProfileOpen({
+        type,
+        ...(fact ? { id: fact.id } : {}),
+        ...(personalField ? { field: personalField } : {}),
+      });
+      return;
+    }
     const field =
       personalField ?? (fact?.content.type === "personal" ? fact.content.field : "name");
     const target =
@@ -964,6 +956,8 @@ function Workspace({
       case "employment":
       case "project":
       case "skill":
+      case "education":
+      case "certificate":
         openForm(id);
         break;
       case "edit":
@@ -1042,7 +1036,7 @@ function Workspace({
         break;
       }
       case "quit":
-        exit();
+        requestExit();
         break;
       case "retry":
         if (
@@ -1126,21 +1120,25 @@ function Workspace({
     }
   }
   function action(id: string | undefined) {
-    if (!id) return;
-    if (id.startsWith("profile:")) {
-      setOverlay(
-        id === "profile:new"
-          ? "profile-new"
-          : id === "profile:drafts"
-            ? "profile-drafts"
-            : "profile-category",
-      );
-      setFocus("content");
+    if (id === "profile:exit-retry") {
+      requestExit();
       return;
     }
+    if (id === "profile:exit-anyway") {
+      exit();
+      return;
+    }
+    if (!id) return;
     if (id.startsWith("organize:")) {
       const type = id.slice(9);
-      if (type === "personal" || type === "employment" || type === "project" || type === "skill") {
+      if (
+        type === "personal" ||
+        type === "employment" ||
+        type === "project" ||
+        type === "skill" ||
+        type === "education" ||
+        type === "certificate"
+      ) {
         setOverlay(null);
         openForm(type, undefined, messageContent(message));
       }
@@ -1191,20 +1189,6 @@ function Workspace({
       setFormVisible(true);
       setSelectedId(forms[id.slice(5)]?.fact?.id ?? null);
       setFocus("content");
-    } else if (id.startsWith("category:")) {
-      const next = id.slice(9);
-      if (
-        next === "all" ||
-        next === "personal" ||
-        next === "employment" ||
-        next === "project" ||
-        next === "skill"
-      ) {
-        setCategory(next);
-        setOverlay(null);
-        setSelectedId(null);
-        setFacts(store.listFacts());
-      }
     } else if (id === "back") back();
   }
   function submit() {
@@ -1609,7 +1593,7 @@ function Workspace({
     },
     !panelOpen &&
       (Boolean(overlay) ||
-        (!formVisible && !(page === "settings" && providerOpen)) ||
+        (!formVisible && !(page === "settings" && providerOpen) && page !== "me") ||
         focus !== "content") &&
       columns >= 24 &&
       rows >= 12,
@@ -1748,6 +1732,11 @@ function Workspace({
         }
         return;
       }
+      if (page === "me" && !overlay) {
+        if (event.kind === "click") setFocus("content");
+        profileHandle.current?.onMouse(event);
+        return;
+      }
       if (event.kind === "wheel")
         locate(index, clamp(top + event.direction * 3, lines.length - bodyRect.height));
       else {
@@ -1762,6 +1751,8 @@ function Workspace({
         return;
       }
       if (event.kind === "click") {
+        profileHandle.current?.blur();
+        profileEditing.flush();
         setFocus("input");
         const view = editorView(input, layout.editor.width, layout.editor.height, inputTop);
         const result = clickMessage(
@@ -2103,7 +2094,7 @@ function Workspace({
                       setSourceOpen(false);
                       setPositions((current) => ({
                         ...current,
-                        [`me/${saved.id}/false/${category}`]: { top: 0, index: 0, action: "back" },
+                        [`me/${saved.id}/false`]: { top: 0, index: 0, action: "back" },
                       }));
                       closeForm(true);
                       setFocus("content");
@@ -2118,6 +2109,26 @@ function Workspace({
                   }}
                 />
               </Box>
+            ) : page === "me" && !overlay ? (
+              <ProfilePage
+                ref={profileHandle}
+                editing={profileEditing}
+                store={store}
+                view={profileView}
+                rect={bodyRect}
+                active={focus === "content"}
+                banners={lines}
+                onAction={action}
+                onOutsideMouse={onMouse}
+                onNavigate={cyclePage}
+                onCommands={() => setOverlay("commands")}
+                onChat={() => {
+                  profileHandle.current?.blur();
+                  setFocus("input");
+                }}
+                onBack={() => go("chat")}
+                onSelected={setSelectedId}
+              />
             ) : (
               <Lines lines={displayed} rect={bodyRect} top={top} />
             )}
@@ -2155,10 +2166,17 @@ function Workspace({
                   )
                 : page === "chat" || overlay
                   ? "─".repeat(layout.input.width)
-                  : fit(
-                      "── 通用对话（各页共用） " + "─".repeat(layout.input.width),
-                      layout.input.width,
-                    )}
+                  : layout.input.width < 38
+                    ? focus === "input"
+                      ? "─ 通用聊天 · 输入中"
+                      : page === "me" && focus === "content"
+                        ? "─ 资料焦点 · 点此聊天"
+                        : "─ 通用聊天 · 点击输入"
+                    : fit(
+                        `── ${focus === "input" ? "正在输入：通用对话" : page === "me" && focus === "content" ? "正在编辑资料 · 点击此处聊天" : "通用对话（各页共用）"} ` +
+                          "─".repeat(layout.input.width),
+                        layout.input.width,
+                      )}
             </Text>
             <Box height={layout.editor.height}>
               {formVisible && form && !overlay ? (

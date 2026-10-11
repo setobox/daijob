@@ -158,7 +158,7 @@ describe("SQLite profile persistence", () => {
       delete legacy.profileReview;
       const payload = JSON.stringify({ ...legacy, history: invalid ? [""] : ["旧输入"] });
       db.prepare("UPDATE sessions SET payload = ? WHERE id = ?").run(payload, session.id);
-      db.exec("PRAGMA user_version = 4");
+      db.exec("DROP TABLE profile_drafts; PRAGMA user_version = 4");
       try {
         if (invalid) {
           expect(() => new ProfileStore(path)).toThrow("初始化失败");
@@ -175,7 +175,7 @@ describe("SQLite profile persistence", () => {
             profileReview: null,
           });
           expect(migrated.getFact(fact.id)).toEqual(fact);
-          expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
+          expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
           expect(
             JSON.parse(
               String(

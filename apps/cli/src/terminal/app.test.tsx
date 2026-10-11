@@ -863,7 +863,7 @@ describe("page shell", () => {
     expect(app.lastFrame()).toContain("通用对话");
     await app.key("中文👩‍💻草稿");
     await app.mouse({ kind: "click", x: 9, y: workspaceLayout(100, 24).navigation.y });
-    expect(app.lastFrame()).toContain("新增基本信息");
+    expect(app.lastFrame()).toContain("姓名：点击填写");
     expect(app.lastFrame()).toContain("中文👩‍💻草稿");
     await app.mouse({ kind: "click", x: 15, y: workspaceLayout(100, 24).navigation.y });
     expect(app.lastFrame()).toContain("待 P2 实现");
@@ -892,50 +892,36 @@ describe("page shell", () => {
     await app.resize(columns, rows);
     expect(app.lastFrame()).toContain("保留👩‍💻");
   });
-  it("opens details and exact source revisions and returns to list position", async () => {
-    store.saveManual({ type: "skill", name: "Docker", selfAssessment: "仅自评" });
+  it("preserves legacy self-assessment without guessing a grade", async () => {
+    store.saveManual({ type: "skill", name: "Docker", selfAssessment: "深入掌握" });
     const app = await screen();
-    await app.key("/me");
-    await app.key("\r");
-    await app.key("\u001b[F");
-    await app.key("\r");
-    expect(app.lastFrame()).toContain("自评（不代表项目实践）");
-    await app.key("\u001b[B");
-    await app.key("\u001b[B");
-    await app.key("\r");
-    expect(app.lastFrame()).toContain("引用片段");
-    await app.key("\u001b");
-    await app.key("\u001b");
-    expect(app.lastFrame()).toContain("› Docker");
-  });
-  it("isolates command overlay, retains form and input drafts, recalls without executing", async () => {
-    const app = await screen();
-    await app.key("/skill");
-    await app.key("\r");
-    await app.key("草稿技能");
-    await app.key("\u001b");
     await chooseCommand(app, "me");
-    await clickText(app, "未保存草稿");
-    await clickText(app, "继续填写：技能自评 / 草稿技能");
-    await app.key("\u001b[B");
-    await app.key("只有自评");
-    await app.key("\u0013");
-    expect(store.listFacts()[0]?.content).toMatchObject({
-      name: "草稿技能",
-      selfAssessment: "只有自评",
-    });
-    const layout = workspaceLayout(100, 24);
-    await app.mouse({ kind: "click", x: layout.editor.x, y: layout.editor.y });
-    await app.key("新草稿");
-    await app.key("\u001b[A");
-    expect(app.lastFrame()).toContain("历史 1/1");
-    expect(app.lastFrame()).toContain("/skill");
-    await app.key("\u001b[B");
-    expect(app.lastFrame()).toContain("新草稿");
+    await app.key("\u001b[F");
+    for (let i = 0; i < 12; i++)
+      await app.mouse({
+        kind: "wheel",
+        x: 3,
+        y: workspaceLayout(100, 24).content.y,
+        direction: -1,
+      });
+    for (let i = 0; i < 12 && !app.lastFrame()?.includes("待分级"); i++)
+      await app.mouse({ kind: "wheel", x: 3, y: workspaceLayout(100, 24).content.y, direction: 1 });
+    expect(app.lastFrame()).toContain("待分级");
+    expect(store.listFacts()[0]?.content).not.toHaveProperty("level");
+  });
+  it("isolates command overlay and keeps chat input distinct from profile values", async () => {
+    const app = await screen();
+    await chooseCommand(app, "personal");
+    await app.key("本人姓名");
     await app.key("\u0010");
     await app.key(paste("不能穿透"));
     await app.key("\u001b");
     expect(app.lastFrame()).not.toContain("不能穿透");
+    const layout = workspaceLayout(100, 24);
+    await app.mouse({ kind: "click", x: layout.editor.x, y: layout.editor.y });
+    await app.key("新聊天草稿");
+    expect(store.listFacts()[0]?.content).toMatchObject({ value: "本人姓名" });
+    expect(app.lastFrame()).toContain("新聊天草稿");
   });
   it("wheel scrolls only its viewport and does not steal input focus", async () => {
     const app = await screen();
@@ -950,312 +936,7 @@ describe("page shell", () => {
   });
 });
 
-describe("compact local profile forms", () => {
-  it.each(
-    (["dark", "light", "none"] as const).flatMap((theme) =>
-      [
-        [120, 36],
-        [80, 24],
-        [60, 18],
-        [24, 12],
-      ].map(([columns, rows]) => [columns!, rows!, theme] as const),
-    ),
-  )(
-    "keeps personal values separate and confirms saving at %ix%i in %s",
-    async (columns, rows, theme) => {
-      const app = await screen();
-      await app.resize(columns, rows);
-      if (theme !== "dark") {
-        await chooseCommand(app, "settings");
-        await clickText(app, theme === "light" ? "浅色" : "无彩色");
-      }
-      await chooseCommand(app, "personal");
-      expect(app.lastFrame()).toContain("姓名");
-      await app.key("\r");
-      expect(app.lastFrame()).toContain("填写姓名");
-      await app.key("姓名草稿");
-      await app.key("\u001b[A");
-      await app.key("\u001b[C");
-      expect(app.lastFrame()).toContain("邮箱");
-      expect(app.lastFrame()).not.toContain("姓名草稿");
-      await app.key("\r");
-      expect(app.lastFrame()).toContain("填写邮箱");
-      captureFrame(app, `personal-empty-${theme}`, columns, rows);
-      await app.key("mail@test.cn");
-      await app.key("\u001b[A");
-      await app.key("\u001b[C");
-      expect(app.lastFrame()).toContain("电话");
-      expect(app.lastFrame()).not.toContain("mail@test.cn");
-      await app.key("\u001b[D");
-      expect(app.lastFrame()).toContain("mail@test.cn");
-      await app.key("\u001b[D");
-      expect(app.lastFrame()).toContain("姓名草稿");
-      expect(store.listFacts()).toHaveLength(0);
-      await app.key("\u0013");
-      expect(store.listFacts().map((fact) => fact.content)).toEqual([
-        { type: "personal", field: "name", value: "姓名草稿" },
-      ]);
-      expect(app.lastFrame()).toContain("已保存");
-      expect(app.lastFrame()).toContain("姓名草稿");
-      captureFrame(app, `personal-saved-${theme}`, columns, rows);
-      await chooseCommand(app, "personal");
-      expect(app.lastFrame()).toContain("姓名草稿");
-      await app.key("\u001b[C");
-      expect(app.lastFrame()).toContain("mail@test.cn");
-      await app.key("\u0013");
-      expect(store.listFacts().map((fact) => fact.content)).toEqual([
-        { type: "personal", field: "name", value: "姓名草稿" },
-        { type: "personal", field: "email", value: "mail@test.cn" },
-      ]);
-      await act(async () => cleanup());
-      store.close();
-      store = new ProfileStore(directory);
-      const reopened = await screen();
-      await chooseCommand(reopened, "personal");
-      expect(reopened.lastFrame()).toContain("姓名草稿");
-      await reopened.key("\u001b[C");
-      expect(reopened.lastFrame()).toContain("mail@test.cn");
-    },
-  );
-  it("loads saved personal fields independently and edits only the selected fact", async () => {
-    const name = store.saveManual({ type: "personal", field: "name", value: "原姓名" });
-    const email = store.saveManual({ type: "personal", field: "email", value: "old@test.cn" });
-    const app = await screen();
-    await chooseCommand(app, "personal");
-    expect(app.lastFrame()).toContain("编辑 基本信息 / 姓名");
-    expect(app.lastFrame()).toContain("原姓名");
-    await app.key("\u001b[C");
-    expect(app.lastFrame()).toContain("old@test.cn");
-    expect(app.lastFrame()).not.toContain("原姓名");
-    await app.key("\r");
-    await app.key("\u0001");
-    await app.key("new@test.cn");
-    await app.key("\u001b[A");
-    await app.key("\u001b[D");
-    expect(app.lastFrame()).toContain("原姓名");
-    await app.key("\u001b[C");
-    expect(app.lastFrame()).toContain("new@test.cn");
-    await app.key("\u0013");
-    expect(store.listFacts()).toHaveLength(2);
-    expect(store.getFact(name.id)).toEqual(name);
-    expect(store.getFact(email.id)).toMatchObject({
-      revision: 2,
-      content: { type: "personal", field: "email", value: "new@test.cn" },
-    });
-    expect(app.lastFrame()).toContain("已保存：邮箱：new@test.cn · 已生效");
-    expect(app.lastFrame()).not.toContain("old@test.cn");
-    await clickText(app, "返回资料列表");
-    expect(app.lastFrame()).toContain("邮箱：new@test.cn");
-  });
-  it("names the missing personal value and clears its error when the value is filled", async () => {
-    const app = await screen();
-    await chooseCommand(app, "personal");
-    await app.key("\u0013");
-    expect(app.lastFrame()).toContain("请填写有效的姓名");
-    expect(app.lastFrame()).toContain("填写姓名");
-    expect(app.lastFrame()).not.toContain("已生效");
-    expect(store.listFacts()).toHaveLength(0);
-    await app.key("已补姓名");
-    expect(app.lastFrame()).not.toContain("请填写有效的姓名");
-    await app.key("\u0013");
-    expect(store.listFacts()[0]?.content).toEqual({
-      type: "personal",
-      field: "name",
-      value: "已补姓名",
-    });
-    expect(app.lastFrame()).toContain("已生效");
-  });
-  it("does not count untouched fields as drafts and reloads their latest saved values", async () => {
-    const name = store.saveManual({ type: "personal", field: "name", value: "旧姓名" });
-    const app = await screen();
-    await chooseCommand(app, "personal");
-    expect(app.lastFrame()).toContain("编辑 基本信息 / 姓名 · 已保存");
-    await app.key("\u001b[C");
-    await app.key("\u001b");
-    expect(app.lastFrame()).not.toContain("未保存草稿");
-    await chooseCommand(app, "jobs");
-    store.saveManual({ type: "personal", field: "name", value: "最新姓名" }, name);
-    await chooseCommand(app, "personal");
-    expect(app.lastFrame()).toContain("最新姓名");
-    expect(app.lastFrame()).not.toContain("旧姓名");
-    await app.key("\r");
-    await app.key("未保存");
-    expect(app.lastFrame()).toContain("编辑 基本信息 / 姓名 · 未保存");
-    await app.key("\u001b");
-    await clickText(app, "返回资料列表");
-    expect(app.lastFrame()).toContain("未保存草稿 · 1 项");
-    await clickText(app, "未保存草稿");
-    expect(app.lastFrame()).toContain("继续填写：基本信息 / 姓名");
-    expect(app.lastFrame()).not.toContain("继续填写：基本信息 / 邮箱");
-    await clickText(app, "继续填写：基本信息 / 姓名");
-    expect(app.lastFrame()).toContain("最新姓名未保存");
-    expect(store.getFact(name.id)?.content).toMatchObject({ value: "最新姓名" });
-  });
-  it("keeps multiline saved previews in one list row and opens the complete detail", async () => {
-    store.saveManual({
-      type: "project",
-      name: "多行项目",
-      contribution: "第一行贡献\n第二行贡献\n第三行贡献",
-    });
-    const app = await screen();
-    await app.resize(24, 12);
-    await chooseCommand(app, "me");
-    await app.key("\u001b[F");
-    const frame = app.lastFrame() ?? "";
-    expect(frame.split("\n")).toHaveLength(12);
-    expect(frame).toContain("多行项目");
-    await app.key("\r");
-    await app.resize(80, 24);
-    expect(app.lastFrame()).toContain("第一行贡献");
-    expect(app.lastFrame()).toContain("第二行贡献");
-    expect(app.lastFrame()).toContain("第三行贡献");
-  });
-  it("refreshes saved contents on page changes and separates category, add and draft choices", async () => {
-    const skill = store.saveManual({ type: "skill", name: "Vue", selfAssessment: "旧自评" });
-    store.saveManual({ type: "personal", field: "name", value: "姓名" });
-    const app = await screen();
-    await chooseCommand(app, "me");
-    expect(app.lastFrame()).toContain("资料库 · 2 项已保存");
-    expect(app.lastFrame()).toContain("旧自评");
-    await chooseCommand(app, "jobs");
-    store.saveManual({ type: "skill", name: "Vue", selfAssessment: "新自评" }, skill);
-    await chooseCommand(app, "me");
-    expect(app.lastFrame()).toContain("新自评");
-    expect(app.lastFrame()).not.toContain("旧自评");
-    await clickText(app, "切换分类");
-    expect(app.lastFrame()).toContain("查看资料 · 选择分类");
-    await clickText(app, "技能自评");
-    expect(app.lastFrame()).toContain("查看：技能自评");
-    expect(app.lastFrame()).toContain("新自评");
-    expect(app.lastFrame()).not.toContain("姓名：姓名");
-    await clickText(app, "新增资料");
-    expect(app.lastFrame()).toContain("新增资料 · 选择类型");
-    await clickText(app, "新增项目");
-    await app.key("项目草稿");
-    await app.key("\u001b");
-    expect(app.lastFrame()).toContain("未保存草稿 · 1 项");
-    expect(store.listFacts()).toHaveLength(2);
-    await clickText(app, "未保存草稿");
-    expect(app.lastFrame()).toContain("本次运行保留");
-    await clickText(app, "继续填写：项目 / 项目草稿");
-    expect(app.lastFrame()).toContain("项目草稿");
-    await app.key("\u001b[B");
-    await app.key("\u001b[B");
-    await app.key("本人贡献");
-    await app.key("\u0013");
-    expect(app.lastFrame()).toContain("已保存：项目草稿 · 已生效");
-    expect(app.lastFrame()).toContain("本人贡献");
-    captureFrame(app, "profile-detail", 100, 24);
-    await clickText(app, "返回资料列表");
-    expect(app.lastFrame()).not.toContain("未保存草稿");
-    await clickText(app, "切换分类");
-    await clickText(app, "全部资料");
-    expect(app.lastFrame()).toContain("项目草稿 · 项目 · 已保存 · 本人贡献");
-    captureFrame(app, "profile-library", 100, 24);
-  });
-  it.each([
-    ["personal", ["姓名值"], { field: "name", value: "姓名值" }],
-    ["employment", ["公司", "工程师", "任职描述"], { employer: "公司", role: "工程师" }],
-    [
-      "project",
-      ["项目", "开发", "本人贡献", "团队成果"],
-      { name: "项目", contribution: "本人贡献" },
-    ],
-    ["skill", ["技能", "自评"], { name: "技能", selfAssessment: "自评" }],
-  ] as const)(
-    "saves %s using real storage and keyboard without a model",
-    async (type, values, content) => {
-      const app = await screen();
-      await app.key(`/${type}`);
-      await app.key("\r");
-      if (type === "personal") await app.key("\r");
-      for (const [i, value] of values.entries()) {
-        await app.key(value);
-        if (i < values.length - 1) await app.key("\u001b[B");
-      }
-      expect(app.lastFrame()).toContain(values[0]);
-      await app.key("\u0013");
-      expect(store.listFacts()[0]?.content).toMatchObject(content);
-      expect(app.lastFrame()).toContain("已保存");
-    },
-  );
-  it("keeps all fields on validation/write failure and exposes revision conflicts without overwriting", async () => {
-    const fact = store.saveManual({ type: "project", name: "原项目", contribution: "原贡献" });
-    const app = await screen();
-    await app.key("/me");
-    await app.key("\r");
-    await app.key("\u001b[F");
-    await app.key("\r");
-    await app.key("\u001b[B");
-    await app.key("\r");
-    await app.key("草稿");
-    store.saveManual({ type: "project", name: "最新项目", contribution: "最新贡献" }, fact);
-    await app.key("\u0013");
-    expect(app.lastFrame()).toContain("资料已变更");
-    expect(app.lastFrame()).toContain("原项目草稿");
-    await app.key("\u000f");
-    expect(app.lastFrame()).toContain("最新项目");
-    expect(app.lastFrame()).toContain("原贡献");
-    await app.key("\u001b");
-    expect(app.lastFrame()).toContain("原项目草稿");
-    expect(store.getFact(fact.id)?.revision).toBe(2);
-  });
-  it("preserves independent drafts across pages and cancels only the chosen form", async () => {
-    const app = await screen();
-    await app.key("/project");
-    await app.key("\r");
-    await app.key("项目草稿");
-    await app.mouse({ kind: "click", x: 3, y: workspaceLayout(100, 24).navigation.y });
-    await app.key("/skill");
-    await app.key("\r");
-    await app.key("技能草稿");
-    await app.mouse({ kind: "click", x: 3, y: workspaceLayout(100, 24).navigation.y });
-    await app.key("/project");
-    await app.key("\r");
-    expect(app.lastFrame()).toContain("项目草稿");
-    await app.resize(24, 12);
-    expect(app.lastFrame()?.split("\n").length).toBeLessThanOrEqual(12);
-    expect(app.lastFrame()).toContain("保存修改");
-    await app.resize(80, 24);
-    await app.key("\u001b[B");
-    await app.key("\u001b[B");
-    await app.key("贡献");
-    const fail = vi.spyOn(store, "saveManual").mockImplementationOnce(() => {
-      throw new Error("disk full");
-    });
-    await app.key("\u0013");
-    expect(app.lastFrame()).toContain("保存失败，输入已保留");
-    expect(app.lastFrame()).toContain("项目草稿");
-    fail.mockRestore();
-    await app.key("\u0013");
-    expect(store.listFacts()).toHaveLength(1);
-    await app.mouse({ kind: "click", x: 3, y: workspaceLayout(100, 24).navigation.y });
-    await app.key("/skill");
-    await app.key("\r");
-    expect(app.lastFrame()).toContain("技能草稿");
-    await app.mouse({ kind: "click", x: 13, y: 17 });
-    await app.mouse({ kind: "click", x: 3, y: workspaceLayout(100, 24).navigation.y });
-    await app.key("/skill");
-    await app.key("\r");
-    expect(app.lastFrame()).not.toContain("技能草稿");
-  });
-  it("focuses invalid fields and never saves a multiline paste as a command", async () => {
-    const app = await screen();
-    await app.key("/skill");
-    await app.key("\r");
-    await app.key("\u0013");
-    expect(app.lastFrame()).toContain("请填写有效的技能名称");
-    await app.key("测试");
-    await app.key("\r");
-    await app.key(paste("仅自评\n/quit\n不执行"));
-    expect(store.listFacts()).toHaveLength(0);
-    await app.key("\u0013");
-    expect(store.listFacts()[0]?.content).toMatchObject({
-      selfAssessment: "仅自评\n/quit\n不执行",
-    });
-  });
-});
-
+// Direct editing, drafts, undo and six-section layout are covered in profile/page.test.tsx.
 async function chooseCommand(app: Awaited<ReturnType<typeof screen>>, id: string) {
   await app.key("\u0010");
   const { commands } = await import("./commands.ts");
@@ -1558,23 +1239,15 @@ describe("generic interaction panel", () => {
   });
 });
 
-it("keeps a live form and conversation usable together at minimum size", async () => {
+it("keeps profile editing and shared chat visible at minimum size", async () => {
   const app = await screen();
   await app.resize(24, 12);
-  await app.key("/project");
-  await app.key("\r");
+  await chooseCommand(app, "project");
   await app.key("最小项目");
   await chooseCommand(app, "demo");
-  captureFrame(app, "form-conversation", 24, 12);
-  expect(app.lastFrame()).toContain("保存修改");
-  await app.key("\r");
-  await app.key("\r");
-  await app.key("本人贡献");
-  await app.key("\u0013");
-  expect(store.listFacts()[0]?.content).toMatchObject({
-    name: "最小项目",
-    contribution: "本人贡献",
-  });
+  captureFrame(app, "profile-conversation", 24, 12);
+  expect(app.lastFrame()).toContain("对话");
+  expect(store.listFacts()[0]?.content).toMatchObject({ name: "最小项目" });
 });
 it("returns from an expanded source to the same panel question and selection", async () => {
   const app = await screen();
@@ -1591,36 +1264,26 @@ it("returns from an expanded source to the same panel question and selection", a
   expect(app.lastFrame()).toContain("接受建议");
 });
 
-it("keeps the selected business action when a completed reply inserts its summary", async () => {
+it("keeps a pending profile field stable while a background reply completes", async () => {
   const app = await screen();
-  await app.key("/me");
-  await app.key("\r");
+  await chooseCommand(app, "project");
+  await app.key("稳定项目");
   await chooseCommand(app, "demo");
-  await app.key("\u001b[H");
-  await app.key("\u001b[B");
-  await app.key("\u001b[B");
-  await app.key("\u001b[B");
-  expect(app.lastFrame()).toContain("› 新增任职");
   await app.tick(5000);
-  await app.key("\r");
-  expect(app.lastFrame()).toContain("填写 任职 · 未保存");
+  expect(store.listFacts()[0]?.content).toMatchObject({ name: "稳定项目" });
+  expect(app.lastFrame()).toContain("稳定项目");
 });
-
-it("saves on the first click and keeps a chat draft separate from profile inputs", async () => {
+it("flushes on the first chat click and preserves a separate chat draft", async () => {
   const app = await screen();
   await app.key("聊天草稿");
-  await chooseCommand(app, "skill");
-  await app.key("一次点击");
-  await app.key("\r");
-  await app.key("自评");
-  expect(app.lastFrame()).not.toContain("聊天草稿");
-  expect(app.lastFrame()).toContain("输入在上方：技能自评");
-  await clickText(app, "保存修改");
-  expect(store.listFacts()[0]?.content).toMatchObject({ name: "一次点击", selfAssessment: "自评" });
+  await chooseCommand(app, "personal");
+  await app.key("姓名");
   expect(app.lastFrame()).toContain("聊天草稿");
+  const layout = workspaceLayout(100, 24);
+  await app.mouse({ kind: "click", x: layout.editor.x, y: layout.editor.y });
+  expect(store.listFacts()[0]?.content).toMatchObject({ value: "姓名" });
   for (const page of ["jobs", "resume", "settings", "me"]) {
     await chooseCommand(app, page);
-    expect(app.lastFrame()).toContain("通用对话（各页共用）");
     expect(app.lastFrame()).toContain("聊天草稿");
   }
 });
@@ -1846,7 +1509,13 @@ describe("Windows Terminal acceptance feedback", () => {
     const app = await screen();
     await app.resize(columns, rows);
     await app.key("导航草稿");
-    for (const text of ["新增基本信息", "岗位功能待 P2", "简历功能待 P2", "显示设置", "通用对话"]) {
+    for (const text of [
+      "姓名：点击填写",
+      "岗位功能待 P2",
+      "简历功能待 P2",
+      "显示设置",
+      "通用对话",
+    ]) {
       await app.key("\t");
       expect(app.lastFrame()).toContain(text);
       expect(app.lastFrame()).toContain("导航草稿");
@@ -1858,26 +1527,17 @@ describe("Windows Terminal acceptance feedback", () => {
     await app.key("\u001b[C");
     expect(app.lastFrame()).toContain("显示设置");
   });
-  it("uses Tab to leave a form without discarding it and supports full selection in fields", async () => {
+  it("uses Tab to flush a selected profile field and preserves Unicode replacement", async () => {
     const app = await screen();
-    await chooseCommand(app, "skill");
+    await chooseCommand(app, "personal");
     await app.key("原名称");
     await app.key("\u0001");
-    await app.key("新名称");
+    await app.key("新名称👩‍💻");
     await app.key("\t");
     expect(app.lastFrame()).toContain("岗位功能待 P2");
-    await chooseCommand(app, "skill");
-    expect(app.lastFrame()).toContain("新名称");
-    expect(app.lastFrame()).not.toContain("原名称");
-    await app.key("\r");
-    await app.key("foo bar");
-    await app.key("\u001b[127;5u");
-    await app.key("baz");
-    await app.key("\u0013");
-    expect(store.listFacts()[0]?.content).toMatchObject({
-      name: "新名称",
-      selfAssessment: "foo baz",
-    });
+    expect(store.listFacts()[0]?.content).toMatchObject({ value: "新名称👩‍💻" });
+    await chooseCommand(app, "personal");
+    expect(app.lastFrame()).toContain("新名称👩‍💻");
   });
   it("copies the full selected folded content and keeps selection scoped to the current discussion", async () => {
     const write = vi.fn(async () => {});

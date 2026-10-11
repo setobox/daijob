@@ -18,6 +18,21 @@ type InputEvent =
   | { kind: "mouse"; event: MouseEvent };
 type Handler = (event: InputEvent) => void;
 const InputContext = createContext<Map<symbol, Handler> | null>(null);
+const ExitContext = createContext<{
+  request: () => void;
+  handler: { current: (() => void) | null };
+} | null>(null);
+export function useExitHandler(handler: () => void) {
+  const context = use(ExitContext);
+  const request = useEffectEvent(handler);
+  useLayoutEffect(() => {
+    if (!context) return;
+    context.handler.current = request;
+    return () => {
+      context.handler.current = null;
+    };
+  }, [context]);
+}
 const PointerContext = createContext<{ x: number; y: number } | null>(null);
 const ClipboardContext = createContext<{ copy: (text: string) => void; feedback: string } | null>(
   null,
@@ -37,6 +52,14 @@ export function TerminalInput({
   clipboard?: Clipboard;
 }) {
   const { exit } = useApp();
+  const exitHandler = useRef<(() => void) | null>(null);
+  const [exitContext] = useState(() => ({
+    handler: exitHandler,
+    request: () => {
+      if (exitHandler.current) exitHandler.current();
+      else exit();
+    },
+  }));
   const handlers = useRef(new Map<symbol, Handler>());
   const [pending, setPending] = useState<InputEvent[]>([]);
   const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
@@ -91,7 +114,7 @@ export function TerminalInput({
       return;
     }
     if (key.ctrl && text === "c" && !handlers.current.size) {
-      exit();
+      exitContext.request();
       return;
     }
     activity.current++;
@@ -122,11 +145,13 @@ export function TerminalInput({
     setPending((events) => events.slice(1));
   }, [pending]);
   return (
-    <InputContext value={handlers.current}>
-      <PointerContext value={pointer}>
-        <ClipboardContext value={{ copy, feedback }}>{children}</ClipboardContext>
-      </PointerContext>
-    </InputContext>
+    <ExitContext value={exitContext}>
+      <InputContext value={handlers.current}>
+        <PointerContext value={pointer}>
+          <ClipboardContext value={{ copy, feedback }}>{children}</ClipboardContext>
+        </PointerContext>
+      </InputContext>
+    </ExitContext>
   );
 }
 
@@ -138,6 +163,7 @@ export function useTerminalInput(
   selection?: () => string,
 ) {
   const { exit } = useApp();
+  const exitContext = use(ExitContext);
   const clipboard = use(ClipboardContext);
   const handlers = use(InputContext);
   if (!handlers) throw new Error("输入组件必须在 TerminalInput 内使用");
@@ -145,6 +171,7 @@ export function useTerminalInput(
     if (event.kind === "key" && event.key.ctrl && event.text === "c") {
       const text = selection?.();
       if (text) clipboard?.copy(text);
+      else if (exitContext) exitContext.request();
       else exit();
       return;
     }
