@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
+import { isModern, modernContentFromText } from "../profile/document.ts";
 import {
   InputSnapshotSchema,
   RevisionSchema,
@@ -391,6 +392,7 @@ export function reviewInteraction(
 }
 /** User-facing labels keep edits readable while retaining a typed future transaction input. */
 export function contentFromReviewText(original: ProfileContent, text: string): ProfileContent {
+  if (isModern(original)) return modernContentFromText(original, text);
   const fields = formFields[original.type];
   const values: Record<string, string> = {};
   let active: string | undefined;

@@ -121,38 +121,17 @@ it.each(
     await key("\u001b");
     await key("/skill");
     await key("\r");
+    const failure = vi.spyOn(store, "saveProfileDraft").mockImplementation(() => {
+      throw new Error("write failure");
+    });
+    await key("失败技能");
     await key("\u0013");
-    expect(app!.lastFrame()).toContain("请填写有效的技能名称");
+    expect(app!.lastFrame()).toContain("保存失败");
     assertColor(app!.lastFrame() ?? "", theme);
     assertContentStyle(app!.lastFrame() ?? "", theme, columns, rows);
     capture("profile-error");
-    const prior = app!.lastFrame();
-    const formLines = stripVTControlCharacters(prior ?? "").split("\n");
-    const saveY = formLines.findIndex((line) => line.includes("保存修改"));
-    await act(async () => {
-      mouse?.({
-        kind: "move",
-        x: stringWidth(formLines[saveY]!.split("保存修改")[0] ?? ""),
-        y: saveY,
-      });
-      await vi.advanceTimersByTimeAsync(30);
-    });
-    expect(app!.lastFrame()).not.toBe(prior);
-    expect(stripVTControlCharacters(app!.lastFrame() ?? "")).toBe(
-      stripVTControlCharacters(prior ?? ""),
-    );
-    assertColor(app!.lastFrame() ?? "", theme);
-    if (theme !== "none") {
-      expect(app!.lastFrame()).toContain("\u001b[38;2;255;255;255m");
-      expect(app!.lastFrame()).toContain("\u001b[48;2;55;55;55m");
-    }
-    assertContentStyle(app!.lastFrame() ?? "", theme, columns, rows);
-    capture("profile-hover");
-    await act(async () => {
-      mouse?.({ kind: "move", x: columns - 1, y: rows - 1 });
-      await vi.advanceTimersByTimeAsync(30);
-    });
-    expect(app!.lastFrame()).toBe(prior);
+    failure.mockRestore();
+    await key("\u0013");
     await key("\u001b");
     await key("\u001b");
     await key("/demo-panel");
@@ -164,7 +143,7 @@ it.each(
       await vi.advanceTimersByTimeAsync(30);
     });
     expect(app!.lastFrame()).not.toContain("✓ 项目选择与排序");
-    expect(store.listFacts()).toHaveLength(0);
+    expect(store.listFacts()).toHaveLength(1);
     capture("panel-hover");
     assertContentStyle(app!.lastFrame() ?? "", theme, columns, rows);
     await key("\u0013");

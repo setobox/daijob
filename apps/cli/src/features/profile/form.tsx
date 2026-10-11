@@ -44,7 +44,7 @@ export function createFormDraft(type: ProfileContent["type"], fact?: ConfirmedFa
         const value = fact
           ? Object.entries(fact.content).find(([name]) => name === key)?.[1]
           : undefined;
-        return [key, editor(value ?? (key === "field" ? "name" : ""))];
+        return [key, editor(typeof value === "string" ? value : key === "field" ? "name" : "")];
       }),
     ),
     index: 0,
@@ -111,10 +111,14 @@ export function ProfileForm({
       ? personalFieldLabels[
           personalFields.find((key) => key === draft.values.field?.text) ?? "name"
         ]
-      : name === "name" && (type === "skill" || type === "project")
+      : name === "name" && ["skill", "project", "education", "certificate"].includes(type)
         ? type === "skill"
           ? "技能名称"
-          : "项目名称"
+          : type === "project"
+            ? "项目名称"
+            : type === "education"
+              ? "学校名称"
+              : "证书名称"
         : (labels[name]?.replace(/（.*）/, "") ?? name);
   const value = (field && draft.values[field]) || editor();
   const auxiliaryRows = rect.height >= 5 ? 2 : 0;

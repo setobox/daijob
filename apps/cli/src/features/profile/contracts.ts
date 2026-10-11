@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { RevisionRefSchema, TextSchema } from "../../domain/revisions.ts";
 import { SourceCitationSchema } from "../sources/contracts.ts";
+import { ModernProfileContentSchema } from "./modern.ts";
 
 /** Unknown details are omitted, never inferred from a job requirement. */
-export const ProfileContentSchema = z.discriminatedUnion("type", [
+export const LegacyProfileContentSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("personal"),
     field: z.enum(["name", "email", "phone", "location", "summary"]),
@@ -28,6 +29,11 @@ export const ProfileContentSchema = z.discriminatedUnion("type", [
     selfAssessment: TextSchema,
   }),
 ]);
+export const ProfileContentSchema = z.union([
+  LegacyProfileContentSchema,
+  ModernProfileContentSchema,
+]);
+export type LegacyProfileContent = z.infer<typeof LegacyProfileContentSchema>;
 export type ProfileContent = z.infer<typeof ProfileContentSchema>;
 
 export const ConfirmedFactSchema = RevisionRefSchema.extend({

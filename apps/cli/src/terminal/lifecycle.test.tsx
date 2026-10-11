@@ -197,21 +197,17 @@ it.each(["q", "\u0003"])(
         completion = runTerminal(store, { ...tty.options, maxFps: 1000 }, events);
       });
       const layout = workspaceLayout(80, 24);
-      await send(click(layout.editor.x, layout.editor.y) + paste("/skill"));
+      await send(click(layout.editor.x, layout.editor.y) + paste("/personal"));
       await send("\r");
       await send(
-        click(layout.content.x, layout.content.y + 2) +
-          paste("真实协议自评") +
-          click(layout.content.x, layout.content.y + 1) +
-          paste("中文技能👩‍💻"),
+        paste("中文姓名👩‍💻") + click(layout.editor.x, layout.editor.y) + paste("独立聊天草稿"),
       );
-      await send(click(2, 17));
-      expect(store.listFacts()[0]?.content).toMatchObject({
-        name: "中文技能👩‍💻",
-        selfAssessment: "真实协议自评",
-      });
-      await send(quit === "q" ? click(layout.editor.x, layout.editor.y) + paste("/quit") : quit);
-      if (quit === "q") await send("\r");
+      expect(store.listFacts()[0]?.content).toMatchObject({ field: "name", value: "中文姓名👩‍💻" });
+      if (quit === "q") {
+        await send("\u0001");
+        await send("/quit");
+        await send("\r");
+      } else await send(quit);
       await completion;
       expect(tty.output()).toContain(mouseEnable);
       expect(tty.output()).toContain(mouseDisable);

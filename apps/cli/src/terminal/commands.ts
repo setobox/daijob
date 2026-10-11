@@ -17,6 +17,8 @@ export const commands = [
   { id: "employment", label: "新增任职" },
   { id: "project", label: "新增项目实践" },
   { id: "skill", label: "新增技能自评" },
+  { id: "education", label: "新增教育经历" },
+  { id: "certificate", label: "新增资格证书" },
   { id: "edit", label: "编辑选中资料" },
   { id: "demo-panel", label: "交互面板测试（本地模拟）" },
   { id: "demo-revise", label: "讨论后生成新版测试计划（本地模拟）" },

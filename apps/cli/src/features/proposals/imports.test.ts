@@ -10,6 +10,8 @@ import { answerQuestion, visitQuestion, updateProgress } from "../interaction/pl
 import { editor } from "../../terminal/editor.ts";
 import type { Session } from "../sessions/contracts.ts";
 import { SessionSchema } from "../sessions/contracts.ts";
+import type { ProfileContent } from "../profile/contracts.ts";
+import { describeContent } from "../profile/forms.ts";
 import type { ExtractionBatch } from "../sources/extraction.ts";
 
 const paths: string[] = [];
@@ -91,6 +93,44 @@ function choose(session: Session, choices: string[]): Session {
   return { ...session, interaction: visitQuestion(panel, panel.plan.questions.length) };
 }
 
+it.each([
+  {
+    type: "education",
+    formatVersion: 2,
+    name: "大学",
+    degree: "本科",
+    fullTime: true,
+    period: { start: "2018-09", end: "2022-07" },
+    experiences: [{ id: "school", text: "在校经历" }],
+  },
+  { type: "certificate", formatVersion: 2, name: "CET-4", awardedAt: "2018-12" },
+  {
+    type: "project",
+    formatVersion: 2,
+    name: "项目",
+    descriptions: [{ id: "personal", text: "本人编码", attribution: "personal" }],
+    achievements: [{ id: "team", text: "团队上线", attribution: "team" }],
+  },
+] satisfies ProfileContent[])(
+  "stages and explicitly reviews versioned $type imports without auto-confirming facts",
+  (content) => {
+    const store = open();
+    const staged = store.stageManualImport(store.openGeneralSession(), content, [
+      { kind: "text", text: "本人提供的原始材料", importMethod: "typed" },
+    ]);
+    expect(store.listFacts()).toEqual([]);
+    expect(staged.interaction?.status).toBe("pending");
+    const selected = choose(staged, ["create"]);
+    const question = selected.interaction!.plan.questions.find(
+      (question) => question.id === "manual-candidate",
+    );
+    expect(question?.kind === "change" && question.after).toBe(describeContent(content));
+    const confirmed = store.submitProfileReview(selected, 1);
+    expect(confirmed.facts[0]?.content).toEqual(content);
+    expect(store.submitProfileReview(confirmed.session, 1).outcome).toBe("unchanged");
+    expect(store.listProfileDrafts()).toEqual([]);
+  },
+);
 it("recognizes conservative identities across Unicode and case without treating skills as projects", () => {
   expect(importIdentity({ type: "skill", name: " ＶＵＥ ", selfAssessment: "了解" })).toBe(
     importIdentity({ type: "skill", name: "vue", selfAssessment: "熟悉" }),
@@ -110,6 +150,26 @@ it("recognizes conservative identities across Unicode and case without treating 
     contribution: "前端\n后端",
     teamOutcome: "上线",
   });
+});
+it("keeps a reviewed incoming period coherent instead of combining it with the old endpoint", () => {
+  expect(
+    mergeImportContent(
+      {
+        type: "employment",
+        formatVersion: 2,
+        employer: "公司",
+        role: "工程师",
+        period: { start: "2020-01", end: "2021-01" },
+      },
+      {
+        type: "employment",
+        formatVersion: 2,
+        employer: "公司",
+        role: "工程师",
+        period: { start: "2023-12", current: true },
+      },
+    ),
+  ).toMatchObject({ period: { start: "2023-12", current: true } });
 });
 it("stages candidates outside confirmed facts, then merges, creates and ignores atomically with both source chains", () => {
   const store = open();
@@ -357,7 +417,7 @@ it.each([false, true])(
     close(store);
     const db = new DatabaseSync(join(paths[0]!, "profile.sqlite3"));
     try {
-      db.exec("PRAGMA user_version = 6");
+      db.exec("DROP TABLE profile_drafts; PRAGMA user_version = 6");
       if (corrupt) db.prepare("UPDATE sessions SET payload = '{}' WHERE id = ?").run(session.id);
       const before = readFileSync(join(paths[0]!, "profile.sqlite3"));
       if (corrupt) {
@@ -368,7 +428,7 @@ it.each([false, true])(
         const reopened = open(paths[0]);
         expect(reopened.openGeneralSession()).toEqual(session);
         expect(reopened.listFacts()).toEqual([]);
-        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
+        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
       }
     } finally {
       db.close();

@@ -13,12 +13,16 @@ export async function runTerminal(
 ): Promise<void> {
   let instance: ReturnType<typeof render> | undefined;
   let fatalError: Error | undefined;
+  let requestExit: (() => void) | null = null;
   const source = options.stdin ?? process.stdin;
   const output = options.stdout ?? process.stdout;
   const interactive =
     options.interactive ?? ("isTTY" in output && Boolean(output.isTTY) && !process.env.CI);
   const adapter = interactive ? createMouseInput(source) : undefined;
-  const stop = () => instance?.unmount();
+  const stop = () => {
+    if (requestExit) requestExit();
+    else instance?.unmount();
+  };
   const fail = (error: unknown) => {
     fatalError = error instanceof Error ? error : new Error("未处理的终端错误");
     // Ink 8's public unmount wrapper discards arguments; retain the error here.
@@ -30,6 +34,9 @@ export async function runTerminal(
         store={store}
         clipboard={createClipboard()}
         connectionProbe={compatibleProvider().probe}
+        registerExit={(handler) => {
+          requestExit = handler;
+        }}
         {...(adapter ? { mouse: adapter.mouse } : {})}
       />,
       {

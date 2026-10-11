@@ -11,7 +11,12 @@ import { homedir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { ConfirmedFactSchema, ProfileContentSchema, type ConfirmedFact } from "./contracts.ts";
+import {
+  ConfirmedFactSchema,
+  ProfileContentSchema,
+  type ConfirmedFact,
+  type ProfileContent,
+} from "./contracts.ts";
 import { SourceSchema, resolveCitation, type Source } from "../sources/contracts.ts";
 import { describeContent, factTitle } from "./forms.ts";
 import { newSession, restoreSession, SessionSchema, type Session } from "../sessions/contracts.ts";
@@ -26,9 +31,11 @@ import type { Proposal } from "../proposals/contracts.ts";
 import { duplicateFacts } from "../proposals/imports.ts";
 import { ExtractionBatchSchema } from "../sources/extraction.ts";
 import { MessageContentSchema } from "../sources/assets.ts";
+import { ProfileDraftSchema, type ProfileDraft } from "./modern.ts";
+import { validateProfileDraft } from "./document.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 7;
+const schemaVersion = 8;
 type Table = "source_revisions" | "fact_revisions";
 const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.string() });
 
@@ -63,7 +70,7 @@ export class ProfileStore {
           `);
         } else if (
           identity !== applicationId ||
-          ![1, 2, 3, 4, 5, 6, schemaVersion].includes(Number(version))
+          ![1, 2, 3, 4, 5, 6, 7, schemaVersion].includes(Number(version))
         ) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
@@ -126,7 +133,13 @@ export class ProfileStore {
           this.db.exec("PRAGMA user_version = 6");
         }
         if (this.db.prepare("PRAGMA user_version").get()?.user_version === 6)
-          this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
+          this.db.exec("PRAGMA user_version = 7");
+        if (this.db.prepare("PRAGMA user_version").get()?.user_version === 7)
+          this.db.exec(
+            `CREATE TABLE profile_drafts (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version = ${schemaVersion};`,
+          );
+        for (const row of this.db.prepare("SELECT * FROM profile_drafts").all())
+          this.validateDraftTarget(validateProfileDraft(this.decode(row, ProfileDraftSchema)));
       });
     } catch (cause) {
       this.db.close();
@@ -637,6 +650,145 @@ export class ProfileStore {
       WHERE revision = (SELECT MAX(revision) FROM fact_revisions WHERE id = f.id) ORDER BY f.rowid`)
       .all()
       .map((row) => this.validateFact(this.decode(row, ConfirmedFactSchema)));
+  }
+
+  private validateDraftTarget(draft: ProfileDraft): void {
+    if (
+      draft.target &&
+      (draft.target.id !== draft.id ||
+        !this.getFact(draft.target.id, draft.target.revision) ||
+        this.getFact(draft.target.id, draft.target.revision)?.content.type !== draft.type)
+    )
+      throw new Error("资料草稿的原修订无效");
+  }
+  listProfileDrafts(): ProfileDraft[] {
+    return this.db
+      .prepare("SELECT * FROM profile_drafts ORDER BY rowid")
+      .all()
+      .map((row) => validateProfileDraft(this.decode(row, ProfileDraftSchema)));
+  }
+  saveProfileDraft(input: ProfileDraft, expectedRevision: number | null): ProfileDraft {
+    const draft = validateProfileDraft(input);
+    return this.transaction(() => {
+      this.validateDraftTarget(draft);
+      const current = this.db
+        .prepare("SELECT revision FROM profile_drafts WHERE id = ?")
+        .get(draft.id);
+      if ((current?.revision ?? null) !== expectedRevision)
+        throw new Error("资料草稿已变更，本次未覆盖");
+      const saved = { ...draft, revision: (expectedRevision ?? 0) + 1 };
+      this.db
+        .prepare(
+          "INSERT INTO profile_drafts VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, payload = excluded.payload",
+        )
+        .run(saved.id, saved.revision, JSON.stringify(saved));
+      return saved;
+    });
+  }
+  removeProfileDraft(id: string, expectedRevision: number | null): void {
+    this.transaction(() => {
+      const current = this.db.prepare("SELECT revision FROM profile_drafts WHERE id = ?").get(id);
+      if ((current?.revision ?? null) !== expectedRevision)
+        throw new Error("资料草稿已变更，本次未覆盖");
+      this.db.prepare("DELETE FROM profile_drafts WHERE id = ?").run(id);
+    });
+  }
+  /** Manual editing, archiving and history restoration share one revision-checked transaction. */
+  applyProfileChange(input: {
+    id: string;
+    expectedRevision: number | null;
+    content: ProfileContent;
+    status: ConfirmedFact["status"];
+    sources?: ConfirmedFact["sources"];
+    draft?: { id: string; revision: number };
+  }): ConfirmedFact {
+    return this.transaction(() => this.writeProfileChange(input));
+  }
+  private writeProfileChange(input: {
+    id: string;
+    expectedRevision: number | null;
+    content: ProfileContent;
+    status: ConfirmedFact["status"];
+    sources?: ConfirmedFact["sources"];
+    draft?: { id: string; revision: number };
+  }): ConfirmedFact {
+    const content = ProfileContentSchema.parse(input.content);
+    const previous = this.getFact(input.id);
+    if ((previous?.revision ?? null) !== input.expectedRevision)
+      throw new Error("资料已变更，本次未覆盖；本地编辑仍保留");
+    if (previous && previous.content.type !== content.type) throw new Error("编辑不能改变资料类型");
+    let sources = input.sources;
+    if (!sources) {
+      const text = describeContent(content);
+      const source = SourceSchema.parse({
+        id: randomUUID(),
+        revision: 1,
+        kind: "source",
+        origin: { kind: "user-statement" },
+        text,
+      });
+      this.insert("source_revisions", source);
+      sources = [
+        { source: { id: source.id, revision: 1 }, start: 0, end: text.length, quote: text },
+      ];
+    }
+    const saved = ConfirmedFactSchema.parse({
+      id: input.id,
+      revision: (previous?.revision ?? 0) + 1,
+      kind: "confirmed-fact",
+      status: input.status,
+      content,
+      sources,
+    });
+    this.validateFact(saved);
+    this.insert("fact_revisions", saved);
+    if (input.draft) {
+      const row = this.db
+        .prepare("SELECT revision FROM profile_drafts WHERE id = ?")
+        .get(input.draft.id);
+      if (row?.revision !== input.draft.revision) throw new Error("资料草稿已变更，本次未覆盖");
+      this.db.prepare("DELETE FROM profile_drafts WHERE id = ?").run(input.draft.id);
+    }
+    return saved;
+  }
+  restoreProfileState(input: {
+    id: string;
+    expectedRevision: number | null;
+    expectedDraft: number | null;
+    fact?: Pick<ConfirmedFact, "content" | "sources" | "status">;
+    draft?: ProfileDraft;
+  }): { fact?: ConfirmedFact; draft?: ProfileDraft } {
+    return this.transaction(() => {
+      const current = this.getFact(input.id);
+      const row = this.db.prepare("SELECT revision FROM profile_drafts WHERE id = ?").get(input.id);
+      if (
+        (current?.revision ?? null) !== input.expectedRevision ||
+        (row?.revision ?? null) !== input.expectedDraft
+      )
+        throw new Error("资料已变更，本次未覆盖；本地编辑仍保留");
+      const fact = input.fact
+        ? this.writeProfileChange({
+            id: input.id,
+            expectedRevision: input.expectedRevision,
+            ...input.fact,
+          })
+        : current;
+      let draft: ProfileDraft | undefined;
+      if (input.draft) {
+        draft = validateProfileDraft({
+          ...input.draft,
+          revision: (input.expectedDraft ?? 0) + 1,
+          ...(fact ? { target: { id: fact.id, revision: fact.revision } } : {}),
+        });
+        this.validateDraftTarget(draft);
+        this.db
+          .prepare(
+            "INSERT INTO profile_drafts VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, payload = excluded.payload",
+          )
+          .run(draft.id, draft.revision, JSON.stringify(draft));
+      } else this.db.prepare("DELETE FROM profile_drafts WHERE id = ?").run(input.id);
+      return { ...(fact ? { fact } : {}), ...(draft ? { draft } : {}) };
+    });
   }
 
   saveSource(input: unknown): Source {
