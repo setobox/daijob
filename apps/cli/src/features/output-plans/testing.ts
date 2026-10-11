@@ -3,6 +3,19 @@ import { prepareRequirements, requirementsInteraction } from "../jobs/requiremen
 import { answerQuestion, visitQuestion } from "../interaction/plan.ts";
 import { suggestionBefore, suggestionsInteraction, type Suggestion } from "../jobs/suggestions.ts";
 import type { ConfirmedFact, ProfileContent } from "../profile/contracts.ts";
+import { renderMarkdown } from "./markdown.ts";
+import type { Resume } from "./resume.ts";
+export function confirmFixture(store: ProfileStore, resume: Resume): Resume {
+  let r = store.prepareResumeConfirmation(resume.id, resume.revision);
+  let panel = answerQuestion(r.confirmation!.panel, "final-body", {
+    kind: "change",
+    decision: "accept",
+    text: renderMarkdown(r),
+  });
+  panel = visitQuestion(panel, panel.plan.questions.length);
+  r = store.saveResumeConfirmation(r.id, r.revision, panel);
+  return store.confirmResume(r.id, r.revision, r.confirmation!.id);
+}
 export function applicationFixture(
   store: ProfileStore,
   kinds: Suggestion["kind"][] = ["expression"],

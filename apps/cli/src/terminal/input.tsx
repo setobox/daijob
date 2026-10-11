@@ -39,6 +39,7 @@ const ClipboardContext = createContext<{ copy: (text: string) => void; feedback:
 );
 export const usePointer = () => use(PointerContext);
 export const useClipboardFeedback = () => use(ClipboardContext)?.feedback ?? "";
+export const useCopyText = () => use(ClipboardContext)?.copy;
 
 /** One event per commit: a terminal read can contain Tab, text and submit together.
  * Dispatch only after the previous event's focus/form changes have committed. */

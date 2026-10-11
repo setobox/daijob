@@ -1,5 +1,5 @@
 import { Box, Text } from "ink";
-import { useState, useImperativeHandle, type Ref } from "react";
+import { useState, useImperativeHandle, type Ref, type Dispatch, type SetStateAction } from "react";
 import type { ProfileStore } from "../profile/store.ts";
 import type { Job } from "../jobs/contracts.ts";
 import { materialOptions, materialHeading, attribution, type Resume } from "./resume.ts";
@@ -21,10 +21,20 @@ import { InteractionPanel } from "../interaction/panel.tsx";
 import { abandonInteraction } from "../interaction/plan.ts";
 import { operationPreview } from "./application.ts";
 import { finalResumeText } from "./confirmation.ts";
+import { ResumeExportPage, newExportDraft, type ExportDraft } from "./export-page.tsx";
 export type ResumeView = {
   id: string | null;
   entryId: string | null;
-  mode: "list" | "arrange" | "pick" | "edit" | "sources" | "apply" | "confirm" | "preview";
+  mode:
+    | "list"
+    | "arrange"
+    | "pick"
+    | "edit"
+    | "sources"
+    | "apply"
+    | "confirm"
+    | "preview"
+    | "export";
   index: number;
   top: number;
   draft: Editor;
@@ -32,6 +42,7 @@ export type ResumeView = {
   draftRevision: number | null;
   markdown: boolean;
   positions: Record<string, { index: number; top: number }>;
+  export: ExportDraft | null;
 };
 export const newResumeView = (): ResumeView => ({
   id: null,
@@ -44,6 +55,7 @@ export const newResumeView = (): ResumeView => ({
   draftRevision: null,
   markdown: false,
   positions: {},
+  export: null,
 });
 export type ResumePageHandle = { onMouse: (event: MouseEvent) => void };
 export function ResumePage({
@@ -67,7 +79,7 @@ export function ResumePage({
   store: ProfileStore;
   job: Job | undefined;
   view: ResumeView;
-  onChange: (view: ResumeView) => void;
+  onChange: Dispatch<SetStateAction<ResumeView>>;
   rect: Rect;
   onNavigate: (direction: -1 | 1) => void;
   onOutsideMouse: (event: MouseEvent) => void;
@@ -95,7 +107,13 @@ export function ResumePage({
   };
   const open = (value: Resume) => {
     setNotice("");
-    update({ id: value.id, mode: "arrange", index: 0, top: 0 });
+    update({
+      id: value.id,
+      mode: "arrange",
+      index: 0,
+      top: 0,
+      export: view.id === value.id ? view.export : null,
+    });
   };
   const entry = resume?.plan.entries.find((e) => e.id === view.entryId);
   if (view.mode === "list" || !resume) {
@@ -163,6 +181,7 @@ export function ResumePage({
       add("查看来源", "sources");
     }
     add("预览正文", "preview");
+    if (resume.plan.state.status === "confirmed") add("导出 Markdown", "export");
     add("保存草稿", "save");
     if (resume.plan.entries.length) add("核对全部最终正文", "confirm");
     if (resume.plan.state.status === "expired") add("重新核对并刷新依据", "recheck");
@@ -200,6 +219,11 @@ export function ResumePage({
         return;
       }
       if (!resume) return;
+      if (id === "export") {
+        store.withConfirmedResume(resume.id, resume.revision, () => "");
+        changeMode("export", { export: view.export ?? newExportDraft(resume.title) });
+        return;
+      }
       if (id === "confirm") {
         store.prepareResumeConfirmation(resume.id, resume.revision);
         changeMode("confirm");
@@ -303,6 +327,7 @@ export function ResumePage({
       else if (key.escape) back();
       else if (view.mode === "preview" && key.ctrl && text === "o") action("markdown");
       else if (view.mode === "preview" && key.ctrl && text === "s") action("confirm");
+      else if (view.mode === "preview" && key.ctrl && text === "e") action("export");
       else if (key.home || key.end) locate(key.home ? 0 : lines.length - 1);
       else if (view.mode === "edit") {
         if (key.ctrl && text === "s") action("save-edit");
@@ -317,14 +342,18 @@ export function ResumePage({
     (text) => {
       if (view.mode === "edit") update({ draft: insertText(view.draft, text) });
     },
-    active && view.mode !== "apply" && view.mode !== "confirm",
+    active && view.mode !== "apply" && view.mode !== "confirm" && view.mode !== "export",
     onMouse,
     () => (view.mode === "edit" ? selectedText(view.draft) : ""),
   );
   const previewLinks = [
-    { id: "arrange", label: "返回编排" },
+    {
+      id: "arrange",
+      label: rect.width < 30 && resume?.plan.state.status === "confirmed" ? "编排" : "返回编排",
+    },
     { id: "markdown", label: view.markdown ? "正文" : "原文" },
     { id: "confirm", label: "确认" },
+    ...(resume?.plan.state.status === "confirmed" ? [{ id: "export", label: "导出" }] : []),
   ];
   const footer = { ...rect, y: rect.y + rect.height - 1, height: 1 };
   function onMouse(event: MouseEvent) {
@@ -349,6 +378,20 @@ export function ResumePage({
     }
   }
   useImperativeHandle(ref, () => ({ onMouse }));
+  if (view.mode === "export" && resume && view.export)
+    return (
+      <ResumeExportPage
+        store={store}
+        resume={resume}
+        draft={view.export}
+        rect={rect}
+        onChange={onChange}
+        onBack={() => changeMode("preview")}
+        onNavigate={onNavigate}
+        onOutsideMouse={onOutsideMouse}
+        onCommands={onCommands}
+      />
+    );
   if (view.mode === "confirm" && resume?.confirmation) {
     const confirmation = resume.confirmation;
     const handle = (operation: () => void) => {
