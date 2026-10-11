@@ -38,7 +38,7 @@ export const technologyAliases = [
   ["nlp", "自然语言处理"],
   [".net", "dotnet"],
 ] as const;
-function chunks(text: string): string[] {
+export function searchChunks(text: string): string[] {
   return (
     normalizeSearch(text)
       .replace(/(\p{Script=Han}+)/gu, " $1 ")
@@ -47,7 +47,7 @@ function chunks(text: string): string[] {
 }
 const isHan = (text: string) => /^\p{Script=Han}+$/u.test(text);
 const tokens = (text: string): string[] =>
-  chunks(text).flatMap((chunk) => (isHan(chunk) ? Array.from(chunk) : [chunk]));
+  searchChunks(text).flatMap((chunk) => (isHan(chunk) ? Array.from(chunk) : [chunk]));
 // Encode punctuation-bearing technology names as one FTS token, without losing C++/C# distinctions.
 const encode = (text: string): string =>
   `t${Array.from(text)
@@ -138,7 +138,7 @@ const phrase = (values: string[]) => `body:"${values.map(encode).join(" ")}"`;
 /** All user syntax is literal text. Only generated, encoded tokens enter the MATCH grammar. */
 export function matchExpression(query: string): string | null {
   const groups: string[] = [];
-  for (const chunk of chunks(query)) {
+  for (const chunk of searchChunks(query)) {
     const values = isHan(chunk) ? Array.from(chunk) : [chunk];
     let pending: string[] = [];
     const flush = () => {

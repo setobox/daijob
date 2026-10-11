@@ -85,6 +85,7 @@ async function screen(
   clipboard?: Clipboard,
   connectionProbe?: ConnectionProbe,
   providerStream?: ProviderStream,
+  imageOpener?: NonNullable<Parameters<typeof App>[0]["imageOpener"]>,
 ) {
   const mouseHandlers = new Set<(event: MouseEvent) => void>();
   const mouse = {
@@ -104,6 +105,7 @@ async function screen(
         {...(clipboard ? { clipboard } : {})}
         {...(connectionProbe ? { connectionProbe } : {})}
         {...(providerStream ? { providerStream } : {})}
+        {...(imageOpener ? { imageOpener } : {})}
       />,
     );
   });
@@ -2131,3 +2133,160 @@ it("P2.2 background requirement completion stays with its job and leaves the act
   expect(store.getSession(other.sessionId)?.requirementsReview).toBeNull();
   expect(store.getJob(job.id)?.requirements).toBeNull();
 }, 15000);
+
+function confirmRetrievalFixture(text = "JS 项目经验") {
+  const job = store.createJob("匹配岗位", {
+    text,
+    material: [{ kind: "text", text, importMethod: "typed" }],
+    transcriptions: [],
+  });
+  const docs = store.requirementDocuments(job);
+  const review = prepareRequirements(
+    job,
+    docs,
+    [
+      {
+        id: "requirement",
+        text,
+        category: "required",
+        basis: "explicit",
+        reason: "用户核对",
+        citations: [{ document: docs[0]!.ref, start: 0, end: text.length, quote: text }],
+      },
+    ],
+    [],
+  );
+  let panel = requirementsInteraction(review);
+  for (const q of panel.plan.questions)
+    if (q.kind === "change")
+      panel = answerQuestion(panel, q.id, { kind: "change", decision: "accept", text: q.after });
+  panel = visitQuestion(panel, panel.plan.questions.length);
+  const session = store.saveSession({
+    ...store.openJobSession(job.id),
+    requirementsReview: review,
+    interaction: panel,
+  });
+  store.submitRequirementsReview(session, review.revision);
+  return store.getJob(job.id)!;
+}
+async function scrollToText(
+  app: Awaited<ReturnType<typeof screen>>,
+  text: string,
+  direction: -1 | 1 = 1,
+) {
+  for (let i = 0; i < 100 && !app.lastFrame()?.includes(text); i++)
+    await app.mouse({ kind: "wheel", x: 3, y: 5, direction });
+  expect(app.lastFrame()).toContain(text);
+}
+it.each([
+  [100, 30, "dark"],
+  [80, 24, "light"],
+  [24, 12, "dark"],
+  [24, 12, "light"],
+] as const)(
+  "P2.4 retrieves confirmed facts and opens exact evidence at %ix%i in %s",
+  async (columns, rows, theme) => {
+    const fact = store.saveManual({
+      type: "project",
+      name: "中文页面👩‍💻",
+      contribution: "使用 JavaScript 实现页面",
+    });
+    const job = confirmRetrievalFixture();
+    const app = await screen();
+    await app.resize(columns, rows);
+    if (theme === "light") {
+      await chooseCommand(app, "settings");
+      await clickText(app, "浅色");
+    }
+    await chooseCommand(app, "jobs");
+    await clickText(app, "匹配岗位");
+    await scrollToText(app, "分析匹配");
+    await clickText(app, "分析匹配");
+    captureFrame(app, `retrieval-${theme}`, columns, rows);
+    await scrollToText(app, "查看要求 1");
+    await clickText(app, "查看要求 1");
+    captureFrame(app, `retrieval-jd-${theme}`, columns, rows);
+    await scrollToText(app, "JS 项目经验");
+    await app.key("\u001b");
+    await scrollToText(app, "同义别名");
+    captureFrame(app, `retrieval-reasons-${theme}`, columns, rows);
+    await scrollToText(app, "查看资料 1.1");
+    await clickText(app, "查看资料 1.1");
+    captureFrame(app, `retrieval-fact-${theme}`, columns, rows);
+    await scrollToText(app, "实现页面");
+    expect(store.getFact(fact.id)).toEqual(fact);
+    expect(store.getJob(job.id)).toEqual(job);
+    await app.key("\u001b");
+    await app.key("\u001b");
+    await chooseCommand(app, "chat");
+    expect(app.lastFrame()).not.toContain("同义别名");
+  },
+);
+it("P2.4 marks stale matches, refreshes missing evidence, and keeps other job results separate", async () => {
+  const fact = store.saveManual({ type: "skill", name: "JS", selfAssessment: "基础" });
+  confirmRetrievalFixture();
+  store.createJob("其他岗位");
+  const app = await screen();
+  await app.resize(100, 30);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "匹配岗位");
+  await clickText(app, "分析匹配");
+  await scrollToText(app, "缺少个人实践");
+  store.saveManual({ type: "skill", name: "Rust", selfAssessment: "基础" }, fact);
+  await app.resize(101, 30);
+  await scrollToText(app, "此结果需重新分析", -1);
+  await scrollToText(app, "重新分析相关资料", -1);
+  await clickText(app, "重新分析相关资料");
+  expect(app.lastFrame()).toContain("资料不足");
+  expect(app.lastFrame()).not.toContain("此结果需重新分析");
+  await app.key("\u001b");
+  await scrollToText(app, "返回岗位列表", -1);
+  await clickText(app, "返回岗位列表");
+  await clickText(app, "其他岗位");
+  expect(app.lastFrame()).not.toContain("资料不足");
+});
+it("P2.4 follows an image citation to its managed asset and reports opener failure without losing the source", async () => {
+  const path = join(directory, "profile.gif");
+  writeFileSync(path, Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64"));
+  const asset = store.prepareImage(path);
+  store.saveImports([{ kind: "image", asset }]);
+  const source = store.saveSource({
+    id: "image-profile",
+    revision: 1,
+    kind: "source",
+    origin: { kind: "image-transcription", asset: { id: asset.id, revision: 1 } },
+    text: "使用 JavaScript 实现页面",
+  });
+  const fact = store.saveManual({ type: "project", name: "页面", contribution: source.text });
+  store.applyProfileChange({
+    id: fact.id,
+    expectedRevision: fact.revision,
+    content: fact.content,
+    sources: [
+      {
+        source: { id: source.id, revision: 1 },
+        start: 0,
+        end: source.text.length,
+        quote: source.text,
+      },
+    ],
+    status: "active",
+  });
+  confirmRetrievalFixture();
+  const opener = vi.fn(async () => {
+    throw new Error("图片打开失败");
+  });
+  const app = await screen(undefined, undefined, undefined, opener);
+  await app.resize(100, 30);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "匹配岗位");
+  await clickText(app, "分析匹配");
+  await scrollToText(app, "查看资料 1.1");
+  await clickText(app, "查看资料 1.1");
+  expect(app.lastFrame()).toContain("profile.gif");
+  await clickText(app, "打开原始图片");
+  expect(opener).toHaveBeenCalledWith(store, asset);
+  expect(app.lastFrame()).toContain("图片打开失败");
+  expect(app.lastFrame()).toContain("JavaScript");
+  captureFrame(app, "retrieval-image-dark", 100, 30);
+});

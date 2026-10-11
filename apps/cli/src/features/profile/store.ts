@@ -46,6 +46,15 @@ import {
 
 import { ProfileSearchIndex } from "../profile-search/sqlite-index.ts";
 import { ProfileSearchSchema, type ProfileSearchPage } from "../profile-search/search.ts";
+import {
+  RetrievalOptionsSchema,
+  requirementTerms,
+  matchRequirement,
+  buildRetrievalReport,
+  type RetrievalReport,
+} from "../jobs/retrieval.ts";
+import { RevisionRefSchema, type RevisionRef } from "../../domain/revisions.ts";
+import type { EvidenceLocation } from "../jobs/evidence.ts";
 
 const applicationId = 0x444a4f42;
 const schemaVersion = 10;
@@ -1035,6 +1044,123 @@ export class ProfileStore {
   /** Rebuild only derived data; never rewrite facts, source evidence, sessions or drafts. */
   rebuildProfileIndex(): number {
     return this.transaction(() => this.searchIndex.rebuild(this.listFacts()));
+  }
+  retrieveRequirements(jobId: string, input: unknown = {}): RetrievalReport {
+    const options = RetrievalOptionsSchema.parse(input);
+    return this.transaction(() => {
+      const job = this.getJob(jobId);
+      if (!job?.jd || !job.requirements || job.requirements.status !== "confirmed")
+        throw new Error("请先核对并确认当前岗位要求；过期要求不能用于匹配");
+      const items = job.requirements.items.map((requirement) => {
+        const candidates = new Map<string, ConfirmedFact>();
+        for (const term of requirementTerms(requirement.text)) {
+          let offset = 0;
+          while (true) {
+            const page = this.searchIndex.search({
+              query: term,
+              types: [],
+              skillLevels: [],
+              limit: 100,
+              offset,
+            });
+            for (const ref of page.refs) {
+              if (candidates.has(ref.id)) continue;
+              const fact = this.getFact(ref.id);
+              if (!fact || fact.revision !== ref.revision || fact.status !== "active")
+                throw new Error("资料索引与当前修订不一致，请重建索引");
+              candidates.set(fact.id, fact);
+            }
+            offset += page.refs.length;
+            if (offset >= page.total || !page.refs.length) break;
+          }
+        }
+        return matchRequirement(requirement, [...candidates.values()], options.perRequirement);
+      });
+      return buildRetrievalReport(
+        { id: job.id, revision: job.revision },
+        job.requirements.review,
+        items,
+        options.contextBytes,
+        this.listFacts()
+          .filter((fact) => fact.status === "active")
+          .map(({ id, revision }) => ({ id, revision })),
+      );
+    }, "read");
+  }
+  isRetrievalCurrent(report: RetrievalReport): boolean {
+    const job = this.getJob(report.job.id);
+    const profile = this.listFacts()
+      .filter((fact) => fact.status === "active")
+      .map(({ id, revision }) => ({ id, revision }));
+    return (
+      job?.revision === report.job.revision &&
+      job.requirements?.status === "confirmed" &&
+      profile.length === report.profile.length &&
+      report.profile.every((ref) =>
+        profile.some((current) => current.id === ref.id && current.revision === ref.revision),
+      )
+    );
+  }
+  locateFactSource(refInput: RevisionRef, citationIndex: number): EvidenceLocation {
+    const ref = RevisionRefSchema.parse(refInput);
+    const fact = this.getFact(ref.id, ref.revision);
+    const citation = fact?.sources[z.int().nonnegative().parse(citationIndex)];
+    if (!citation) throw new Error("该资料修订或引用不存在");
+    return this.locateSource(citation.source, citation);
+  }
+  locateRequirementSource(
+    refInput: RevisionRef,
+    requirementId: string,
+    citationIndex: number,
+  ): EvidenceLocation {
+    const ref = RevisionRefSchema.parse(refInput);
+    const job = this.getJob(ref.id, ref.revision);
+    const citation = job?.requirements?.items.find((item) => item.id === requirementId)?.citations[
+      z.int().nonnegative().parse(citationIndex)
+    ];
+    if (!citation) throw new Error("该岗位要求修订或引用不存在");
+    if (citation.document.kind === "source") return this.locateSource(citation.document, citation);
+    const original = this.getJob(citation.document.id, citation.document.revision);
+    if (!original?.jd || original.jd.text.slice(citation.start, citation.end) !== citation.quote)
+      throw new Error("JD 引用无效");
+    return {
+      label: `${original.name} · 已核对 JD`,
+      revision: original.revision,
+      text: original.jd.text,
+      start: citation.start,
+      end: citation.end,
+      quote: citation.quote,
+      images: original.jd.material.flatMap((part) => {
+        if (part.kind !== "image") return [];
+        const asset = this.getAsset(part.asset.id, part.asset.revision);
+        if (!asset) throw new Error("JD 图片来源缺失");
+        return [asset];
+      }),
+    };
+  }
+  private locateSource(
+    ref: RevisionRef,
+    citation: { start: number; end: number; quote: string },
+  ): EvidenceLocation {
+    const source = this.getSource(ref.id, ref.revision);
+    if (!source || source.text.slice(citation.start, citation.end) !== citation.quote)
+      throw new Error("来源修订或片段无效");
+    const image =
+      source.origin.kind === "image-transcription"
+        ? this.getAsset(source.origin.asset.id, source.origin.asset.revision)
+        : undefined;
+    if (source.origin.kind === "image-transcription" && !image) throw new Error("图片来源缺失");
+    return {
+      label: image
+        ? `图片识别文本 · ${image.filename}`
+        : source.origin.kind === "file"
+          ? source.origin.filename
+          : "用户原文",
+      revision: source.revision,
+      text: source.text,
+      ...citation,
+      ...(image ? { image } : {}),
+    };
   }
   private validateDraftTarget(draft: ProfileDraft): void {
     if (

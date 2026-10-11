@@ -145,6 +145,8 @@ import { JobEditor, jobDraft, type JobDraft } from "../features/jobs/editor.tsx"
 import { expireTask } from "../features/tasks/lifecycle.ts";
 import { inputsAreCurrent } from "../domain/revisions.ts";
 import type { Session } from "../features/sessions/contracts.ts";
+import type { RetrievalReport } from "../features/jobs/retrieval.ts";
+import { openEvidenceImage, type EvidenceLocation } from "../features/jobs/evidence.ts";
 
 type Page = "chat" | "me" | "jobs" | "resume" | "settings";
 type Focus = "navigation" | "content" | "conversation" | "input";
@@ -199,6 +201,7 @@ export function App({
   connectionProbe,
   providerStream,
   registerExit,
+  imageOpener,
 }: {
   store: ProfileStore;
   mouse?: MouseSource;
@@ -206,6 +209,7 @@ export function App({
   connectionProbe?: ConnectionProbe;
   providerStream?: ProviderStream;
   registerExit?: (handler: (() => void) | null) => void;
+  imageOpener?: typeof openEvidenceImage;
 }) {
   return (
     <TerminalInput {...(mouse ? { mouse } : {})} {...(clipboard ? { clipboard } : {})}>
@@ -214,11 +218,13 @@ export function App({
         {...(connectionProbe ? { connectionProbe } : {})}
         {...(providerStream ? { providerStream } : {})}
         {...(registerExit ? { registerExit } : {})}
+        {...(imageOpener ? { imageOpener } : {})}
       />
     </TerminalInput>
   );
 }
 type WorkspaceServices = {
+  imageOpener?: typeof openEvidenceImage;
   store: ProfileStore;
   connectionProbe?: ConnectionProbe;
   providerStream?: ProviderStream;
@@ -261,6 +267,7 @@ function Workspaces(props: WorkspaceServices) {
   );
 }
 function Workspace({
+  imageOpener = openEvidenceImage,
   initialSession,
   active,
   jobs,
@@ -300,6 +307,8 @@ function Workspace({
   const [jobEditorOpen, setJobEditorOpen] = useState(false);
   const [jobHistory, setJobHistory] = useState<number | null>(null);
   const [jobSources, setJobSources] = useState(false);
+  const [retrieval, setRetrieval] = useState<RetrievalReport | null>(null);
+  const [evidence, setEvidence] = useState<EvidenceLocation | null>(null);
   const savedSession = useRef(restored);
   const { exit } = useApp();
   const clipboardFeedback = useClipboardFeedback();
@@ -403,7 +412,16 @@ function Workspace({
   const [conversationViews, setConversationViews] = useState<Record<string, ConversationView>>({});
   const [inputTop, setInputTop] = useState<number | undefined>();
   const [overlay, setOverlay] = useState<
-    "commands" | "help" | "more" | "long-text" | "extraction" | "organize" | "profile-exit" | null
+    | "commands"
+    | "help"
+    | "more"
+    | "long-text"
+    | "extraction"
+    | "organize"
+    | "profile-exit"
+    | "retrieval"
+    | "evidence"
+    | null
   >(null);
   const [forms, setForms] = useState<Record<string, Form>>({});
   const formHandle = useRef<ProfileFormHandle>(null);
@@ -909,7 +927,58 @@ function Workspace({
   const lines: Line[] = [];
   const addText = (text: string) =>
     lines.push(...layoutText(plainText(text), bodyRect.width).lines.map((text) => ({ text })));
-  if (overlay === "profile-exit") {
+  if (overlay === "evidence" && evidence) {
+    lines.push({ text: "返回相关资料", action: "evidence:back" });
+    addText(
+      `${evidence.label} · 修订 ${evidence.revision}\n引用范围 ${evidence.start}–${evidence.end}（UTF-16）\n引用片段：${evidence.quote}`,
+    );
+    if (!evidence.image && evidence.images?.length)
+      addText("JD 原始图片按输入顺序保留；该文字片段未精确映射到单张图片");
+    (evidence.image ? [evidence.image] : (evidence.images ?? [])).forEach((image, index) => {
+      addText(`图片来源 ${index + 1}：${image.filename} · ${image.id} · 修订 ${image.revision}`);
+      lines.push({ text: `打开原始图片 ${index + 1}`, action: `evidence:image:${index}` });
+    });
+    addText(`该修订完整原文\n${evidence.text}`);
+  } else if (overlay === "retrieval" && retrieval) {
+    lines.push(
+      { text: "返回岗位", action: "back" },
+      { text: "重新分析相关资料", action: "job:match" },
+      { text: "补充资料", action: "page:me" },
+    );
+    addText("相关资料 · 定性匹配（无正式计分）");
+    if (!store.isRetrievalCurrent(retrieval))
+      addText("资料或岗位已变化：此结果需重新分析；以下保留原修订来源");
+    addText(
+      `上下文 ${retrieval.contextBytes} 字节 · ${retrieval.omittedFacts} 条因预算省略（不代表无资料）；未发送模型`,
+    );
+    if (!retrieval.items.length) addText("尚无有效要求，请返回核对并补充岗位要求");
+    retrieval.items.forEach((item, index) => {
+      addText(`${index + 1}. ${categories[item.requirement.category]} · ${item.requirement.text}`);
+      item.requirement.citations.forEach((_, citation) =>
+        lines.push({
+          text: `查看要求 ${index + 1} 来源 ${citation + 1}`,
+          action: `evidence:requirement:${index}:${citation}`,
+        }),
+      );
+      for (const [title, values] of [
+        ["支持", item.support],
+        ["缺口", item.gaps],
+        ["不可判断", item.unknowns],
+      ] as const)
+        addText(`${title}：${values.join("；") || "暂无"}`);
+      item.hits.forEach((hit, hitIndex) => {
+        addText(
+          `${factTitle(hit.fact.content)} · 资料修订 ${hit.fact.revision}\n命中理由：${hit.reasons.join("；")}\n${describeContent(hit.fact.content)}`,
+        );
+        hit.fact.sources.forEach((_, citation) =>
+          lines.push({
+            text: `查看资料 ${index + 1}.${hitIndex + 1} 来源 ${citation + 1}`,
+            action: `evidence:fact:${index}:${hitIndex}:${citation}`,
+          }),
+        );
+      });
+    });
+  } else if (overlay === "profile-exit") {
     addText(profileEditing.lastError || "退出前保存失败，编辑内容仍保留");
     lines.push(
       { text: "重试", action: "profile:exit-retry" },
@@ -1009,6 +1078,7 @@ function Workspace({
       if (jobEdit) lines.push({ text: "放弃未保存的 JD 草稿", action: "job:discard" });
       if (shown.jd) {
         lines.push({ text: "查看原始材料与修订", action: "job:sources" });
+        if (!jobHistory) lines.push({ text: "分析匹配／相关资料", action: "job:match" });
         lines.push(
           { text: "拆解 JD 要求", action: "command:analyze-jd" },
           { text: "核对／编辑／补充岗位要求", action: "command:requirements" },
@@ -1102,7 +1172,7 @@ function Workspace({
     lines.unshift({
       text: `${contextName} / ${page === "jobs" && !jobList ? "JD" : navigation.find((item) => item.id === page)?.label}`,
     });
-  if (notice && !overlay)
+  if (notice && (!overlay || overlay === "evidence" || overlay === "retrieval"))
     lines.unshift(...layoutText(notice, bodyRect.width).lines.map((text) => ({ text })));
   const top = clamp(
     showConversation && demo
@@ -1193,6 +1263,10 @@ function Workspace({
     setNotice("");
   }
   function back() {
+    if (overlay === "evidence") {
+      setOverlay("retrieval");
+      return;
+    }
     if (overlay) {
       setOverlay(null);
       return;
@@ -1684,6 +1758,59 @@ function Workspace({
       return;
     }
     if (!id) return;
+    if (id === "job:match" && job) {
+      try {
+        setRetrieval(store.retrieveRequirements(job.id));
+        setOverlay("retrieval");
+        setPositions((current) => ({ ...current, retrieval: { top: 0, index: 0 } }));
+        setFocus("content");
+        setNotice("");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "检索失败，请重试");
+      }
+      return;
+    }
+    if (id === "evidence:back") {
+      setOverlay("retrieval");
+      return;
+    }
+    if (id.startsWith("evidence:image:") && evidence) {
+      const image = (evidence.image ? [evidence.image] : (evidence.images ?? []))[
+        Number(id.slice(15))
+      ];
+      if (!image) {
+        setNotice("图片来源不存在");
+        return;
+      }
+      void imageOpener(store, image).then(
+        () => setNotice("已请求打开托管原始图片"),
+        (error: unknown) => setNotice(error instanceof Error ? error.message : "图片打开失败"),
+      );
+      return;
+    }
+    if ((id.startsWith("evidence:fact:") || id.startsWith("evidence:requirement:")) && retrieval) {
+      try {
+        const [, type, a, b, c] = id.split(":");
+        const item = retrieval.items[Number(a)];
+        if (!item) throw new Error("要求不存在");
+        const hit = item.hits[Number(b)];
+        const location =
+          type === "requirement"
+            ? store.locateRequirementSource(retrieval.job, item.requirement.id, Number(b))
+            : hit
+              ? store.locateFactSource({ id: hit.fact.id, revision: hit.fact.revision }, Number(c))
+              : null;
+        if (!location) throw new Error("资料引用不存在");
+        setEvidence(location);
+        setNotice("");
+        setPositions((current) => ({ ...current, evidence: { top: 0, index: 0 } }));
+        setOverlay("evidence");
+        setFocus("content");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "来源读取失败");
+      }
+      return;
+    }
     if (id === "job:new") {
       if (jobEdit && jobEdit.expectedRevision !== null) {
         setNotice("请先保存或放弃已有 JD 草稿");
