@@ -13,6 +13,7 @@ import { workspaceLayout } from "../../terminal/layout.ts";
 import type { MouseEvent } from "../../terminal/mouse.ts";
 import { commands } from "../../terminal/commands.ts";
 import { applicationFixture } from "./testing.ts";
+import { renderMarkdown } from "./markdown.ts";
 vi.hoisted(() => {
   vi.stubEnv("FORCE_COLOR", "3");
   vi.stubEnv("NO_COLOR", undefined);
@@ -169,6 +170,47 @@ it("confirms every final expression through the explicit final summary without a
   await app.click("返回页面");
   expect(app.frame()).toContain("已确认");
 });
+it.each([
+  [120, 36, "dark"],
+  [80, 24, "light"],
+  [60, 18, "dark"],
+  [24, 12, "light"],
+] as const)(
+  "previews long deterministic Markdown and restores its scroll at %ix%i %s",
+  async (columns, rows, theme) => {
+    const fact = store.saveManual({
+      type: "project",
+      name: "中文工具👩‍💻",
+      contribution: Array.from({ length: 50 }, (_, i) => `本人编写第 ${i + 1} 个页面`).join("\n"),
+    });
+    let resume = store.createResume("预览样本");
+    resume = store.editResume(resume.id, resume.revision, {
+      kind: "add",
+      fact,
+      part: "contribution",
+    });
+    const expected = renderMarkdown(resume);
+    const app = await screen(columns, rows);
+    await app.command("settings");
+    await app.click(theme === "light" ? "浅色" : "深色");
+    await app.command("resume");
+    await app.click("预览样本 ·");
+    await app.click("预览正文");
+    app.capture("preview", theme);
+    await app.click("原文");
+    await app.key("\u001b[F");
+    app.capture("markdown-end", theme);
+    const last = app.frame();
+    await app.key("\u001b");
+    await app.key("\u001b[H");
+    await app.click("预览正文");
+    expect(app.frame()).toBe(last);
+    expect(renderMarkdown(store.getResume(resume.id)!)).toBe(expected);
+    await app.key("\u001b[H");
+    await app.click("正文");
+    app.capture("preview-return", theme);
+  },
+);
 it.each([
   [120, 36, "dark"],
   [80, 24, "light"],
