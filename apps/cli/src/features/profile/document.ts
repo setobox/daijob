@@ -156,6 +156,13 @@ export function validateProfileDraft(input: unknown): ProfileDraft {
     throw new Error("资料草稿包含未知字段");
   if (draft.type === "personal" && !personalNames.some((field) => field === draft.fields.field))
     throw new Error("基本信息类型无效");
+  if (
+    draft.replaces &&
+    (draft.type !== "skill" ||
+      draft.replaces.some((ref) => ref.id === draft.id) ||
+      new Set(draft.replaces.map((ref) => ref.id)).size !== draft.replaces.length)
+  )
+    throw new Error("技能草稿的原记录无效");
   return draft;
 }
 export function meaningfulDraft(draft: ProfileDraft): boolean {
@@ -218,8 +225,6 @@ export function contentFromDraft(draft: ProfileDraft): ModernProfileContent {
         : `请填写有效的${label}`,
     );
   }
-  if (draft.type === "skill" && !draft.target && !draft.fields.level)
-    throw new Error("请选择熟练度");
   return result.data;
 }
 export function profileDraftTitle(draft: ProfileDraft): string {
@@ -228,7 +233,7 @@ export function profileDraftTitle(draft: ProfileDraft): string {
   return draft.fields.employer || draft.fields.name || `未命名${profileTypeLabels[draft.type]}`;
 }
 export function displayField(field: ProfileField, value: string | undefined): string {
-  if (!value) return "点击填写";
+  if (!value) return "________";
   if (field.kind === "boolean") return value === "yes" ? "✓ 是" : "否";
   if (field.kind === "level")
     return skillLevelLabels[skillLevels.find((level) => level === value) ?? "aware"];

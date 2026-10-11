@@ -125,6 +125,74 @@ async function screen(columns = 80, rows = 24) {
   return { app, frame, key, tick, mouse, command, click, home, capture, columns, rows };
 }
 const paste = (text: string) => `\u001b[200~${text}\u001b[201~`;
+it("replaces an underline in the same row and keeps one save status pinned above fields", async () => {
+  const app = await screen();
+  await app.command("me");
+  const initial = app.frame().split("\n");
+  const y = initial.findIndex((line) => line.includes("姓名：________"));
+  const emailY = initial.findIndex((line) => line.includes("邮箱：________"));
+  expect(app.frame()).not.toContain("点击填写");
+  await app.mouse({
+    kind: "click",
+    x: stringWidth(initial[y]!.slice(0, initial[y]!.indexOf("________"))),
+    y,
+  });
+  expect(app.frame().split("\n")[y]).toContain("姓名：________");
+  await app.key("小明");
+  expect(app.frame().split("\n")[y]).toContain("姓名：小明");
+  expect(app.frame().split("\n")[emailY]).toContain("邮箱：________");
+  expect(app.frame().match(/保存中/g)).toHaveLength(1);
+  expect(app.frame().split("\n")[workspaceLayout(80, 24).content.y]).toContain("资料 · 保存中");
+  await app.tick(800);
+  expect(app.frame().match(/已保存/g)).toHaveLength(1);
+  expect(app.frame().split("\n")[workspaceLayout(80, 24).content.y]).toContain("资料 · 已保存");
+  app.capture("inline-field");
+});
+it("provides one multiline skills input with no grade, assessment or per-skill controls", async () => {
+  const originals = [
+    store.saveManual({ type: "skill", name: "Vue", selfAssessment: "熟悉" }),
+    store.saveManual({
+      type: "skill",
+      formatVersion: 2,
+      name: "TypeScript",
+      level: "advanced",
+      selfAssessment: "严格类型",
+    }),
+  ];
+  const app = await screen(120, 36);
+  await app.command("me");
+  expect(app.frame()).toContain("待分级：Vue");
+  expect(app.frame()).toContain("深入掌握：TypeScript");
+  for (const label of ["技能名称", "能力说明", "熟练度", "新增了解", "删除技能"])
+    expect(app.frame()).not.toContain(label);
+  await app.click("专业技能");
+  await app.key("\u0001");
+  await app.key(paste("Vue：熟练"));
+  await app.key("\r");
+  await app.key("TypeScript：深入掌握");
+  expect(app.frame()).toContain("Vue：熟练");
+  expect(app.frame()).toContain("TypeScript：深入掌握");
+  await app.tick(800);
+  const activeSkills = () =>
+    store.listFacts().filter((fact) => fact.status === "active" && fact.content.type === "skill");
+  expect(activeSkills()).toHaveLength(1);
+  expect(activeSkills()[0]?.content).toMatchObject({ name: "Vue：熟练\nTypeScript：深入掌握" });
+  app.capture("skills-input");
+  await app.key("\u001a");
+  expect(originals.map((fact) => store.getFact(fact.id)?.content)).toEqual(
+    originals.map((fact) => fact.content),
+  );
+  expect(activeSkills()).toHaveLength(2);
+  await app.key("\u0019");
+  expect(activeSkills()).toHaveLength(1);
+  await act(async () => cleanup());
+  store.close();
+  store = new ProfileStore(path);
+  const reopened = await screen(120, 36);
+  await reopened.command("skill");
+  expect(reopened.frame()).toContain("Vue：熟练");
+  expect(reopened.frame()).toContain("TypeScript：深入掌握");
+});
 async function field(app: Awaited<ReturnType<typeof screen>>, name: string, text: string) {
   await app.click(name);
   await app.key("\u0001");
@@ -143,12 +211,9 @@ it("fills all six sections from an empty database and edits values without a cat
     ["个人简介", "个人简介"],
   ])
     await field(app, label!, value!);
-  await app.click("+ 新增了解技能");
-  await app.key("TypeScript");
+  await app.click("专业技能");
+  await app.key(paste("TypeScript：独立编写严格类型代码\nVue：熟练"));
   await app.key("\u001b");
-  await field(app, "能力说明", "独立编写严格类型代码");
-  await app.click("熟练度：了解");
-  expect(app.frame()).toContain("基础使用");
   await app.click("+ 新增工作经历");
   await app.key("公司");
   await app.key("\u001b");
@@ -158,7 +223,7 @@ it("fills all six sections from an empty database and edits values without a cat
   await field(app, "开始年月", "2023.12");
   await field(app, "结束年月", "2026.04");
   await app.click("实习经历");
-  await app.click("1. 点击填写");
+  await app.click("1. ________");
   await app.key(paste("开发模块\n优化体验"));
   await app.key("\r");
   await app.key("第二条");
@@ -253,6 +318,7 @@ it("preserves edit input on failure, offers retry on exit and then commits befor
     );
     await app.tick(800);
     expect(app.frame()).toContain("保存失败");
+    expect(app.frame().split("\n")[workspaceLayout(80, 24).content.y]).toContain("保存失败 · 重试");
     expect(app.frame()).toContain("保留姓名");
     await app.key("\u0003");
     expect(app.frame()).toContain("仍然退出");
@@ -368,7 +434,7 @@ it("numbers multiline items, appends one empty row and supports deletion, undo a
   await app.command("project");
   await app.key("项目");
   await app.key("\u001b");
-  await app.click("1. 点击填写");
+  await app.click("1. ________");
   await app.key("第一条");
   await app.key("\n");
   await app.key("当前条目第二行");
@@ -431,6 +497,17 @@ it.each(
     await app.tick(800);
     expect(app.frame()).toContain("已保存");
     app.capture("saved", theme);
+    await app.key("\u001b");
+    await app.command("skill");
+    await app.key(paste("Vue：熟练\nTypeScript：深入掌握"));
+    expect(app.frame()).not.toContain("技能名称");
+    expect(app.frame()).not.toContain("能力说明");
+    expect(app.frame().match(/保存中/g)).toHaveLength(1);
+    app.capture("skills", theme);
+    await app.tick(800);
+    expect(app.frame().split("\n")[workspaceLayout(columns, rows).content.y]).toContain(
+      "资料 · 已保存",
+    );
     await app.key("\u001b");
     await app.command("employment");
     await app.key("很长的公司名称用于验证窄屏换行");

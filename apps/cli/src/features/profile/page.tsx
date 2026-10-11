@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { useImperativeHandle, useState, useSyncExternalStore, type Ref } from "react";
 import { Box, Text } from "ink";
+import stringWidth from "string-width";
 import { ProfileEditing, type ProfileRecord } from "./editing.ts";
 import {
   displayField,
@@ -12,7 +13,7 @@ import {
   profileTypeLabels,
   type ProfileField,
 } from "./document.ts";
-import { skillLevels, skillLevelLabels, type ProfileType } from "./modern.ts";
+import type { ProfileType } from "./modern.ts";
 import {
   editor,
   editorView,
@@ -58,13 +59,20 @@ export type ProfilePageHandle = {
   back: () => boolean;
   blur: () => boolean;
 };
-type Editing = { id: string; field: ProfileField; itemId?: string; value: Editor };
+type Editing = {
+  id: string;
+  field: ProfileField;
+  itemId?: string;
+  skills?: boolean;
+  value: Editor;
+};
 type Row = {
   key: string;
   text: string;
   action?: () => void;
   edit?: Editing;
   editorRow?: number;
+  prefix?: string;
   suffix?: { x: number; action: () => void };
 };
 
@@ -116,6 +124,13 @@ export function ProfilePage({
     blur();
     if (view.secondary) {
       view.secondary = false;
+      if (editing.get(view.detailId ?? "")?.draft.type === "skill") {
+        delete view.detailId;
+        view.selected = "skills";
+        view.top = view.home?.top ?? 0;
+        delete view.home;
+        onSelected(null);
+      }
       redraw();
       return true;
     }
@@ -164,15 +179,6 @@ export function ProfilePage({
       redraw();
       return;
     }
-    if (field.kind === "level") {
-      const next =
-        (skillLevels.findIndex((level) => level === draft.fields.level) + 1) % skillLevels.length;
-      editing.editFields(id, { level: skillLevels[next]! });
-      editing.flush();
-      view.reveal = true;
-      redraw();
-      return;
-    }
     setInput({
       id,
       field,
@@ -184,15 +190,32 @@ export function ProfilePage({
       ),
     });
   }
+  function selectSkills() {
+    blur();
+    const id = editing.skillSection();
+    view.selected = "skills";
+    view.reveal = true;
+    onSelected(id);
+    setInput({
+      id,
+      field: profileFields.skill[0]!,
+      skills: true,
+      value: editor(editing.skillsText()),
+    });
+  }
   function open(type: ProfileType, id?: string, field?: string) {
     blur();
     view.archives = false;
     view.sources = false;
+    if (type === "skill") {
+      delete view.detailId;
+      view.secondary = false;
+      selectSkills();
+      redraw();
+      return;
+    }
     const target =
-      id ??
-      (type === "personal"
-        ? editing.personal(field ?? "name")
-        : editing.add(type, type === "skill" ? { level: "aware" } : {}));
+      id ?? (type === "personal" ? editing.personal(field ?? "name") : editing.add(type));
     if (!["personal", "skill", "certificate"].includes(type)) enter(target);
     else {
       delete view.detailId;
@@ -208,7 +231,8 @@ export function ProfilePage({
       return;
     }
     const draft = editing.get(input.id)!.draft;
-    if (input.itemId) {
+    if (input.skills) editing.editSkills(input.id, next.text);
+    else if (input.itemId) {
       const items = draft.items[input.field.key] ?? [];
       const old = items.find((item) => item.id === input.itemId);
       const updated = { ...(old ?? { id: input.itemId }), text: next.text };
@@ -229,47 +253,29 @@ export function ProfilePage({
       rows.push({ key, text: line || " ", ...(action ? { action } : {}) }),
     );
   };
-  function addEditHeader(key: string, label: string, entry: ProfileRecord, action: () => void) {
-    const status =
-      entry.status === "error"
-        ? "保存失败"
-        : entry.status === "saving"
-          ? "保存中"
-          : entry.status === "draft"
-            ? entry.message
-              ? "草稿保存"
-              : "点击填写"
-            : entry.message === "已清空"
-              ? "已清空"
-              : "已保存";
-    if (rect.width < 38) {
-      addText(key, label, action);
-      addText(key, status, action);
-    } else addText(key, `${label} · ${status}`, action);
+  const height = Math.max(1, rect.height - 1);
+  const blankValue = (prefix: string) =>
+    "_".repeat(Math.min(8, Math.max(1, rect.width - 2 - stringWidth(prefix))));
+  function addInput(key: string, prefix: string, current: Editing, action: () => void) {
+    const padded = `› ${prefix}`;
+    const columns = Math.max(1, rect.width - stringWidth(padded));
+    const count = Math.max(
+      1,
+      Math.min(height, layoutText(current.value.text, columns).lines.length),
+    );
+    for (let row = 0; row < count; row++)
+      rows.push({ key, text: "", prefix: padded, action, edit: current, editorRow: row });
   }
   function addField(entry: ProfileRecord, field: ProfileField, label = field.label) {
     const id = entry.draft.id;
     const key = `field/${id}/${field.key}`;
     const current =
       input?.id === id && input.field.key === field.key && !input.itemId ? input : undefined;
-    if (current) {
-      addEditHeader(key, label, entry, () => select(id, field));
-      const count = Math.max(
-        1,
-        Math.min(rect.height - 2, layoutText(current.value.text, rect.width - 3).lines.length),
-      );
-      for (let row = 0; row < count; row++)
-        rows.push({
-          key,
-          text: "",
-          action: () => select(id, field),
-          edit: current,
-          editorRow: row,
-        });
-    } else
+    if (current) addInput(key, `${label}：`, current, () => select(id, field));
+    else
       addText(
         key,
-        `${label}：${field.kind === "level" && !entry.draft.fields.level ? "待分级" : displayField(field, entry.draft.fields[field.key])}`,
+        `${label}：${!entry.draft.fields[field.key] ? blankValue(`${label}：`) : displayField(field, entry.draft.fields[field.key])}`,
         () => select(id, field),
       );
   }
@@ -292,25 +298,15 @@ export function ProfilePage({
           : item.attribution === "personal"
             ? "（本人贡献）"
             : "";
-      if (current) {
-        addEditHeader(key, `${index + 1}. ${attribution}`, entry, () =>
+      if (current)
+        addInput(key, `${index + 1}. ${attribution}`, current, () =>
           select(entry.draft.id, field, item.id),
         );
-        const count = Math.max(
-          1,
-          Math.min(rect.height - 2, layoutText(current.value.text, rect.width - 3).lines.length),
-        );
-        for (let row = 0; row < count; row++)
-          rows.push({
-            key,
-            text: "",
-            edit: current,
-            editorRow: row,
-            action: () => select(entry.draft.id, field, item.id),
-          });
-      } else
-        addText(key, `${index + 1}. ${attribution}${item.text || "点击填写"}`, () =>
-          select(entry.draft.id, field, item.id),
+      else
+        addText(
+          key,
+          `${index + 1}. ${attribution}${item.text || blankValue(`${index + 1}. ${attribution}`)}`,
+          () => select(entry.draft.id, field, item.id),
         );
       if (item.text.trim())
         addText(`delete-item/${item.id}`, `删除第 ${index + 1} 条`, () => {
@@ -327,17 +323,6 @@ export function ProfilePage({
     });
   }
   function addStatus(entry: ProfileRecord) {
-    if (entry.status === "draft" || entry.status === "error")
-      addText(
-        `status/${entry.draft.id}`,
-        entry.message || "草稿 · 名称待填写",
-        entry.status === "error"
-          ? () => {
-              editing.flush();
-              redraw();
-            }
-          : undefined,
-      );
     if (
       entry.status === "error" &&
       store.getFact(entry.draft.id)?.revision !== entry.fact?.revision
@@ -441,8 +426,10 @@ export function ProfilePage({
         (entry) => entry.draft.type === "personal" && entry.draft.fields.field === name,
       );
       if (!matches.length)
-        addText(`personal/${name}`, `${personalNamesLabels[name]}：点击填写`, () =>
-          open("personal", undefined, name),
+        addText(
+          `personal/${name}`,
+          `${personalNamesLabels[name]}：${blankValue(`${personalNamesLabels[name]}：`)}`,
+          () => open("personal", undefined, name),
         );
       else {
         if (matches.length > 1)
@@ -462,29 +449,10 @@ export function ProfilePage({
         }
       }
     }
-    addText("heading/skill", "专业技能");
-    for (const level of [...skillLevels, "" as const]) {
-      const matches = entries.filter(
-        (entry) => entry.draft.type === "skill" && (entry.draft.fields.level ?? "") === level,
-      );
-      if (!level && !matches.length) continue;
-      addText(`level/${level}`, level ? skillLevelLabels[level] : "待分级");
-      for (const entry of matches) {
-        for (const field of profileFields.skill) addField(entry, field);
-        addStatus(entry);
-        addText(`remove/${entry.draft.id}`, "删除技能（可撤销）", () => {
-          blur();
-          editing.remove(entry.draft.id);
-          redraw();
-        });
-      }
-      if (level)
-        addText(`add/skill/${level}`, `+ 新增${skillLevelLabels[level]}技能`, () => {
-          const id = editing.add("skill", { level });
-          select(id, profileFields.skill[0]!);
-          redraw();
-        });
-    }
+    addText("heading/skill", "专业技能", selectSkills);
+    if (input?.skills) addInput("skills", "", input, selectSkills);
+    else addText("skills", editing.skillsText() || "________", selectSkills);
+    for (const entry of editing.skills()) addStatus(entry);
     for (const type of ["employment", "project", "education"] as const) {
       addText(`heading/${type}`, profileTypeLabels[type]);
       const sorted = entries
@@ -565,13 +533,32 @@ export function ProfilePage({
         redraw();
       });
   }
-  if (editing.lastError)
-    addText("error", editing.lastError, () => {
+  const statusEntry =
+    entries.find((entry) => entry.status === "error") ??
+    entries.find((entry) => entry.status === "saving") ??
+    entries.find((entry) => entry.status === "draft" && entry.message) ??
+    (input ? editing.get(input.id) : undefined);
+  const failed = Boolean(editing.lastError || statusEntry?.status === "error");
+  const status = failed
+    ? "保存失败 · 重试"
+    : statusEntry?.status === "saving"
+      ? "保存中"
+      : statusEntry?.status === "draft" && statusEntry.message
+        ? "草稿已保存"
+        : statusEntry?.message === "已清空"
+          ? "已清空"
+          : entries.some((entry) => entry.fact)
+            ? "已保存"
+            : "";
+  const statusMessage =
+    editing.lastError ||
+    (statusEntry?.status === "error" || statusEntry?.status === "draft" ? statusEntry.message : "");
+  if (statusMessage)
+    addText("error", statusMessage, () => {
       editing.flush();
       redraw();
     });
   const selectedIndex = rows.findIndex((row) => row.key === view.selected);
-  const height = Math.max(1, rect.height);
   if (view.reveal && selectedIndex >= 0) {
     view.top =
       selectedIndex < view.top
@@ -583,11 +570,14 @@ export function ProfilePage({
   }
   if (input) {
     const first = rows.findIndex((row) => row.edit && row.key === view.selected);
-    const label = Math.max(
-      0,
-      rows.findIndex((row) => row.key === view.selected),
-    );
-    if (first >= 0) view.top = label < view.top || first >= view.top + height ? label : view.top;
+    const count = rows.filter((row) => row.edit && row.key === view.selected).length;
+    if (first >= 0)
+      view.top =
+        first < view.top
+          ? first
+          : first + count > view.top + height
+            ? first + count - height
+            : view.top;
   }
   view.top = clamp(view.top, rows.length - height);
   function navigate(direction: number) {
@@ -623,17 +613,21 @@ export function ProfilePage({
       return;
     }
     if (event.kind !== "click" && event.kind !== "drag") return;
-    const row = rows[view.top + event.y - rect.y];
+    if (event.y === rect.y) {
+      if (failed && event.kind === "click") editing.flush();
+      return;
+    }
+    const row = rows[view.top + event.y - rect.y - 1];
     if (!row) return;
     if (row.edit && input) {
       const cursor = cursorAt(
         input.value,
-        rect.width - 3,
-        event.x - rect.x - 2,
+        Math.max(1, rect.width - stringWidth(row.prefix ?? "› ")),
+        event.x - rect.x - stringWidth(row.prefix ?? "› "),
         (row.editorRow ?? 0) +
           editorView(
             input.value,
-            rect.width - 3,
+            Math.max(1, rect.width - stringWidth(row.prefix ?? "› ")),
             rows.filter((entry) => entry.edit && entry.key === row.key).length,
           ).top,
       );
@@ -659,7 +653,8 @@ export function ProfilePage({
         setInput(null);
         const id = text.toLowerCase() === "y" || key.shift ? editing.redo() : editing.undo();
         if (id) {
-          view.selected = `summary/${id}`;
+          view.selected = editing.get(id)?.draft.type === "skill" ? "skills" : `summary/${id}`;
+          view.reveal = true;
           onSelected(id);
         }
         redraw();
@@ -687,7 +682,8 @@ export function ProfilePage({
       }
       if (input) {
         if (key.return && !key.shift && !(key.ctrl && text === "j")) {
-          if (input.itemId) {
+          if (input.skills) update(insertText(input.value, "\n"));
+          else if (input.itemId) {
             const entry = editing.get(input.id)!;
             const items = entry.draft.items[input.field.key] ?? [];
             const index = items.findIndex((item) => item.id === input.itemId);
@@ -725,21 +721,28 @@ export function ProfilePage({
   );
   return (
     <Box width={rect.width} height={rect.height} flexDirection="column" overflow="hidden">
+      <Text wrap="truncate" bold {...(colors.muted ? { color: colors.muted } : {})}>
+        {fit(`资料${status ? ` · ${status}` : ""}`, rect.width)}
+      </Text>
       {Array.from({ length: height }, (_, offset) => {
         const row = rows[view.top + offset];
         if (row?.edit) {
           if (row.editorRow !== 0) return null;
           const count = rows.filter((entry) => entry.edit && entry.key === row.key).length;
           return (
-            <Box key={`editor/${row.key}`} paddingLeft={2} width={rect.width}>
+            <Box key={`editor/${row.key}`} width={rect.width}>
+              <Text {...(colors.muted ? { color: colors.muted } : {})}>{row.prefix}</Text>
               <EditorView
                 value={row.edit.value}
-                columns={rect.width - 3}
+                columns={Math.max(1, rect.width - stringWidth(row.prefix ?? "› "))}
                 rows={Math.min(count, height - offset)}
-                left={rect.x + 2}
-                top={rect.y + offset}
+                left={rect.x + stringWidth(row.prefix ?? "› ")}
+                top={rect.y + 1 + offset}
                 active={active}
-                placeholder="点击填写"
+                placeholder={"_".repeat(
+                  Math.min(8, Math.max(1, rect.width - stringWidth(row.prefix ?? "› "))),
+                )}
+                label={row.edit.skills ? "专业技能" : row.edit.field.label}
               />
             </Box>
           );
@@ -747,7 +750,7 @@ export function ProfilePage({
         const hover = Boolean(
           row?.action &&
           pointer &&
-          contains({ ...rect, y: rect.y + offset, height: 1 }, pointer.x, pointer.y),
+          contains({ ...rect, y: rect.y + 1 + offset, height: 1 }, pointer.x, pointer.y),
         );
         const selected = active && row?.key === view.selected;
         return (

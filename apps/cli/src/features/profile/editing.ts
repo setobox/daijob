@@ -1,5 +1,5 @@
 import type { ConfirmedFact } from "./contracts.ts";
-import type { ProfileStore } from "./store.ts";
+import type { ProfileStore, ProfileStateChange } from "./store.ts";
 import type { ProfileDraft, ProfileItem, ProfileType } from "./modern.ts";
 import {
   cleanDraft,
@@ -8,6 +8,7 @@ import {
   emptyProfileDraft,
   meaningfulDraft,
 } from "./document.ts";
+import { skillLevelLabels, skillLevels } from "./modern.ts";
 
 export type ProfileRecord = {
   draft: ProfileDraft;
@@ -18,7 +19,7 @@ export type ProfileRecord = {
   message: string;
 };
 type Snapshot = { draft: ProfileDraft; fact?: ConfirmedFact; deleted: boolean };
-type HistoryEntry = { id: string; before?: Snapshot; after?: Snapshot };
+type HistoryEntry = { id: string; before?: Snapshot; after?: Snapshot; related?: HistoryEntry[] };
 const snapshot = (record: ProfileRecord): Snapshot =>
   structuredClone({
     draft: record.draft,
@@ -53,6 +54,11 @@ export class ProfileEditing {
       });
       this.draftRevisions.set(draft.id, draft.revision);
     }
+    for (const record of this.records.values())
+      for (const ref of record.draft.replaces ?? []) {
+        const replaced = this.records.get(ref.id);
+        if (replaced) replaced.deleted = true;
+      }
   }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -123,6 +129,58 @@ export class ProfileEditing {
     );
     return record?.draft.id ?? this.add("personal", { field });
   }
+  skills(): ProfileRecord[] {
+    return this.list().filter((record) => record.draft.type === "skill");
+  }
+  skillsText(): string {
+    return this.skills()
+      .map(({ draft }) => {
+        const level = skillLevels.find((level) => level === draft.fields.level);
+        const label = level ? skillLevelLabels[level] : draft.fields.selfAssessment ? "待分级" : "";
+        return [
+          label ? `${label}：${draft.fields.name ?? ""}` : (draft.fields.name ?? ""),
+          draft.fields.selfAssessment,
+        ]
+          .filter(Boolean)
+          .join("\n");
+      })
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  skillSection(): string {
+    return this.skills()[0]?.draft.id ?? this.add("skill");
+  }
+  editSkills(id: string, text: string): void {
+    if (text === this.skillsText()) return;
+    const others = this.skills().filter((record) => record.draft.id !== id);
+    const record = this.start(id, "skills");
+    const linked = [
+      ...others,
+      ...(record.draft.replaces ?? []).flatMap((ref) => {
+        const previous = this.records.get(ref.id);
+        return previous ? [previous] : [];
+      }),
+    ];
+    if (linked.length) {
+      const related = (this.pending!.entry.related ??= []);
+      for (const other of linked)
+        if (!related.some((entry) => entry.id === other.draft.id))
+          related.push({ id: other.draft.id, before: snapshot(other) });
+    }
+    if (others.length) {
+      record.draft.replaces = [
+        ...(record.draft.replaces ?? []),
+        ...others.map((other) => ({
+          id: other.draft.id,
+          revision: this.factRevisions.get(other.draft.id) ?? null,
+          draftRevision: this.draftRevisions.get(other.draft.id) ?? null,
+        })),
+      ];
+      for (const other of others) other.deleted = true;
+    }
+    record.draft = { ...record.draft, fields: { name: text } };
+    this.changed(record);
+  }
   private start(id: string, key: string): ProfileRecord {
     const record = this.records.get(id);
     if (!record) throw new Error("资料对象不存在");
@@ -177,6 +235,10 @@ export class ProfileEditing {
         this.pending.entry.before?.deleted !== after.deleted
       )
         this.undoEntries.push({ ...this.pending.entry, after });
+      for (const related of this.pending.entry.related ?? []) {
+        const record = this.records.get(related.id);
+        if (record) related.after = snapshot(record);
+      }
     }
     this.pending = undefined;
   }
@@ -190,7 +252,7 @@ export class ProfileEditing {
   private persist(record: ProfileRecord): boolean {
     const id = record.draft.id;
     try {
-      if (!meaningfulDraft(record.draft) && !record.fact) {
+      if (!meaningfulDraft(record.draft) && !record.fact && !record.draft.replaces?.length) {
         this.clearDraft(id);
         record.dirty = false;
         record.status = "draft";
@@ -203,6 +265,70 @@ export class ProfileEditing {
       );
       this.draftRevisions.set(id, draft.revision);
       record.draft = { ...record.draft, revision: draft.revision };
+      if (record.draft.type === "skill") {
+        const refs = record.draft.replaces ?? [];
+        const blank = !meaningfulDraft(record.draft);
+        let content;
+        if (!blank) {
+          try {
+            content = contentFromDraft(record.draft);
+          } catch (cause) {
+            record.status = "draft";
+            record.message = `草稿已保存 · ${cause instanceof Error ? cause.message : "请补全资料"}`;
+            record.dirty = false;
+            return true;
+          }
+        }
+        const changes: ProfileStateChange[] = [
+          {
+            id,
+            expectedRevision: this.factRevisions.get(id) ?? null,
+            expectedDraft: draft.revision,
+            ...(blank
+              ? record.fact
+                ? {
+                    fact: {
+                      content: record.fact.content,
+                      sources: record.fact.sources,
+                      status: "archived",
+                    },
+                  }
+                : {}
+              : content
+                ? { fact: { content, status: "active" } }
+                : {}),
+          },
+          ...refs.map((ref): ProfileStateChange => {
+            const old =
+              ref.revision === null ? undefined : this.store.getFact(ref.id, ref.revision);
+            return {
+              id: ref.id,
+              expectedRevision: ref.revision,
+              expectedDraft: ref.draftRevision,
+              ...(old
+                ? { fact: { content: old.content, sources: old.sources, status: "archived" } }
+                : {}),
+            };
+          }),
+        ];
+        const results = this.store.restoreProfileStates(changes);
+        for (const [index, change] of changes.entries()) {
+          const saved = results[index]!;
+          if (saved.fact) this.factRevisions.set(change.id, saved.fact.revision);
+          this.draftRevisions.delete(change.id);
+          const target = this.records.get(change.id);
+          if (target) {
+            if (saved.fact) target.fact = saved.fact;
+            target.deleted = index !== 0 || blank;
+            target.dirty = false;
+            target.status = "saved";
+            target.message = blank ? "已清空" : "已保存";
+          }
+        }
+        delete record.draft.replaces;
+        if (record.fact) record.draft.target = { id, revision: record.fact.revision };
+        return true;
+      }
       if (record.draft.type === "personal" && !record.draft.fields.value?.trim() && record.fact) {
         const saved = this.store.applyProfileChange({
           id,
@@ -336,6 +462,10 @@ export class ProfileEditing {
     if (!record || !latest) return false;
     this.finishGroup();
     const before = snapshot(record);
+    const related = (record.draft.replaces ?? []).flatMap((ref): HistoryEntry[] => {
+      const member = this.records.get(ref.id);
+      return member ? [{ id: ref.id, before: snapshot(member) }] : [];
+    });
     try {
       this.store.restoreProfileState({
         id,
@@ -353,7 +483,12 @@ export class ProfileEditing {
         message: "已读取最新修订",
       };
       this.records.set(id, updated);
-      this.undoEntries.push({ id, before, after: snapshot(updated) });
+      for (const entry of related) {
+        const member = this.records.get(entry.id)!;
+        member.deleted = member.fact?.status === "archived";
+        entry.after = snapshot(member);
+      }
+      this.undoEntries.push({ id, before, after: snapshot(updated), related });
       this.redoEntries.length = 0;
       this.lastError = "";
       this.notify();
@@ -364,56 +499,90 @@ export class ProfileEditing {
       return false;
     }
   }
-  private restore(id: string, state: Snapshot | undefined): boolean {
-    const current = this.records.get(id);
+  private restore(
+    id: string,
+    state: Snapshot | undefined,
+    related: { id: string; state: Snapshot | undefined }[] = [],
+  ): boolean {
     try {
-      const actual = this.store.getFact(id);
-      const expected = this.factRevisions.get(id) ?? null;
-      if ((actual?.revision ?? null) !== expected)
-        throw new Error("资料已变更，本次撤销／重做未覆盖新修订");
-      const restored = state ? structuredClone(state) : undefined;
-      const asFact =
-        restored?.fact &&
-        JSON.stringify(cleanDraft(restored.draft).fields) ===
-          JSON.stringify(draftFromFact(restored.fact).fields) &&
-        JSON.stringify(cleanDraft(restored.draft).items) ===
-          JSON.stringify(draftFromFact(restored.fact).items);
-      const draft =
-        restored && !restored.deleted && !asFact && meaningfulDraft(restored.draft)
-          ? cleanDraft(restored.draft)
-          : undefined;
-      const desired = state?.fact
-        ? {
-            content: state.fact.content,
-            sources: state.fact.sources,
-            status: state.deleted ? ("archived" as const) : state.fact.status,
-          }
-        : actual?.status === "active"
-          ? { content: actual.content, sources: actual.sources, status: "archived" as const }
-          : undefined;
-      const result = this.store.restoreProfileState({
-        id,
-        expectedRevision: expected,
-        expectedDraft: this.draftRevisions.get(id) ?? null,
-        ...(desired ? { fact: desired } : {}),
-        ...(draft ? { draft } : {}),
-      });
-      if (result.fact) this.factRevisions.set(id, result.fact.revision);
-      if (result.draft) this.draftRevisions.set(id, result.draft.revision);
-      else this.draftRevisions.delete(id);
-      if (!restored || restored.deleted) {
-        if (current) this.records.set(id, { ...current, deleted: true, dirty: false });
-      } else {
-        const record: ProfileRecord = {
-          ...restored,
-          draft: result.draft ?? restored.draft,
-          ...(result.fact ? { fact: result.fact } : {}),
-          dirty: false,
-          status: result.draft ? "draft" : "saved",
-          message: result.draft ? "草稿已恢复" : "已恢复",
+      const preparations = [...related, { id, state }].map(({ id, state }) => {
+        const current = this.records.get(id);
+        const actual = this.store.getFact(id);
+        const expected = this.factRevisions.get(id) ?? null;
+        if ((actual?.revision ?? null) !== expected)
+          throw new Error("资料已变更，本次撤销／重做未覆盖新修订");
+        const restored = state ? structuredClone(state) : undefined;
+        const asFact =
+          restored?.fact &&
+          JSON.stringify(cleanDraft(restored.draft).fields) ===
+            JSON.stringify(draftFromFact(restored.fact).fields) &&
+          JSON.stringify(cleanDraft(restored.draft).items) ===
+            JSON.stringify(draftFromFact(restored.fact).items);
+        const draft =
+          restored && !restored.deleted && !asFact && meaningfulDraft(restored.draft)
+            ? cleanDraft(restored.draft)
+            : undefined;
+        const desired = state?.fact
+          ? {
+              content: state.fact.content,
+              sources: state.fact.sources,
+              status: state.fact.status,
+            }
+          : actual?.status === "active"
+            ? { content: actual.content, sources: actual.sources, status: "archived" as const }
+            : undefined;
+        const change: ProfileStateChange = {
+          id,
+          expectedRevision: expected,
+          expectedDraft: this.draftRevisions.get(id) ?? null,
+          ...(desired ? { fact: desired } : {}),
+          ...(draft ? { draft } : {}),
         };
-        if (result.fact) record.draft.target = { id, revision: result.fact.revision };
-        this.records.set(id, record);
+        return { id, current, restored, change };
+      });
+      for (const { change } of preparations)
+        if (change.draft?.replaces)
+          change.draft.replaces = change.draft.replaces.map((ref) => {
+            const related = preparations.find((entry) => entry.id === ref.id)?.change;
+            const revision = related?.expectedRevision ?? this.factRevisions.get(ref.id) ?? null;
+            return {
+              id: ref.id,
+              revision: related?.fact ? (revision ?? 0) + 1 : revision,
+              draftRevision: related
+                ? related.draft
+                  ? (related.expectedDraft ?? 0) + 1
+                  : null
+                : (this.draftRevisions.get(ref.id) ?? null),
+            };
+          });
+      const results = this.store.restoreProfileStates(preparations.map((entry) => entry.change));
+      for (const [index, { id, current, restored }] of preparations.entries()) {
+        const result = results[index]!;
+        if (result.fact) this.factRevisions.set(id, result.fact.revision);
+        if (result.draft) this.draftRevisions.set(id, result.draft.revision);
+        else this.draftRevisions.delete(id);
+        if (!restored || restored.deleted) {
+          if (current)
+            this.records.set(id, {
+              ...current,
+              ...restored,
+              ...(result.fact ? { fact: result.fact } : {}),
+              ...(result.draft ? { draft: result.draft } : {}),
+              deleted: true,
+              dirty: false,
+            });
+        } else {
+          const record: ProfileRecord = {
+            ...restored,
+            draft: result.draft ?? restored.draft,
+            ...(result.fact ? { fact: result.fact } : {}),
+            dirty: false,
+            status: result.draft ? "draft" : "saved",
+            message: result.draft ? "草稿已恢复" : "已恢复",
+          };
+          if (result.fact) record.draft.target = { id, revision: result.fact.revision };
+          this.records.set(id, record);
+        }
       }
       this.lastError = "";
       this.notify();
@@ -431,7 +600,15 @@ export class ProfileEditing {
     }
     this.finishGroup();
     const entry = this.undoEntries.at(-1);
-    if (!entry || !this.restore(entry.id, entry.before)) return undefined;
+    if (
+      !entry ||
+      !this.restore(
+        entry.id,
+        entry.before,
+        entry.related?.map((item) => ({ id: item.id, state: item.before })),
+      )
+    )
+      return undefined;
     this.undoEntries.pop();
     this.redoEntries.push(entry);
     return entry.id;
@@ -439,7 +616,15 @@ export class ProfileEditing {
   redo(): string | undefined {
     if (this.pending) this.flush();
     const entry = this.redoEntries.at(-1);
-    if (!entry || !this.restore(entry.id, entry.after)) return undefined;
+    if (
+      !entry ||
+      !this.restore(
+        entry.id,
+        entry.after,
+        entry.related?.map((item) => ({ id: item.id, state: item.after })),
+      )
+    )
+      return undefined;
     this.redoEntries.pop();
     this.undoEntries.push(entry);
     return entry.id;

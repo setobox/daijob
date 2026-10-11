@@ -37,6 +37,13 @@ import { validateProfileDraft } from "./document.ts";
 const applicationId = 0x444a4f42;
 const schemaVersion = 8;
 type Table = "source_revisions" | "fact_revisions";
+export type ProfileStateChange = {
+  id: string;
+  expectedRevision: number | null;
+  expectedDraft: number | null;
+  fact?: Pick<ConfirmedFact, "content" | "status"> & { sources?: ConfirmedFact["sources"] };
+  draft?: ProfileDraft;
+};
 const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.string() });
 
 export function dataDirectory(explicit?: string): string {
@@ -660,6 +667,18 @@ export class ProfileStore {
         this.getFact(draft.target.id, draft.target.revision)?.content.type !== draft.type)
     )
       throw new Error("资料草稿的原修订无效");
+    for (const ref of draft.replaces ?? []) {
+      const row =
+        ref.revision === null
+          ? this.db.prepare("SELECT * FROM profile_drafts WHERE id = ?").get(ref.id)
+          : undefined;
+      if (
+        ref.revision !== null
+          ? this.getFact(ref.id, ref.revision)?.content.type !== "skill"
+          : row && this.decode(row, ProfileDraftSchema).type !== "skill"
+      )
+        throw new Error("技能草稿的原修订无效");
+    }
   }
   listProfileDrafts(): ProfileDraft[] {
     return this.db
@@ -751,43 +770,52 @@ export class ProfileStore {
     }
     return saved;
   }
-  restoreProfileState(input: {
-    id: string;
-    expectedRevision: number | null;
-    expectedDraft: number | null;
-    fact?: Pick<ConfirmedFact, "content" | "sources" | "status">;
-    draft?: ProfileDraft;
-  }): { fact?: ConfirmedFact; draft?: ProfileDraft } {
+  restoreProfileState(input: ProfileStateChange): { fact?: ConfirmedFact; draft?: ProfileDraft } {
+    return this.restoreProfileStates([input])[0]!;
+  }
+  restoreProfileStates(
+    inputs: ProfileStateChange[],
+  ): { fact?: ConfirmedFact; draft?: ProfileDraft }[] {
     return this.transaction(() => {
-      const current = this.getFact(input.id);
-      const row = this.db.prepare("SELECT revision FROM profile_drafts WHERE id = ?").get(input.id);
-      if (
-        (current?.revision ?? null) !== input.expectedRevision ||
-        (row?.revision ?? null) !== input.expectedDraft
-      )
-        throw new Error("资料已变更，本次未覆盖；本地编辑仍保留");
-      const fact = input.fact
-        ? this.writeProfileChange({
-            id: input.id,
-            expectedRevision: input.expectedRevision,
-            ...input.fact,
-          })
-        : current;
-      let draft: ProfileDraft | undefined;
-      if (input.draft) {
-        draft = validateProfileDraft({
-          ...input.draft,
-          revision: (input.expectedDraft ?? 0) + 1,
-          ...(fact ? { target: { id: fact.id, revision: fact.revision } } : {}),
-        });
-        this.validateDraftTarget(draft);
-        this.db
-          .prepare(
-            "INSERT INTO profile_drafts VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, payload = excluded.payload",
-          )
-          .run(draft.id, draft.revision, JSON.stringify(draft));
-      } else this.db.prepare("DELETE FROM profile_drafts WHERE id = ?").run(input.id);
-      return { ...(fact ? { fact } : {}), ...(draft ? { draft } : {}) };
+      if (new Set(inputs.map((input) => input.id)).size !== inputs.length)
+        throw new Error("资料操作包含重复记录");
+      // Validate every member before writing; a skill text edit replaces several old records.
+      for (const input of inputs) {
+        const current = this.getFact(input.id);
+        const row = this.db
+          .prepare("SELECT revision FROM profile_drafts WHERE id = ?")
+          .get(input.id);
+        if (
+          (current?.revision ?? null) !== input.expectedRevision ||
+          (row?.revision ?? null) !== input.expectedDraft
+        )
+          throw new Error("资料已变更，本次未覆盖；本地编辑仍保留");
+      }
+      return inputs.map((input) => {
+        const current = this.getFact(input.id);
+        const fact = input.fact
+          ? this.writeProfileChange({
+              id: input.id,
+              expectedRevision: input.expectedRevision,
+              ...input.fact,
+            })
+          : current;
+        let draft: ProfileDraft | undefined;
+        if (input.draft) {
+          draft = validateProfileDraft({
+            ...input.draft,
+            revision: (input.expectedDraft ?? 0) + 1,
+            ...(fact ? { target: { id: fact.id, revision: fact.revision } } : {}),
+          });
+          this.validateDraftTarget(draft);
+          this.db
+            .prepare(
+              "INSERT INTO profile_drafts VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, payload = excluded.payload",
+            )
+            .run(draft.id, draft.revision, JSON.stringify(draft));
+        } else this.db.prepare("DELETE FROM profile_drafts WHERE id = ?").run(input.id);
+        return { ...(fact ? { fact } : {}), ...(draft ? { draft } : {}) };
+      });
     });
   }
 

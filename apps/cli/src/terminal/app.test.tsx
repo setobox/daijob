@@ -863,7 +863,7 @@ describe("page shell", () => {
     expect(app.lastFrame()).toContain("通用对话");
     await app.key("中文👩‍💻草稿");
     await app.mouse({ kind: "click", x: 9, y: workspaceLayout(100, 24).navigation.y });
-    expect(app.lastFrame()).toContain("姓名：点击填写");
+    expect(app.lastFrame()).toContain("姓名：________");
     expect(app.lastFrame()).toContain("中文👩‍💻草稿");
     await app.mouse({ kind: "click", x: 15, y: workspaceLayout(100, 24).navigation.y });
     expect(app.lastFrame()).toContain("待 P2 实现");
@@ -1510,7 +1510,7 @@ describe("Windows Terminal acceptance feedback", () => {
     await app.resize(columns, rows);
     await app.key("导航草稿");
     for (const text of [
-      "姓名：点击填写",
+      "姓名：________",
       "岗位功能待 P2",
       "简历功能待 P2",
       "显示设置",

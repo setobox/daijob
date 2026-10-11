@@ -194,12 +194,9 @@ it("joins offline entry, HTTP chat, text import, discussion, rollback, restart a
   let app = await screen();
   await app.command("skill");
   await app.key("Vue");
-  await app.key("\u001b");
-  await app.click("能力说明");
-  await app.key("了解");
   await app.key("\u0013");
   const original = store.listFacts()[0]!;
-  expect(original.content).toMatchObject({ name: "Vue", selfAssessment: "了解" });
+  expect(original.content).toMatchObject({ name: "Vue" });
   expect(requests).toHaveLength(0);
   await act(async () => cleanup());
   store.saveManual({ type: "personal", field: "email", value: "private@example.test" });
@@ -303,7 +300,7 @@ it("joins offline entry, HTTP chat, text import, discussion, rollback, restart a
   expect(session().interaction?.status, app.lastFrame()).toBe("completed");
   const committed = store.getFact(original.id)!;
   expect(committed.revision).toBe(original.revision + 1);
-  expect(committed.content).toMatchObject({ selfAssessment: "了解\n熟悉，仍属本人自评" });
+  expect(committed.content).toMatchObject({ selfAssessment: "熟悉，仍属本人自评" });
   expect(committed.sources).toHaveLength(2);
   expect(store.getFact(original.id, original.revision)).toEqual(original);
   capture(app, "text-committed");
