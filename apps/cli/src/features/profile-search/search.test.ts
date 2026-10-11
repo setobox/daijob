@@ -405,7 +405,7 @@ it("migrates v9 using only latest active facts and rolls back a failed migration
   expect(ids("Rust")).toEqual([]);
   const version = new DatabaseSync(store.filename);
   try {
-    expect(version.prepare("PRAGMA user_version").get()?.user_version).toBe(12);
+    expect(version.prepare("PRAGMA user_version").get()?.user_version).toBe(13);
   } finally {
     version.close();
   }

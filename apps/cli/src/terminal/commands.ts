@@ -11,7 +11,7 @@ export const commands = [
   { id: "return-suggestions", label: "跳过补充，返回原岗位建议" },
   { id: "review-jd", label: "核对当前岗位的识别文字" },
   { id: "general", label: "返回通用工作区" },
-  { id: "resume", label: "简历（待实现）" },
+  { id: "resume", label: "简历列表、手动选材与编排" },
   { id: "settings", label: "设置" },
   { id: "clear-history", label: "清除所有输入历史" },
   { id: "save-session", label: "重试保存会话" },

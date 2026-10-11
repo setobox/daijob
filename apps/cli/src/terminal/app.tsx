@@ -1,4 +1,9 @@
 import {
+  ResumePage,
+  newResumeView,
+  type ResumePageHandle,
+} from "../features/output-plans/page.tsx";
+import {
   prepareRequirements,
   requirementsInteraction,
   requirementsInstruction,
@@ -314,6 +319,8 @@ function Workspace({
       : null,
   );
   const [jobEditorOpen, setJobEditorOpen] = useState(false);
+  const [resumeView, setResumeView] = useState(newResumeView);
+  const resumeHandle = useRef<ResumePageHandle>(null);
   const [jobHistory, setJobHistory] = useState<number | null>(null);
   const [jobSources, setJobSources] = useState(false);
   const [retrieval, setRetrieval] = useState<RetrievalReport | null>(null);
@@ -1410,10 +1417,7 @@ function Workspace({
     );
     lines.push({ text: "关闭帮助", action: "back" });
   } else if (overlay === "more") {
-    lines.push(
-      { text: "简历（待实现）", action: "page:resume" },
-      { text: "设置", action: "page:settings" },
-    );
+    lines.push({ text: "简历", action: "page:resume" }, { text: "设置", action: "page:settings" });
   } else if (page === "chat") {
     if (!demo && !messages.length) {
       addText(`${contextName} · ${provider?.model ?? "未配置模型"}`);
@@ -1444,6 +1448,7 @@ function Workspace({
       });
       lines.push(
         { text: "返回岗位列表", action: "job:list" },
+        { text: "岗位简历", action: "page:resume" },
         { text: jobEdit ? "继续未保存的 JD 草稿" : "编辑名称与 JD", action: "job:edit" },
         { text: "将聊天输入作为文字 JD 核对", action: "job:input" },
         { text: "导入截图／文字文件", action: "command:import" },
@@ -2823,7 +2828,10 @@ function Workspace({
       !jobEditorOpen &&
       !panelOpen &&
       (Boolean(overlay) ||
-        (!formVisible && !(page === "settings" && providerOpen) && page !== "me") ||
+        (!formVisible &&
+          !(page === "settings" && providerOpen) &&
+          page !== "me" &&
+          page !== "resume") ||
         focus !== "content") &&
       columns >= 24 &&
       rows >= 12,
@@ -2960,6 +2968,11 @@ function Workspace({
           if (event.kind === "click") setFocus("content");
           formHandle.current?.onMouse(event);
         }
+        return;
+      }
+      if (page === "resume" && !overlay) {
+        if (event.kind === "click") setFocus("content");
+        resumeHandle.current?.onMouse(event);
         return;
       }
       if (page === "me" && !overlay) {
@@ -3469,6 +3482,21 @@ function Workspace({
                   }}
                 />
               </Box>
+            ) : page === "resume" && !overlay ? (
+              <ResumePage
+                ref={resumeHandle}
+                store={store}
+                job={job}
+                view={resumeView}
+                onChange={setResumeView}
+                rect={bodyRect}
+                active={focus === "content"}
+                onFocus={() => setFocus("content")}
+                onNavigate={cyclePage}
+                onOutsideMouse={onMouse}
+                onCommands={() => setOverlay("commands")}
+                onBack={() => go("chat")}
+              />
             ) : page === "me" && !overlay ? (
               <ProfilePage
                 ref={profileHandle}
