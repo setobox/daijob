@@ -409,7 +409,7 @@ it.each([false, true])(
       }
       store = new ProfileStore(directory);
       expect(store.getSession(session.id)?.suggestionReview).toBeNull();
-      expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(11);
+      expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(12);
     } finally {
       db.close();
     }

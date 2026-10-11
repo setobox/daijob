@@ -43,6 +43,8 @@ export function InteractionPanel({
   finalContents = {},
   importPreviews = {},
   presentation,
+  extraActions = [],
+  onAction,
 }: {
   state: Interaction;
   rect: Rect;
@@ -58,6 +60,8 @@ export function InteractionPanel({
   presentation?:
     | { title: string; confirm: string; completed: string; blocked?: string }
     | undefined;
+  extraActions?: Link[];
+  onAction?: (id: string) => void;
 }) {
   const dragging = useRef(false);
   const colors = useColors();
@@ -228,8 +232,13 @@ export function InteractionPanel({
     const next = answerQuestion(state, question.id, value);
     onChange(advance && !next.error ? visitQuestion(next, state.index + 1) : next);
   }
+  if (!readonly && !state.abandoning) actions.push(...extraActions);
   function activate(id: string | undefined) {
     if (!id) return;
+    if (extraActions.some((action) => action.id === id)) {
+      onAction?.(id);
+      return;
+    }
     if (id === "close") {
       onClose();
       return;
