@@ -22,16 +22,16 @@ const ExitContext = createContext<{
   request: () => void;
   handler: { current: (() => void) | null };
 } | null>(null);
-export function useExitHandler(handler: () => void) {
+export function useExitHandler(handler: () => void, active = true) {
   const context = use(ExitContext);
   const request = useEffectEvent(handler);
   useLayoutEffect(() => {
-    if (!context) return;
+    if (!context || !active) return;
     context.handler.current = request;
     return () => {
       context.handler.current = null;
     };
-  }, [context]);
+  }, [context, active]);
 }
 const PointerContext = createContext<{ x: number; y: number } | null>(null);
 const ClipboardContext = createContext<{ copy: (text: string) => void; feedback: string } | null>(

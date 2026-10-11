@@ -32,11 +32,13 @@ import { duplicateFacts } from "../proposals/imports.ts";
 import { ExtractionBatchSchema } from "../sources/extraction.ts";
 import { MessageContentSchema } from "../sources/assets.ts";
 import { ProfileDraftSchema, type ProfileDraft } from "./modern.ts";
+import { JobSchema, JobEditSchema, type Job } from "../jobs/contracts.ts";
+import type { Workspace } from "../../domain/revisions.ts";
 import { validateProfileDraft } from "./document.ts";
 
 const applicationId = 0x444a4f42;
-const schemaVersion = 8;
-type Table = "source_revisions" | "fact_revisions";
+const schemaVersion = 9;
+type Table = "source_revisions" | "fact_revisions" | "job_revisions";
 export type ProfileStateChange = {
   id: string;
   expectedRevision: number | null;
@@ -77,7 +79,7 @@ export class ProfileStore {
           `);
         } else if (
           identity !== applicationId ||
-          ![1, 2, 3, 4, 5, 6, 7, schemaVersion].includes(Number(version))
+          ![1, 2, 3, 4, 5, 6, 7, 8, schemaVersion].includes(Number(version))
         ) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
@@ -143,8 +145,15 @@ export class ProfileStore {
           this.db.exec("PRAGMA user_version = 7");
         if (this.db.prepare("PRAGMA user_version").get()?.user_version === 7)
           this.db.exec(
-            `CREATE TABLE profile_drafts (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version = ${schemaVersion};`,
+            `CREATE TABLE profile_drafts (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version = 8;`,
           );
+        if (this.db.prepare("PRAGMA user_version").get()?.user_version === 8)
+          this.db.exec(
+            `CREATE TABLE job_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (id, revision)); PRAGMA user_version = ${schemaVersion};`,
+          );
+        for (const row of this.db.prepare("SELECT * FROM job_revisions").all())
+          this.validateJob(this.decode(row, JobSchema));
+        for (const session of sessions) this.validateSessionWorkspace(session);
         for (const row of this.db.prepare("SELECT * FROM profile_drafts").all())
           this.validateDraftTarget(validateProfileDraft(this.decode(row, ProfileDraftSchema)));
       });
@@ -188,13 +197,118 @@ export class ProfileStore {
     });
   }
 
+  listJobs(): Job[] {
+    return this.db
+      .prepare(
+        "SELECT j.* FROM job_revisions j WHERE revision = (SELECT MAX(revision) FROM job_revisions WHERE id = j.id) ORDER BY rowid",
+      )
+      .all()
+      .map((row) => {
+        const job = this.decode(row, JobSchema);
+        this.validateJob(job);
+        return job;
+      });
+  }
+  getJob(id: string, revision?: number): Job | undefined {
+    const row = this.read("job_revisions", id, revision);
+    if (!row) return undefined;
+    const job = this.decode(row, JobSchema);
+    this.validateJob(job);
+    return job;
+  }
+  createJob(name: string, jd: Job["jd"] = null): Job {
+    return this.transaction(() => {
+      const id = randomUUID();
+      const session = SessionSchema.parse({
+        ...newSession(),
+        workspace: { kind: "job", jobId: id },
+      });
+      const job = JobSchema.parse({
+        id,
+        revision: 1,
+        kind: "job",
+        sessionId: session.id,
+        name: name.trim(),
+        jd,
+      });
+      this.db
+        .prepare("INSERT INTO sessions VALUES (?, ?, ?)")
+        .run(session.id, session.revision, JSON.stringify(session));
+      this.validateJob(job);
+      this.insert("job_revisions", job);
+      return job;
+    });
+  }
+  saveJob(id: string, expectedRevision: number, input: unknown): Job {
+    const fields = JobEditSchema.parse(input);
+    return this.transaction(() => {
+      const previous = this.getJob(id);
+      if (!previous || previous.revision !== expectedRevision)
+        throw new Error("岗位已变更；草稿已保留，请重新核对后保存");
+      if (JSON.stringify({ name: previous.name, jd: previous.jd }) === JSON.stringify(fields))
+        return previous;
+      const job = JobSchema.parse({ ...previous, ...fields, revision: previous.revision + 1 });
+      this.validateJob(job);
+      this.insert("job_revisions", job);
+      return job;
+    });
+  }
+  private validateSessionWorkspace(session: Session): void {
+    if (session.workspace.kind !== "job") return;
+    const job = this.getJob(session.workspace.jobId);
+    if (!job || job.sessionId !== session.id) throw new Error("岗位与会话关联无效");
+  }
+  private validateJob(job: Job): void {
+    const row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(job.sessionId);
+    const session = row ? this.decode(row, SessionSchema) : undefined;
+    if (session?.workspace.kind !== "job" || session.workspace.jobId !== job.id)
+      throw new Error("岗位与会话关联无效");
+    if (job.jd) this.validateJD(job.jd);
+  }
+  private validateJD(jd: NonNullable<Job["jd"]>): void {
+    const images = jd.material.flatMap((part) => (part.kind === "image" ? [part.asset] : []));
+    for (const part of jd.material) {
+      if (part.kind === "image") {
+        if (!this.getAsset(part.asset.id, part.asset.revision)) throw new Error("JD 图片缺失");
+      } else if (part.source) {
+        const source = this.getSource(part.source.id, part.source.revision);
+        if (!source || source.text !== part.text) throw new Error("JD 原文来源不一致");
+      }
+    }
+    const recognized = jd.transcriptions.map((ref) => {
+      const source = this.getSource(ref.id, ref.revision);
+      if (!source || source.origin.kind !== "image-transcription")
+        throw new Error("JD 识别来源无效");
+      const asset = source.origin.asset;
+      if (!images.some((image) => image.id === asset.id && image.revision === asset.revision))
+        throw new Error("JD 识别来源属于其他图片");
+      return asset.id;
+    });
+    if (
+      new Set(recognized).size !== recognized.length ||
+      images.some((image) => !recognized.includes(image.id))
+    )
+      throw new Error("请先核对全部图片识别结果");
+  }
+
   openGeneralSession(): Session {
+    return this.openSession({ kind: "general" });
+  }
+  openJobSession(jobId: string): Session {
+    if (!this.getJob(jobId)) throw new Error("岗位不存在");
+    return this.openSession({ kind: "job", jobId });
+  }
+  private openSession(workspace: Workspace): Session {
     const session = this.transaction(() => {
       const row = this.db
         .prepare("SELECT * FROM sessions ORDER BY rowid")
         .all()
-        .find((row) => this.decode(row, SessionSchema).workspace.kind === "general");
+        .find(
+          (row) =>
+            JSON.stringify(this.decode(row, SessionSchema).workspace) === JSON.stringify(workspace),
+        );
       if (!row) {
+        if (workspace.kind === "job") throw new Error("岗位会话缺失");
         const session = newSession();
         this.db
           .prepare("INSERT INTO sessions VALUES (?, ?, ?)")
@@ -204,9 +318,10 @@ export class ProfileStore {
       const stored = this.decode(row, SessionSchema);
       this.validateMessageSources(stored);
       let base = stored;
-      if (existsSync(this.recoveryPath)) {
+      const recoveryPath = this.recoveryPath(stored);
+      if (existsSync(recoveryPath)) {
         const recovery = SessionSchema.parse(
-          JSON.parse(readFileSync(this.recoveryPath, "utf8")) as unknown,
+          JSON.parse(readFileSync(recoveryPath, "utf8")) as unknown,
         );
         this.validateMessageSources(recovery);
         if (recovery.id !== stored.id || recovery.revision > stored.revision)
@@ -235,7 +350,7 @@ export class ProfileStore {
         JSON.stringify(stored) === JSON.stringify(restored) ? stored : this.writeSession(restored);
       return result;
     });
-    this.clearRecovery();
+    this.clearRecovery(session);
     return session;
   }
 
@@ -249,34 +364,45 @@ export class ProfileStore {
 
   saveSession(input: unknown): Session {
     const session = SessionSchema.parse(input);
+    this.validateSessionWorkspace(session);
     try {
       const saved = this.transaction(() => this.writeSession(session));
-      this.clearRecovery();
+      this.clearRecovery(session);
       return saved;
     } catch (cause) {
       // A separate atomic draft survives database write failures, without granting consent.
       this.validateMessageSources(session);
-      if (this.getSession(session.id)?.revision !== session.revision) throw cause;
+      const current = this.getSession(session.id);
+      if (
+        current?.revision !== session.revision ||
+        JSON.stringify(current.workspace) !== JSON.stringify(session.workspace)
+      )
+        throw cause;
       this.saveRecovery(session);
       throw new Error("会话保存失败；待处理内容已保存到恢复文件，可重试或重启恢复", { cause });
     }
   }
 
-  private get recoveryPath(): string {
-    return resolve(dirname(this.filename), "session-recovery.json");
+  private recoveryPath(session: Session): string {
+    return resolve(
+      dirname(this.filename),
+      session.workspace.kind === "general"
+        ? "session-recovery.json"
+        : `session-recovery-${encodeURIComponent(session.id)}.json`,
+    );
   }
   private saveRecovery(session: Session): void {
-    const path = `${this.recoveryPath}.${randomUUID()}.tmp`;
+    const path = `${this.recoveryPath(session)}.${randomUUID()}.tmp`;
     try {
       writeFileSync(path, JSON.stringify(session), { encoding: "utf8", mode: 0o600 });
-      renameSync(path, this.recoveryPath);
+      renameSync(path, this.recoveryPath(session));
     } finally {
       if (existsSync(path)) unlinkSync(path);
     }
   }
-  private clearRecovery(): void {
+  private clearRecovery(session: Session): void {
     try {
-      if (existsSync(this.recoveryPath)) unlinkSync(this.recoveryPath);
+      if (existsSync(this.recoveryPath(session))) unlinkSync(this.recoveryPath(session));
     } catch {
       /* An older draft is ignored on the next open. */
     }
@@ -470,7 +596,9 @@ export class ProfileStore {
           ? this.getSource(ref.id)
           : ref.kind === "profile"
             ? this.getFact(ref.id)
-            : undefined;
+            : ref.kind === "job"
+              ? this.getJob(ref.id)
+              : undefined;
       return value ? [{ kind: ref.kind, id: value.id, revision: value.revision }] : [];
     });
   }
@@ -489,6 +617,14 @@ export class ProfileStore {
   }
 
   private writeSession(session: Session): Session {
+    this.validateSessionWorkspace(session);
+    const previous = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(session.id);
+    if (
+      previous &&
+      JSON.stringify(this.decode(previous, SessionSchema).workspace) !==
+        JSON.stringify(session.workspace)
+    )
+      throw new Error("会话工作区不能改变");
     this.validateMessageSources(session);
     const next = SessionSchema.parse({ ...session, revision: session.revision + 1 });
     const result = this.db
@@ -499,7 +635,10 @@ export class ProfileStore {
   }
 
   private validateMessageSources(session: Session): void {
+    if (session.jobDraft?.original) this.validateJD(session.jobDraft.original);
     const messages = [
+      { content: session.draftContent },
+      { content: session.jobDraft?.original?.material ?? [] },
       ...session.messages,
       ...session.tasks.flatMap((value) => value.execution?.request.messages ?? []),
     ];
@@ -849,7 +988,7 @@ export class ProfileStore {
     });
   }
 
-  private insert(table: Table, value: Source | ConfirmedFact): void {
+  private insert(table: Table, value: Source | ConfirmedFact | Job): void {
     this.db
       .prepare(`INSERT INTO ${table} (id, revision, payload) VALUES (?, ?, ?)`)
       .run(value.id, value.revision, JSON.stringify(value));

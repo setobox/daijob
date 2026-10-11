@@ -13,7 +13,9 @@ Ctrl+P 命令面板。Ctrl+A 全选输入，Ctrl+Backspace 删词；Ctrl+C 复�
 长粘贴折叠但保留全文，Ctrl+O 展开；未配置模型时保留输入。
 粘贴图片／TXT／Markdown 文件路径，或 /import "路径"；多图保存托管副本。
 纯截图若宿主不产生输入事件请改用图片路径；WSL／容器需要当前环境可读路径。
-会话、面板进度和已提交输入历史可重开；/clear-history 清除输入历史。
+会话、主聊天草稿、JD 草稿、面板进度和输入历史可重开；/clear-history 清除输入历史。
+/jobs 岗位列表，/new-job 新增独立工作区；文字 JD 无需模型，Ctrl+S 核对保存。
+/review-jd 核对岗位识别文字后保存 JD；/chat 当前工作区对话，/general 返回通用工作区。
 /model 编辑模型配置，Ctrl+S 保存；凭据只填环境变量名，支持 OpenAI-compatible 服务。
 /extract 提取当前文字或图片；纯图片先确认用途，图片能力需明确支持。
 /propose 生成资料修改计划，/plan 审阅；接受、编辑、排除和讨论只改变计划。

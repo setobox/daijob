@@ -417,7 +417,7 @@ it.each([false, true])(
     close(store);
     const db = new DatabaseSync(join(paths[0]!, "profile.sqlite3"));
     try {
-      db.exec("DROP TABLE profile_drafts; PRAGMA user_version = 6");
+      db.exec("DROP TABLE profile_drafts; DROP TABLE job_revisions; PRAGMA user_version = 6");
       if (corrupt) db.prepare("UPDATE sessions SET payload = '{}' WHERE id = ?").run(session.id);
       const before = readFileSync(join(paths[0]!, "profile.sqlite3"));
       if (corrupt) {
@@ -428,7 +428,7 @@ it.each([false, true])(
         const reopened = open(paths[0]);
         expect(reopened.openGeneralSession()).toEqual(session);
         expect(reopened.listFacts()).toEqual([]);
-        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
+        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(9);
       }
     } finally {
       db.close();

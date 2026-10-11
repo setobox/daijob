@@ -461,7 +461,7 @@ it.each([false, true])(
     editing.dispose();
     store.close();
     const db = new DatabaseSync(join(path, "profile.sqlite3"));
-    db.exec("DROP TABLE profile_drafts; PRAGMA user_version = 7");
+    db.exec("DROP TABLE profile_drafts; DROP TABLE job_revisions; PRAGMA user_version = 7");
     if (corrupt) db.exec("CREATE TABLE profile_drafts (wrong TEXT)");
     db.close();
     const before = readFileSync(join(path, "profile.sqlite3"));

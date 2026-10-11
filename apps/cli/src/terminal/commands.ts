@@ -1,7 +1,10 @@
 export const commands = [
-  { id: "chat", label: "通用对话" },
+  { id: "chat", label: "当前工作区对话" },
   { id: "me", label: "资料" },
-  { id: "jobs", label: "岗位（待实现）" },
+  { id: "jobs", label: "岗位" },
+  { id: "new-job", label: "新增岗位与独立对话" },
+  { id: "review-jd", label: "核对当前岗位的识别文字" },
+  { id: "general", label: "返回通用工作区" },
   { id: "resume", label: "简历（待实现）" },
   { id: "settings", label: "设置" },
   { id: "clear-history", label: "清除所有输入历史" },

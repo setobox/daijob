@@ -55,7 +55,7 @@ export function purposeInteraction(intent: ExtractionIntent): Interaction {
     target: {
       kind: "profile",
       label: "图片用途",
-      scope: "只选择识别用途；候选资料仍待审阅，岗位与简历业务尚未完成",
+      scope: "只选择识别用途；资料与 JD 文字仍须核对，不更新简历",
     },
     questions: [
       {
@@ -67,7 +67,11 @@ export function purposeInteraction(intent: ExtractionIntent): Interaction {
         inputs: [],
         options: [
           { id: "profile", label: "提取个人资料", description: "提取经历或技能，保留来源与候选" },
-          { id: "job", label: "读取岗位材料", description: "仅提取材料，岗位分析待后续实现" },
+          {
+            id: "job",
+            label: "读取岗位材料",
+            description: "识别后核对 JD 原文；岗位分析待后续实现",
+          },
           { id: "resume", label: "读取简历材料", description: "仅提取材料，不更新简历或个人事实" },
         ],
       },
@@ -82,7 +86,7 @@ export function selectedPurpose(state: Interaction): string | null {
     answer.supplement.trim() ||
     ({
       profile: "提取个人资料",
-      job: "读取岗位材料；仅提取，不宣称岗位分析完成",
+      job: "读取岗位材料；核对后保存 JD，不宣称岗位分析完成",
       resume: "读取简历材料；不更新事实或简历",
     }[answer.ids[0] ?? ""] ??
       null)
