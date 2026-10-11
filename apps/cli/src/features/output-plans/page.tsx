@@ -17,10 +17,13 @@ import { useTerminalInput } from "../../terminal/input.tsx";
 import { clamp, contains, type Rect } from "../../terminal/layout.ts";
 import { Lines, type Line } from "../../terminal/surface.tsx";
 import type { MouseEvent } from "../../terminal/mouse.ts";
+import { InteractionPanel } from "../interaction/panel.tsx";
+import { abandonInteraction } from "../interaction/plan.ts";
+import { operationPreview } from "./application.ts";
 export type ResumeView = {
   id: string | null;
   entryId: string | null;
-  mode: "list" | "arrange" | "pick" | "edit" | "sources";
+  mode: "list" | "arrange" | "pick" | "edit" | "sources" | "apply";
   index: number;
   top: number;
   draft: Editor;
@@ -51,6 +54,7 @@ export function ResumePage({
   onOutsideMouse,
   onCommands,
   onBack,
+  onDiscuss,
 }: {
   ref?: Ref<ResumePageHandle>;
   active: boolean;
@@ -64,6 +68,7 @@ export function ResumePage({
   onOutsideMouse: (event: MouseEvent) => void;
   onCommands: () => void;
   onBack: () => void;
+  onDiscuss: (resume: Resume, questionId: string) => void;
 }) {
   const [notice, setNotice] = useState("");
   const resume = view.id ? store.getResume(view.id) : undefined;
@@ -135,6 +140,12 @@ export function ResumePage({
       add("查看来源", "sources");
     }
     add("保存草稿", "save");
+    if (resume.plan.workspace.kind === "job")
+      add(
+        resume.application?.panel.status === "pending" ? "继续应用建议审阅" : "审阅待提交岗位建议",
+        "apply",
+      );
+    if (resume.undo) add("撤销这份简历的建议应用", "undo");
     add("返回简历列表", "list");
   }
   function back() {
@@ -163,6 +174,17 @@ export function ResumePage({
         return;
       }
       if (!resume) return;
+      if (id === "apply") {
+        store.prepareResumeApplication(resume.id, resume.revision);
+        update({ mode: "apply" });
+        return;
+      }
+      if (id === "undo") {
+        store.undoResumeApplication(resume.id, resume.revision);
+        update({ index: 0, top: 0 });
+        setNotice("已撤销当前简历的建议应用");
+        return;
+      }
       if (id?.startsWith("select:")) {
         update({ entryId: id.slice(7) });
         return;
@@ -248,7 +270,7 @@ export function ResumePage({
     (text) => {
       if (view.mode === "edit") update({ draft: insertText(view.draft, text) });
     },
-    active,
+    active && view.mode !== "apply",
     onMouse,
     () => (view.mode === "edit" ? selectedText(view.draft) : ""),
   );
@@ -267,6 +289,67 @@ export function ResumePage({
     }
   }
   useImperativeHandle(ref, () => ({ onMouse }));
+  if (view.mode === "apply" && resume?.application) {
+    const application = resume.application;
+    const handle = (operation: () => void) => {
+      try {
+        operation();
+        setNotice("");
+        onChange({ ...view });
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : "保存失败，进度保留");
+      }
+    };
+    return (
+      <InteractionPanel
+        state={{ ...application.panel, error: notice || application.panel.error }}
+        rect={rect}
+        finalContents={Object.fromEntries(
+          application.review.items.map((item) => {
+            const answer = application.panel.progress[item.id]?.answer;
+            return [
+              item.id,
+              answer?.kind === "change" && answer.decision !== "exclude"
+                ? operationPreview(
+                    resume,
+                    application.review,
+                    { ...item, after: answer.text },
+                    application.panel,
+                  )
+                : "不修改",
+            ];
+          }),
+        )}
+        onChange={(panel) =>
+          handle(() => {
+            store.saveResumeApplication(resume.id, resume.revision, panel);
+          })
+        }
+        onClose={() => update({ mode: "arrange" })}
+        onNavigate={onNavigate}
+        onDiscuss={(id) => onDiscuss(resume, id)}
+        onConfirm={() =>
+          handle(() => {
+            store.applyResumeApplication(resume.id, resume.revision, application.id);
+          })
+        }
+        onAbandon={() =>
+          handle(() => {
+            store.saveResumeApplication(
+              resume.id,
+              resume.revision,
+              abandonInteraction(application.panel),
+            );
+          })
+        }
+        presentation={{
+          title: "建议应用 · 只更新这份简历",
+          confirm: "确认并更新这份简历",
+          completed: "应用审阅已完成 · 返回编排继续核对最终正文",
+        }}
+      />
+    );
+  }
   return (
     <Box width={rect.width} height={rect.height} flexDirection="column">
       <Text wrap="truncate">

@@ -1,3 +1,4 @@
+import type { ProviderStream } from "../providers/compatible.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { ProfileStore } from "../profile/store.ts";
 import { workspaceLayout } from "../../terminal/layout.ts";
 import type { MouseEvent } from "../../terminal/mouse.ts";
 import { commands } from "../../terminal/commands.ts";
+import { applicationFixture } from "./testing.ts";
 vi.hoisted(() => {
   vi.stubEnv("FORCE_COLOR", "3");
   vi.stubEnv("NO_COLOR", undefined);
@@ -31,13 +33,14 @@ afterEach(async () => {
   rmSync(path, { recursive: true, force: true });
   vi.useRealTimers();
 });
-async function screen(columns = 80, rows = 24) {
+async function screen(columns = 80, rows = 24, providerStream?: ProviderStream) {
   let instance: ReturnType<typeof render> | undefined;
   let listener: ((event: MouseEvent) => void) | undefined;
   await act(async () => {
     instance = render(
       <App
         store={store}
+        {...(providerStream ? { providerStream } : {})}
         mouse={{
           subscribe(handler) {
             listener = handler;
@@ -147,6 +150,32 @@ it("creates, selects granular materials and edits only the resume", async () => 
   await app.click("查看来源");
   expect(app.frame()).toContain("本人使用 Vue 开发");
 });
+it("reviews an actual application, discusses without losing choices, applies and undoes", async () => {
+  const f = applicationFixture(store);
+  const app = await screen();
+  await app.command("jobs");
+  await app.click("建议岗位");
+  await app.command("resume");
+  await app.click("岗位简历 ·");
+  await app.click("审阅待提交岗位建议");
+  await app.click("接受建议");
+  expect(store.getResume(f.resume.id)?.application?.panel.progress.s0?.answer?.kind).toBe("change");
+  await app.click("返回修改");
+  await app.click("讨论");
+  await app.key("请解释改写");
+  await app.key("\r");
+  expect(app.frame()).toContain("未配置模型");
+  await app.command("resume");
+  expect(app.frame()).toContain("表达建议");
+  await app.key("\u0013");
+  app.capture("application-summary");
+  await app.click("确认并更新这份简历");
+  expect(store.getResume(f.resume.id)?.plan.entries[0]?.text).toBe("使用 Vue 完成页面开发");
+  expect(store.getFact(f.a.id)).toEqual(f.a);
+  await app.click("返回页面");
+  await app.click("撤销这份简历的建议应用");
+  expect(store.getResume(f.resume.id)?.plan.entries).toEqual(f.resume.plan.entries);
+});
 it.each([
   [120, 36, "dark"],
   [80, 24, "light"],
@@ -171,3 +200,50 @@ it.each([
     app.capture("return", theme);
   },
 );
+
+it("sends bounded resume discussion context and keeps candidates unchanged after a model reply", async () => {
+  const f = applicationFixture(store);
+  store.saveProvider({
+    type: "openai-compatible",
+    endpoint: "https://example.test/v1",
+    model: "test",
+    credential: { kind: "none" },
+    sendingScope: "profile-without-contacts",
+    capabilities: {
+      streaming: "supported",
+      structuredOutput: "supported",
+      cancellation: "supported",
+      imageInput: "unknown",
+    },
+  });
+  const unrelated = store.saveManual({
+    type: "project",
+    name: "其他岗位材料",
+    contribution: "维护其他服务",
+  });
+  let calls = 0;
+  const stream: ProviderStream = async function* (request) {
+    calls++;
+    expect(request.purpose).toBe("message");
+    expect(request.instruction).toContain("岗位简历");
+    expect(request.facts.some((fact) => fact.id === unrelated.id)).toBe(false);
+    yield {
+      type: "result",
+      result: { kind: "message", text: "建议保持真实贡献，可以返回面板编辑" },
+    };
+  };
+  const app = await screen(80, 24, stream);
+  await app.command("jobs");
+  await app.click("建议岗位");
+  await app.command("resume");
+  await app.click("岗位简历 ·");
+  await app.click("审阅待提交岗位建议");
+  await app.click("讨论");
+  await app.key("请解释简历改写");
+  await app.key("\r");
+  await app.tick(150);
+  expect(calls).toBe(1);
+  expect(store.getResume(f.resume.id)?.plan.entries).toEqual(f.resume.plan.entries);
+  await app.command("resume");
+  expect(app.frame()).toContain("表达建议");
+});

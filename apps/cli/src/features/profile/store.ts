@@ -69,6 +69,9 @@ import {
   type Resume,
   type ResumeEdit,
 } from "../output-plans/resume.ts";
+import { prepareApplication, applySuggestions } from "../output-plans/application.ts";
+import { ApplicationSchema } from "../output-plans/application-contracts.ts";
+import { parseInteraction } from "../sessions/contracts.ts";
 
 const applicationId = 0x444a4f42;
 const schemaVersion = 13;
@@ -227,7 +230,7 @@ export class ProfileStore {
     return value;
   }
   private validateResume(value: Resume): Resume {
-    for (const material of value.materials) {
+    for (const material of [...value.materials, ...(value.undo?.materials ?? [])]) {
       if (
         JSON.stringify(this.getFact(material.fact.id, material.fact.revision)) !==
         JSON.stringify(material.fact)
@@ -237,6 +240,18 @@ export class ProfileStore {
     if (value.plan.workspace.kind === "job" && !this.getJob(value.plan.workspace.jobId))
       throw new Error("简历所属岗位不存在");
     return value;
+  }
+  isResumeCurrent(id: string): boolean {
+    const resume = this.getResume(id);
+    return Boolean(
+      resume &&
+      resume.plan.state.status !== "expired" &&
+      (!resume.application ||
+        inputsAreCurrent(
+          resume.application.review.inputs,
+          this.currentInputs(resume.application.review.inputs),
+        )),
+    );
   }
   createResume(title: string, workspace: Workspace = { kind: "general" }): Resume {
     return this.transaction(() => {
@@ -266,6 +281,84 @@ export class ProfileStore {
       )
       .run(checked.id, checked.revision, JSON.stringify(checked));
     return checked;
+  }
+  prepareResumeApplication(id: string, revision: number): Resume {
+    return this.transaction(() => {
+      const resume = this.requireResume(id, revision);
+      if (resume.application?.panel.status === "pending") return resume;
+      if (resume.plan.workspace.kind !== "job")
+        throw new Error("通用简历没有岗位建议，请选择岗位方案");
+      const job = this.getJob(resume.plan.workspace.jobId)!;
+      const review = this.getSession(job.sessionId)?.suggestionReview;
+      if (!review || !inputsAreCurrent(review.inputs, this.currentInputs(review.inputs)))
+        throw new Error("岗位建议缺失或已过期，请重新审阅");
+      return this.writeResume({
+        ...resume,
+        revision: resume.revision + 1,
+        application: prepareApplication(resume, review),
+      });
+    });
+  }
+  saveResumeApplication(id: string, revision: number, input: unknown): Resume {
+    return this.transaction(() => {
+      const resume = this.requireResume(id, revision);
+      const panel = parseInteraction(input);
+      if (
+        !resume.application ||
+        resume.application.panel.status !== "pending" ||
+        JSON.stringify(panel.plan) !== JSON.stringify(resume.application.panel.plan) ||
+        panel.status === "completed"
+      )
+        throw new Error("简历建议应用计划已变化");
+      return this.writeResume({
+        ...resume,
+        revision: resume.revision + 1,
+        application: ApplicationSchema.parse({ ...resume.application, panel }),
+      });
+    });
+  }
+  applyResumeApplication(id: string, revision: number, applicationId: string): Resume {
+    return this.transaction(() => {
+      const stored = this.getResume(id);
+      if (stored?.application?.id === applicationId && stored.application.appliedRevision)
+        return stored;
+      const resume = this.requireResume(id, revision);
+      const application = resume.application;
+      if (!application || application.id !== applicationId) throw new Error("建议应用计划已变化");
+      const workspace = resume.plan.workspace;
+      const review =
+        workspace.kind === "job"
+          ? this.getSession(this.getJob(workspace.jobId)!.sessionId)?.suggestionReview
+          : null;
+      if (!review || JSON.stringify(review) !== JSON.stringify(application.review))
+        throw new Error("岗位建议已变化，请重新准备应用计划");
+      const current = this.currentInputs([...resume.plan.inputs, ...application.review.inputs]);
+      current.push({ kind: "output-plan", id, revision: resume.plan.revision });
+      return this.writeResume(applySuggestions(resume, application, current));
+    });
+  }
+  undoResumeApplication(id: string, revision: number): Resume {
+    return this.transaction(() => {
+      const resume = this.requireResume(id, revision);
+      if (!resume.undo || resume.plan.revision !== resume.undo.appliedRevision)
+        throw new Error("这份简历已继续编辑，不能覆盖后续修改；请手动调整");
+      const nextRevision = resume.revision + 1;
+      return this.writeResume({
+        ...resume,
+        title: resume.undo.title,
+        materials: resume.undo.materials,
+        revision: nextRevision,
+        plan: { ...resume.undo.plan, revision: nextRevision, state: { status: "draft" } },
+        undo: null,
+        application: null,
+      });
+    });
+  }
+  private requireResume(id: string, revision: number): Resume {
+    const resume = this.getResume(id);
+    if (!resume || resume.revision !== revision)
+      throw new Error("简历已变更，请重新打开；本次未覆盖");
+    return resume;
   }
   getProvider(revision?: number): ProviderConfig | undefined {
     const row =
@@ -850,7 +943,9 @@ export class ProfileStore {
             ? this.getFact(ref.id)
             : ref.kind === "job"
               ? this.getJob(ref.id)
-              : undefined;
+              : ref.kind === "output-plan"
+                ? this.getResume(ref.id)?.plan
+                : undefined;
       return value ? [{ kind: ref.kind, id: value.id, revision: value.revision }] : [];
     });
   }
