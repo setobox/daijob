@@ -16,6 +16,12 @@ import type { ProviderStream } from "../features/providers/compatible.ts";
 import { describeContent } from "../features/profile/forms.ts";
 import type { SourceCitation } from "../features/sources/contracts.ts";
 import { prepareReview, reviewInteraction } from "../features/proposals/review.ts";
+import {
+  prepareRequirements,
+  requirementsInteraction,
+  requirementText,
+  type Requirement,
+} from "../features/jobs/requirements.ts";
 import { answerQuestion, visitQuestion } from "../features/interaction/plan.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -377,7 +383,7 @@ it("P2.1 expires a running request after JD revision changes and does not apply 
   ).toBe(false);
 });
 
-it("P2.1 gates screenshot recognition, reviews corrections, and keeps raw transcription with the JD", async () => {
+it("P2.1 + P2.2 gates screenshot recognition, reviews corrections and confirms grounded requirements", async () => {
   store.saveProvider({
     type: "openai-compatible",
     endpoint: "https://example.test/v1",
@@ -403,6 +409,35 @@ it("P2.1 gates screenshot recognition, reviews corrections, and keeps raw transc
   let calls = 0;
   const stream: ProviderStream = async function* (request) {
     calls++;
+    if (request.purpose === "job-requirements") {
+      const current = store.getJob(job.id)!;
+      yield {
+        type: "result",
+        result: {
+          kind: "job-requirements",
+          text: "截图 JD 要求待核对",
+          items: [
+            {
+              id: "vue",
+              category: "required",
+              basis: "explicit",
+              text: "熟悉 Vue",
+              reason: "采用用户核对后的文字",
+              citations: [
+                {
+                  document: { kind: "job", id: job.id, revision: current.revision },
+                  start: 0,
+                  end: 6,
+                  quote: "熟悉 Vue",
+                },
+              ],
+            },
+          ],
+          questions: [],
+        },
+      };
+      return;
+    }
     const image = request.messages[0]!.content.find((part) => part.kind === "image")!;
     yield {
       type: "result",
@@ -449,7 +484,16 @@ it("P2.1 gates screenshot recognition, reviews corrections, and keeps raw transc
   expect(calls).toBe(1);
   expect(store.listFacts()).toEqual([]);
   captureFrame(reopened, "jobs-image-reviewed-dark", 100, 24);
-});
+  await chooseCommand(reopened, "analyze-jd");
+  await chooseCommand(reopened, "requirements");
+  await reopened.key("\r");
+  await reopened.key("\u0013");
+  await clickText(reopened, "确认并保存岗位要求");
+  expect(store.getJob(job.id)?.requirements?.items[0]?.text).toBe("熟悉 Vue");
+  expect(store.getJob(job.id)?.requirements?.status).toBe("confirmed");
+  expect(calls).toBe(2);
+  captureFrame(reopened, "requirements-image-confirmed-dark", 100, 24);
+}, 15000);
 
 it.each([
   [120, 36, "dark"],
@@ -1260,7 +1304,7 @@ async function chooseCommand(app: Awaited<ReturnType<typeof screen>>, id: string
   const { commands } = await import("./commands.ts");
   await app.key("\u001b[A".repeat(commands.length));
   const index = commands.findIndex((item) => item.id === id);
-  for (let i = 0; i < index; i++) await app.key("\u001b[B");
+  if (index > 0) await app.key("\u001b[B".repeat(index));
   await app.key("\r");
 }
 it("restores submitted messages, command history and a pending panel without running restored commands or executions", async () => {
@@ -1872,3 +1916,218 @@ describe("Windows Terminal acceptance feedback", () => {
     expect(app.lastFrame()).not.toContain("面板文字");
   });
 });
+
+function requirementsFixture() {
+  const text = "熟悉 Vue；TypeScript 加分；本科；团队协作";
+  const job = store.createJob("要求岗位", {
+    text,
+    material: [{ kind: "text", text, importMethod: "paste" }],
+    transcriptions: [],
+  });
+  const document = { kind: "job" as const, id: job.id, revision: job.revision };
+  const items: Requirement[] = ["Vue", "TypeScript", "团队协作"].map((quote, i) => ({
+    id: `r${i}`,
+    category: i === 1 ? "preferred" : i === 2 ? "responsibility" : "required",
+    basis: i === 2 ? "inferred" : "explicit",
+    text: quote,
+    reason: "请核对原文和推断",
+    citations: [
+      { document, start: text.indexOf(quote), end: text.indexOf(quote) + quote.length, quote },
+    ],
+  }));
+  return { job, items };
+}
+function requirementsProvider() {
+  store.saveProvider({
+    type: "openai-compatible",
+    endpoint: "https://example.test/v1",
+    model: "test",
+    credential: { kind: "none" },
+    sendingScope: "conversation",
+    capabilities: {
+      streaming: "supported",
+      structuredOutput: "supported",
+      cancellation: "supported",
+      imageInput: "unknown",
+    },
+  });
+}
+it("P2.2 generates, edits, deletes, discusses, supplements and uniformly confirms only the owning job", async () => {
+  requirementsProvider();
+  const { job, items } = requirementsFixture();
+  let calls = 0;
+  const stream: ProviderStream = async function* (request) {
+    calls++;
+    expect(request.purpose).toBe("job-requirements");
+    expect(request.facts).toEqual([]);
+    if (calls === 2) expect(request.instruction).toContain("熟悉 Vue 开发");
+    yield {
+      type: "result",
+      result: {
+        kind: "job-requirements",
+        text: "岗位要求待核对",
+        items:
+          calls === 1
+            ? items
+            : items.map((item) =>
+                item.id === "r2" ? { ...item, basis: "explicit", text: "需要团队协作能力" } : item,
+              ),
+        questions: [],
+      },
+    };
+  };
+  const app = await screen(undefined, undefined, stream);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "要求岗位");
+  await chooseCommand(app, "analyze-jd");
+  expect(calls).toBe(1);
+  expect(store.getJob(job.id)?.requirements).toBeNull();
+  expect(store.getSession(job.sessionId)?.tasks.at(-1)?.task.state.status).toBe("succeeded");
+  await chooseCommand(app, "requirements");
+  await app.key("\u001b[B");
+  await app.key("\r");
+  await app.key("\u0001");
+  await app.key(paste(requirementText(items[0]!).replace("要求：Vue", "要求：熟悉 Vue 开发")));
+  await app.key("\r");
+  await app.key("\u001b[B".repeat(2));
+  await app.key("\r");
+  expect(
+    store.getSession(job.sessionId)?.interaction?.progress["requirement/r1"]?.answer,
+  ).toMatchObject({ decision: "exclude" });
+  await clickText(app, "讨论");
+  await app.key("请明确团队协作只是推断");
+  await app.key("\r");
+  expect(calls).toBe(2);
+  const revised = store.getSession(job.sessionId)!;
+  expect(revised.interaction?.progress["requirement/r0"]?.answer).toMatchObject({
+    decision: "edit",
+  });
+  expect(revised.interaction?.progress["requirement/r1"]?.answer).toMatchObject({
+    decision: "exclude",
+  });
+  expect(revised.interaction?.progress["requirement/r2"]?.answer).toBeNull();
+  expect(revised.requirementsReview?.items[2]?.basis).toBe("inferred");
+  await chooseCommand(app, "plan");
+  await app.key("\r");
+  await clickText(app, "编辑回答");
+  await app.key(paste("分类：硬性条件\n依据：JD 明示\n要求：本科\n原文：本科"));
+  await app.key("\r");
+  captureFrame(app, "requirements-summary-dark", 100, 24);
+  expect(app.lastFrame()).toContain("确认并保存岗位要求");
+  await clickText(app, "确认并保存岗位要求");
+  const saved = store.getJob(job.id)!;
+  expect(saved.requirements?.items.map((item) => item.text)).toEqual([
+    "熟悉 Vue 开发",
+    "需要团队协作能力",
+    "本科",
+  ]);
+  expect(saved.requirements?.status).toBe("confirmed");
+  expect(store.listFacts()).toEqual([]);
+  captureFrame(app, "requirements-confirmed-dark", 100, 24);
+}, 15000);
+it.each(["dark", "light", "none"] as const)(
+  "P2.2 retains manual drafts and review controls through small windows and restart (%s)",
+  async (theme) => {
+    const { job, items } = requirementsFixture();
+    const review = prepareRequirements(job, store.requirementDocuments(job), items, []);
+    store.saveSession({
+      ...store.openJobSession(job.id),
+      requirementsReview: review,
+      interaction: requirementsInteraction(review),
+    });
+    const app = await screen();
+    if (theme !== "dark") {
+      await chooseCommand(app, "settings");
+      await clickText(app, theme === "light" ? "浅色" : "无彩色");
+    }
+    await chooseCommand(app, "jobs");
+    await clickText(app, "要求岗位");
+    await chooseCommand(app, "requirements");
+    for (const [columns, rows] of [
+      [120, 36],
+      [80, 24],
+      [60, 18],
+      [24, 12],
+    ]) {
+      await app.resize(columns!, rows!);
+      for (let i = 0; i <= items.length; i++) await app.key("\u001b[D");
+      captureFrame(app, `requirements-review-${theme}`, columns!, rows!);
+      await app.key("\u0013");
+      captureFrame(app, `requirements-summary-${theme}`, columns!, rows!);
+      expect(app.lastFrame()).toContain("确认并保存岗位要求");
+      await app.key("\u001b[D");
+    }
+    await app.resize(100, 24);
+    await app.key("\u001b");
+    await chooseCommand(app, "requirements");
+    await app.key("\u0013");
+    await clickText(app, "确认并保存岗位要求");
+    expect(store.getJob(job.id)?.requirements).toBeNull();
+    expect(store.getSession(job.sessionId)?.interaction?.error).toContain("待回答");
+    await act(async () => app.unmount());
+    const reopened = await screen();
+    await chooseCommand(reopened, "jobs");
+    await clickText(reopened, "要求岗位");
+    await chooseCommand(reopened, "requirements");
+    expect(store.getSession(job.sessionId)?.requirementsReview?.id).toBe(review.id);
+    expect(reopened.lastFrame()).toContain("确认并保存岗位要求");
+  },
+  15000,
+);
+it("P2.2 offers manual additions without a provider and never submits them before final confirmation", async () => {
+  const { job } = requirementsFixture();
+  const app = await screen();
+  await chooseCommand(app, "jobs");
+  await clickText(app, "要求岗位");
+  await chooseCommand(app, "analyze-jd");
+  expect(app.lastFrame()).toContain("未配置模型");
+  await chooseCommand(app, "requirements");
+  await clickText(app, "编辑回答");
+  await app.key(paste("分类：必需项\n依据：JD 明示\n要求：Vue\n原文：Vue"));
+  await app.key("\u001b");
+  await app.key("\u001b");
+  await act(async () => app.unmount());
+  const reopened = await screen();
+  await chooseCommand(reopened, "jobs");
+  await clickText(reopened, "要求岗位");
+  await chooseCommand(reopened, "requirements");
+  await clickText(reopened, "编辑回答");
+  expect(reopened.lastFrame()).toContain("要求：Vue");
+  await reopened.key("\r");
+  expect(store.getJob(job.id)?.requirements).toBeNull();
+  await clickText(reopened, "确认并保存岗位要求");
+  expect(store.getJob(job.id)?.requirements?.items).toHaveLength(1);
+  expect(store.getSession(job.sessionId)?.tasks).toEqual([]);
+}, 15000);
+it("P2.2 background requirement completion stays with its job and leaves the active page unchanged", async () => {
+  requirementsProvider();
+  const { job, items } = requirementsFixture();
+  const other = store.createJob("其他岗位");
+  let release: (() => void) | undefined;
+  const stream: ProviderStream = async function* () {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    yield {
+      type: "result",
+      result: { kind: "job-requirements", text: "原岗位要求", items, questions: [] },
+    };
+  };
+  const app = await screen(undefined, undefined, stream);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "要求岗位");
+  await chooseCommand(app, "analyze-jd");
+  await clickText(app, "返回岗位列表");
+  await clickText(app, "其他岗位");
+  await chooseCommand(app, "me");
+  await app.key("其他岗位的草稿");
+  const frame = app.lastFrame();
+  await act(async () => {
+    release?.();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(app.lastFrame()).toBe(frame);
+  expect(store.getSession(job.sessionId)?.requirementsReview?.items).toHaveLength(3);
+  expect(store.getSession(other.sessionId)?.requirementsReview).toBeNull();
+  expect(store.getJob(job.id)?.requirements).toBeNull();
+}, 15000);

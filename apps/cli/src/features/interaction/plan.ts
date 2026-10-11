@@ -35,7 +35,7 @@ export const InteractionPlanSchema = z
     id: IdSchema,
     revision: RevisionSchema,
     target: z.strictObject({
-      kind: z.enum(["profile", "resume"]),
+      kind: z.enum(["profile", "resume", "job"]),
       label: TextSchema,
       scope: TextSchema,
     }),

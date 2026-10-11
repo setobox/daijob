@@ -34,7 +34,15 @@ import { MessageContentSchema } from "../sources/assets.ts";
 import { ProfileDraftSchema, type ProfileDraft } from "./modern.ts";
 import { JobSchema, JobEditSchema, type Job } from "../jobs/contracts.ts";
 import type { Workspace } from "../../domain/revisions.ts";
+import { expireTask } from "../tasks/lifecycle.ts";
 import { validateProfileDraft } from "./document.ts";
+
+import {
+  requirementsInteraction,
+  reviewedRequirements,
+  validateRequirements,
+  type RequirementDocument,
+} from "../jobs/requirements.ts";
 
 const applicationId = 0x444a4f42;
 const schemaVersion = 9;
@@ -247,10 +255,112 @@ export class ProfileStore {
         throw new Error("岗位已变更；草稿已保留，请重新核对后保存");
       if (JSON.stringify({ name: previous.name, jd: previous.jd }) === JSON.stringify(fields))
         return previous;
-      const job = JobSchema.parse({ ...previous, ...fields, revision: previous.revision + 1 });
+      const job = JobSchema.parse({
+        ...previous,
+        ...fields,
+        revision: previous.revision + 1,
+        requirements:
+          previous.requirements && JSON.stringify(fields.jd) !== JSON.stringify(previous.jd)
+            ? { ...previous.requirements, status: "stale" }
+            : previous.requirements,
+      });
       this.validateJob(job);
       this.insert("job_revisions", job);
       return job;
+    });
+  }
+  requirementDocuments(job: Job): RequirementDocument[] {
+    if (!job.jd) throw new Error("请先核对并保存 JD");
+    const documents: RequirementDocument[] = [
+      {
+        ref: { kind: "job", id: job.id, revision: job.revision },
+        label: "已核对 JD",
+        text: job.jd.text,
+      },
+    ];
+    for (const ref of [
+      ...job.jd.transcriptions,
+      ...job.jd.material.flatMap((part) =>
+        part.kind === "text" && part.source ? [part.source] : [],
+      ),
+    ]) {
+      if (documents.some((doc) => doc.ref.kind === "source" && doc.ref.id === ref.id)) continue;
+      const source = this.getSource(ref.id, ref.revision);
+      if (!source) throw new Error("岗位原始来源缺失");
+      documents.push({
+        ref: { kind: "source", ...ref },
+        label: source.origin.kind === "image-transcription" ? "图片识别文本" : "原始文字",
+        text: source.text,
+      });
+    }
+    return documents;
+  }
+  submitRequirementsReview(
+    input: unknown,
+    revision: number,
+    decision: "confirm" | "reject" = "confirm",
+  ): Session {
+    const requested = SessionSchema.parse(input);
+    return this.transaction(() => {
+      const stored = this.getSession(requested.id);
+      const review = stored?.requirementsReview;
+      const panel = requested.interaction;
+      if (
+        !stored ||
+        !review ||
+        !panel ||
+        review.id !== requested.requirementsReview?.id ||
+        review.revision !== revision ||
+        panel.plan.id !== review.id ||
+        panel.plan.revision !== revision
+      )
+        throw new Error("岗位要求计划版本已变化；整批未提交");
+      if (review.submission) return stored;
+      if (
+        stored.revision !== requested.revision ||
+        JSON.stringify(requested.requirementsReview) !== JSON.stringify(review) ||
+        stored.interaction?.status !== "pending" ||
+        panel.status !== "pending" ||
+        JSON.stringify(stored.interaction.plan) !== JSON.stringify(panel.plan) ||
+        JSON.stringify(panel.plan) !== JSON.stringify(requirementsInteraction(review).plan)
+      )
+        throw new Error("会话或岗位要求计划已变化；整批未提交");
+      let interaction: Interaction;
+      if (decision === "reject") interaction = abandonInteraction(panel);
+      else {
+        if (panel.index !== panel.plan.questions.length || panel.summaryRevision !== revision)
+          throw new Error("请先核对最终汇总");
+        if (!inputsAreCurrent(review.inputs, this.currentInputs(review.inputs)))
+          throw new Error("JD 或来源已过期，请重新拆解；审阅选择已保留");
+        const job = this.getJob(review.job.id);
+        if (!job || job.sessionId !== stored.id || job.revision !== review.job.revision)
+          throw new Error("岗位修订已变化");
+        const items = reviewedRequirements(review, panel, this.requirementDocuments(job));
+        interaction = confirmInteraction(panel, revision, review.inputs);
+        const next = JobSchema.parse({
+          ...job,
+          revision: job.revision + 1,
+          requirements: {
+            review: { id: review.id, revision },
+            job: review.job,
+            inputs: review.inputs,
+            status: "confirmed",
+            items,
+          },
+        });
+        this.validateJob(next);
+        this.insert("job_revisions", next);
+      }
+      return this.writeSession(
+        SessionSchema.parse({
+          ...requested,
+          interaction,
+          requirementsReview: {
+            ...review,
+            submission: decision === "confirm" ? "confirmed" : "rejected",
+          },
+        }),
+      );
     });
   }
   private validateSessionWorkspace(session: Session): void {
@@ -264,6 +374,34 @@ export class ProfileStore {
     if (session?.workspace.kind !== "job" || session.workspace.jobId !== job.id)
       throw new Error("岗位与会话关联无效");
     if (job.jd) this.validateJD(job.jd);
+    if (job.requirements) {
+      const bundle = job.requirements;
+      const row = this.read("job_revisions", bundle.job.id, bundle.job.revision);
+      const basis = row ? this.decode(row, JobSchema) : undefined;
+      if (
+        !basis ||
+        basis.id !== job.id ||
+        basis.revision >= job.revision ||
+        (bundle.status === "confirmed" && JSON.stringify(basis.jd) !== JSON.stringify(job.jd))
+      )
+        throw new Error("已确认岗位要求的 JD 修订无效");
+      const documents = this.requirementDocuments(basis);
+      if (
+        bundle.inputs.length !== documents.length ||
+        !inputsAreCurrent(
+          bundle.inputs,
+          documents.map((doc) => doc.ref),
+        )
+      )
+        throw new Error("已确认岗位要求的输入快照无效");
+      validateRequirements(bundle.items, documents);
+      if (
+        bundle.inputs.some(
+          (ref) => ref.kind === "source" && this.getSource(ref.id)?.revision !== ref.revision,
+        )
+      )
+        bundle.status = "stale";
+    }
   }
   private validateJD(jd: NonNullable<Job["jd"]>): void {
     const images = jd.material.flatMap((part) => (part.kind === "image" ? [part.asset] : []));
@@ -328,7 +466,17 @@ export class ProfileStore {
           throw new Error("恢复草稿与当前会话修订冲突；恢复文件已保留，请核对其他进程");
         if (recovery.revision === stored.revision) base = recovery;
       }
-      const restored = restoreSession(base);
+      const restored = restoreSession(this.refreshJobInputs(base));
+      if (
+        restored.requirementsReview &&
+        !restored.requirementsReview.submission &&
+        restored.interaction?.plan.id === restored.requirementsReview.id &&
+        !inputsAreCurrent(
+          restored.requirementsReview.inputs,
+          this.currentInputs(restored.requirementsReview.inputs),
+        )
+      )
+        restored.interaction.error = "恢复的岗位要求依据已过期；答案与编辑已保留，请放弃后重新拆解";
       if (
         restored.profileReview &&
         !restored.profileReview.submission &&
@@ -359,7 +507,7 @@ export class ProfileStore {
     if (!row) return undefined;
     const session = this.decode(row, SessionSchema);
     this.validateMessageSources(session);
-    return session;
+    return this.refreshJobInputs(session);
   }
 
   saveSession(input: unknown): Session {
@@ -616,7 +764,28 @@ export class ProfileStore {
     });
   }
 
-  private writeSession(session: Session): Session {
+  private refreshJobInputs(session: Session): Session {
+    return {
+      ...session,
+      tasks: session.tasks.map((value) => {
+        if (
+          !value.task.inputs.some((ref) => ref.kind === "job") ||
+          inputsAreCurrent(value.task.inputs, this.currentInputs(value.task.inputs))
+        )
+          return value;
+        const task = expireTask(value.task);
+        return {
+          ...value,
+          task,
+          ...(value.execution && task.state.status === "expired"
+            ? { execution: { ...value.execution, phase: "expired" as const } }
+            : {}),
+        };
+      }),
+    };
+  }
+  private writeSession(input: Session): Session {
+    const session = this.refreshJobInputs(input);
     this.validateSessionWorkspace(session);
     const previous = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(session.id);
     if (
@@ -635,6 +804,50 @@ export class ProfileStore {
   }
 
   private validateMessageSources(session: Session): void {
+    if (session.requirementsReview) {
+      const review = session.requirementsReview;
+      const row = this.read("job_revisions", review.job.id, review.job.revision);
+      const job = row ? this.decode(row, JobSchema) : undefined;
+      if (!job || job.sessionId !== session.id) throw new Error("岗位要求来源归属无效");
+      const documents = this.requirementDocuments(job);
+      if (
+        review.inputs.length !== documents.length ||
+        !inputsAreCurrent(
+          review.inputs,
+          documents.map((doc) => doc.ref),
+        )
+      )
+        throw new Error("岗位要求输入快照无效");
+      validateRequirements(review.items, documents);
+      if (review.submission === "confirmed") {
+        const receipts = this.db
+          .prepare("SELECT * FROM job_revisions WHERE id = ?")
+          .all(job.id)
+          .map((row) => this.decode(row, JobSchema).requirements)
+          .filter(
+            (bundle) =>
+              bundle?.review.id === review.id && bundle.review.revision === review.revision,
+          );
+        if (!receipts.length) throw new Error("岗位要求确认记录缺失");
+        if (session.interaction?.plan.id === review.id) {
+          const selected = reviewedRequirements(
+            review,
+            { ...session.interaction, status: "pending" },
+            documents,
+          );
+          if (
+            !receipts.some((bundle) => JSON.stringify(bundle?.items) === JSON.stringify(selected))
+          )
+            throw new Error("岗位要求提交内容与审阅选择不一致");
+        }
+      }
+      if (
+        session.interaction?.plan.id === review.id &&
+        JSON.stringify(session.interaction.plan) !==
+          JSON.stringify(requirementsInteraction(review).plan)
+      )
+        throw new Error("岗位要求面板与计划不一致");
+    }
     if (session.jobDraft?.original) this.validateJD(session.jobDraft.original);
     const messages = [
       { content: session.draftContent },

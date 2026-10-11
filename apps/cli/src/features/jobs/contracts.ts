@@ -2,10 +2,13 @@ import { z } from "zod";
 import { IdSchema, RevisionRefSchema, RevisionSchema, TextSchema } from "../../domain/revisions.ts";
 import { MessageContentSchema } from "../sources/assets.ts";
 
+import { ConfirmedRequirementsSchema } from "./requirements.ts";
+
 /** Saved JD text is explicitly reviewed by the user; original material stays immutable. */
 export const JobSchema = RevisionRefSchema.extend({
   kind: z.literal("job"),
   sessionId: IdSchema,
+  requirements: ConfirmedRequirementsSchema.nullable().default(null),
   name: TextSchema,
   jd: z
     .strictObject({

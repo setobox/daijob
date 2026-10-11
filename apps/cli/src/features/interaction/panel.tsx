@@ -119,7 +119,10 @@ export function InteractionPanel({
       );
       addControl("accept", "接受建议");
       addControl("edit", "编辑建议内容");
-      addControl("exclude", "保留原内容（排除）");
+      addControl(
+        "exclude",
+        state.plan.target.kind === "job" ? "删除这条要求（排除）" : "保留原内容（排除）",
+      );
       addControl("source", "查看来源片段");
     } else {
       add(`已记录：${progress?.answer?.kind === "text" ? progress.answer.text : "未回答"}`);
@@ -177,9 +180,11 @@ export function InteractionPanel({
                   ? "确认用途并识别"
                   : demo
                     ? "确认模拟"
-                    : state.plan.target.kind === "profile"
-                      ? "确认并更新个人资料"
-                      : "保存审阅进度",
+                    : state.plan.target.kind === "job"
+                      ? "确认并保存岗位要求"
+                      : state.plan.target.kind === "profile"
+                        ? "确认并更新个人资料"
+                        : "保存审阅进度",
               },
               { id: "previous", label: "返回修改" },
             ]
@@ -481,8 +486,10 @@ export function InteractionPanel({
       <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
         {fit(
           state.status === "completed" && !demo && !purpose
-            ? `已完成 · 更新 ${summary.retained} 项个人资料 · 计划 v${state.plan.revision}`
-            : `${purpose ? "图片用途" : demo ? "本地测试面板" : "资料修改计划"} v${state.plan.revision} · ${state.status === "completed" ? "已完成（未写业务数据）" : state.status === "abandoned" ? "已放弃" : "选择尚未提交"}`,
+            ? state.plan.target.kind === "job"
+              ? `已完成 · 岗位要求已确认 · 计划 v${state.plan.revision}`
+              : `已完成 · 更新 ${summary.retained} 项个人资料 · 计划 v${state.plan.revision}`
+            : `${purpose ? "图片用途" : demo ? "本地测试面板" : state.plan.target.kind === "job" ? "岗位要求核对" : "资料修改计划"} v${state.plan.revision} · ${state.status === "completed" ? "已完成（未写业务数据）" : state.status === "abandoned" ? "已放弃" : "选择尚未提交"}`,
           rect.width,
         )}
       </Text>
