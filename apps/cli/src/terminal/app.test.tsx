@@ -135,6 +135,324 @@ async function screen(
 const paste = (text: string) => `\u001b[200~${text}\u001b[201~`;
 it.each([
   [120, 36, "dark"],
+  [80, 24, "light"],
+  [24, 12, "dark"],
+  [24, 12, "light"],
+] as const)(
+  "P2.1 creates a text JD with no provider and restores job drafts at %ix%i in %s",
+  async (columns, rows, theme) => {
+    const app = await screen();
+    await app.resize(columns, rows);
+    if (theme === "light") {
+      await chooseCommand(app, "settings");
+      await clickText(app, "浅色");
+    }
+    await chooseCommand(app, "new-job");
+    await app.key("甲公司 · 前端");
+    await app.key("\r");
+    await app.key(paste("熟悉 Vue\n负责中文👩‍💻页面开发"));
+    captureFrame(app, `jobs-edit-${theme}`, columns, rows);
+    await app.key("\u0013");
+    const job = store.listJobs()[0]!;
+    expect(job.name).toBe("甲公司 · 前端");
+    expect(job.jd?.text).toBe("熟悉 Vue\n负责中文👩‍💻页面开发");
+    expect(store.getSession(job.sessionId)?.workspace).toEqual({ kind: "job", jobId: job.id });
+    captureFrame(app, `jobs-saved-${theme}`, columns, rows);
+    // Use the current workspace's chat, then visit global facts without changing session.
+    await chooseCommand(app, "chat");
+    await app.key("甲岗位草稿");
+    await chooseCommand(app, "me");
+    expect(app.lastFrame()).toContain("甲岗位草稿");
+    expect(store.getSession(job.sessionId)?.draftContent[0]).toMatchObject({ text: "甲岗位草稿" });
+    captureFrame(app, `jobs-profile-${theme}`, columns, rows);
+    await chooseCommand(app, "general");
+    expect(app.lastFrame()).not.toContain("甲岗位草稿");
+    await chooseCommand(app, "jobs");
+    await clickText(app, "甲公司");
+    expect(app.lastFrame()).toContain("甲岗位草稿");
+    expect(store.listFacts()).toEqual([]);
+    await act(async () => app.unmount());
+    const reopened = await screen();
+    await chooseCommand(reopened, "jobs");
+    await clickText(reopened, "甲公司");
+    expect(reopened.lastFrame()).toContain("甲岗位草稿");
+    expect(store.getSession(job.sessionId)?.tasks).toEqual([]);
+  },
+);
+
+it("P2.1 isolates concurrent job requests and late results, keeping the active page, focus and draft", async () => {
+  store.saveProvider({
+    type: "openai-compatible",
+    endpoint: "https://example.test/v1",
+    model: "test",
+    credential: { kind: "none" },
+    sendingScope: "conversation",
+    capabilities: {
+      streaming: "supported",
+      structuredOutput: "supported",
+      cancellation: "supported",
+      imageInput: "supported",
+    },
+  });
+  const a = store.createJob("甲岗位", {
+    text: "只要求 Vue",
+    material: [{ kind: "text", text: "只要求 Vue", importMethod: "typed" }],
+    transcriptions: [],
+  });
+  const b = store.createJob("乙岗位", {
+    text: "只要求 SQLite",
+    material: [{ kind: "text", text: "只要求 SQLite", importMethod: "typed" }],
+    transcriptions: [],
+  });
+  const requests: Parameters<ProviderStream>[0][] = [];
+  const releases: (() => void)[] = [];
+  const stream: ProviderStream = async function* (request) {
+    requests.push(request);
+    const index = requests.length;
+    await new Promise<void>((resolve) => releases.push(resolve));
+    yield { type: "result", result: { kind: "message", text: `岗位回复${index}` } };
+  };
+  const app = await screen(undefined, undefined, stream);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "甲岗位");
+  await chooseCommand(app, "chat");
+  await app.key("甲的问题");
+  await app.key("\r");
+  await app.key("\u0001");
+  await app.key("甲后续草稿");
+  await chooseCommand(app, "jobs");
+  await clickText(app, "返回岗位列表");
+  await clickText(app, "乙岗位");
+  await chooseCommand(app, "chat");
+  await app.key("乙的问题");
+  await app.key("\r");
+  await app.key("\u0001");
+  await app.key("乙后续草稿");
+  await chooseCommand(app, "me");
+  const before = app.lastFrame();
+  await act(async () => {
+    releases[0]!();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(app.lastFrame()).toBe(before);
+  expect(store.getSession(a.sessionId)?.messages.at(-1)?.text).toBe("岗位回复1");
+  expect(
+    store.getSession(b.sessionId)?.messages.some((message) => message.text === "岗位回复1"),
+  ).toBe(false);
+  expect(requests[0]?.instruction).toContain("只要求 Vue");
+  expect(requests[1]?.instruction).toContain("只要求 SQLite");
+  expect(JSON.stringify(requests[1])).not.toContain("Vue");
+  expect(JSON.stringify(requests[1])).not.toContain("甲的问题");
+  expect(store.getSession(a.sessionId)?.tasks[0]?.task.inputs).toContainEqual({
+    kind: "job",
+    id: a.id,
+    revision: 1,
+  });
+  await act(async () => {
+    releases[1]!();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(app.lastFrame()).toContain("姓名");
+  expect(app.lastFrame()).toContain("乙后续草稿");
+  await chooseCommand(app, "jobs");
+  await clickText(app, "返回岗位列表");
+  await clickText(app, "甲岗位");
+  expect(app.lastFrame()).toContain("甲后续草稿");
+  expect(store.getSession(b.sessionId)?.tasks[0]?.task.state.status).toBe("succeeded");
+});
+
+it("P2.1 preserves the user's JD draft on write failure or stale revision, then allows a fresh edit", async () => {
+  const job = store.createJob("冲突岗位", {
+    text: "原始 JD",
+    material: [{ kind: "text", text: "原始 JD", importMethod: "paste" }],
+    transcriptions: [],
+  });
+  const app = await screen();
+  await chooseCommand(app, "jobs");
+  await clickText(app, "冲突岗位");
+  await clickText(app, "编辑名称与 JD");
+  await app.key("\u0001");
+  await app.key("本人修改 JD");
+  const db = new DatabaseSync(store.filename);
+  try {
+    db.exec(
+      "CREATE TRIGGER fail_job BEFORE INSERT ON job_revisions BEGIN SELECT RAISE(ABORT, 'write failed'); END",
+    );
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("本人修改 JD");
+    expect(store.getJob(job.id)?.revision).toBe(1);
+    db.exec("DROP TRIGGER fail_job");
+    store.saveJob(job.id, 1, { name: job.name, jd: { ...job.jd!, text: "其他进程的新 JD" } });
+    await app.key("\u0013");
+    expect(app.lastFrame()).toContain("岗位已变更");
+    expect(app.lastFrame()).toContain("本人修改 JD");
+    expect(store.getJob(job.id)?.jd?.text).toBe("其他进程的新 JD");
+    await app.key("\u001b");
+    await clickText(app, "放弃未保存的 JD 草稿");
+    await clickText(app, "编辑名称与 JD");
+    expect(app.lastFrame()).toContain("其他进程的新 JD");
+    await app.key("\u0001");
+    await app.key("核对后的 JD");
+    await app.key("\u0013");
+    expect(store.getJob(job.id)?.revision).toBe(3);
+    expect(store.getJob(job.id, 2)?.jd?.text).toBe("其他进程的新 JD");
+  } finally {
+    db.close();
+  }
+});
+
+it("P2.1 imports a text JD without a model and scrolls a long review independently", async () => {
+  const job = store.createJob("文字岗位");
+  const path = join(directory, "jd.md");
+  const text = Array.from({ length: 40 }, (_, i) => `岗位原文第${i + 1}行`).join("\n");
+  writeFileSync(path, text);
+  const app = await screen();
+  await app.resize(80, 24);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "文字岗位");
+  await chooseCommand(app, "chat");
+  await app.key(paste(`"${path}"`));
+  const corrected = text.replace("第40行", "第40行（本人纠正）");
+  await app.key("\u000f");
+  await app.key("\u0001");
+  await app.key(paste(corrected));
+  await app.key("\u0013");
+  await chooseCommand(app, "jobs");
+  await clickText(app, "将聊天输入作为文字 JD 核对");
+  expect(app.lastFrame()).toContain("岗位原文第40行");
+  for (let i = 0; i < 15; i++) await app.mouse({ kind: "wheel", x: 4, y: 8, direction: -1 });
+  expect(app.lastFrame()).toContain("岗位原文第1行");
+  captureFrame(app, "jobs-long-review-dark", 80, 24);
+  await app.key("\u0013");
+  expect(store.getJob(job.id)?.jd?.text).toBe(corrected);
+  const material = store.getJob(job.id)!.jd!.material[0]!;
+  expect(material.kind).toBe("text");
+  if (material.kind === "text") expect(store.getSource(material.source!.id)?.text).toBe(text);
+  expect(store.getSession(job.sessionId)?.tasks).toEqual([]);
+});
+
+it("P2.1 expires a running request after JD revision changes and does not apply its result", async () => {
+  store.saveProvider({
+    type: "openai-compatible",
+    endpoint: "https://example.test/v1",
+    model: "test",
+    credential: { kind: "none" },
+    sendingScope: "conversation",
+    capabilities: {
+      streaming: "supported",
+      structuredOutput: "supported",
+      cancellation: "supported",
+      imageInput: "supported",
+    },
+  });
+  const job = store.createJob("修订岗位");
+  let release: (() => void) | undefined;
+  const stream: ProviderStream = async function* () {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    yield { type: "result", result: { kind: "message", text: "旧 JD 结果" } };
+  };
+  const app = await screen(undefined, undefined, stream);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "修订岗位");
+  await chooseCommand(app, "chat");
+  await app.key("读取当前岗位");
+  await app.key("\r");
+  store.saveJob(job.id, 1, {
+    name: "修订岗位",
+    jd: {
+      text: "改为 Vue",
+      material: [{ kind: "text", text: "改为 Vue", importMethod: "typed" }],
+      transcriptions: [],
+    },
+  });
+  await act(async () => {
+    release!();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(store.getSession(job.sessionId)?.tasks[0]?.task.state.status).toBe("expired");
+  expect(
+    store.getSession(job.sessionId)?.messages.some((message) => message.text === "旧 JD 结果"),
+  ).toBe(false);
+});
+
+it("P2.1 gates screenshot recognition, reviews corrections, and keeps raw transcription with the JD", async () => {
+  store.saveProvider({
+    type: "openai-compatible",
+    endpoint: "https://example.test/v1",
+    model: "test",
+    credential: { kind: "none" },
+    sendingScope: "conversation",
+    capabilities: {
+      streaming: "supported",
+      structuredOutput: "supported",
+      cancellation: "supported",
+      imageInput: "supported",
+    },
+  });
+  const job = store.createJob("截图岗位");
+  const path = join(directory, "jd.png");
+  writeFileSync(
+    path,
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S8AAAAASUVORK5CYII=",
+      "base64",
+    ),
+  );
+  let calls = 0;
+  const stream: ProviderStream = async function* (request) {
+    calls++;
+    const image = request.messages[0]!.content.find((part) => part.kind === "image")!;
+    yield {
+      type: "result",
+      result: {
+        kind: "extraction",
+        text: "请核对识别文字",
+        transcriptions: [{ asset: image.asset, text: "熟悉 Vne" }],
+        candidates: [],
+        questions: [],
+      },
+    };
+  };
+  const app = await screen(undefined, undefined, stream);
+  await chooseCommand(app, "jobs");
+  await clickText(app, "截图岗位");
+  await chooseCommand(app, "chat");
+  await app.key(paste(`"${path}"`));
+  await app.key("\r");
+  expect(calls).toBe(0);
+  await app.key("\u001b[B");
+  await app.key("\r"); // Job purpose, then explicit submission.
+  await app.key("\u001b[B".repeat(2));
+  await app.key("\r");
+  expect(calls).toBe(1);
+  expect(store.getJob(job.id)?.jd).toBeNull();
+  await chooseCommand(app, "review-jd");
+  expect(app.lastFrame()).toContain("熟悉 Vne");
+  await app.key("\u0001");
+  await app.key("熟悉 Vue");
+  await app.key("\u001b"); // Leaving review does not save JD.
+  expect(store.getJob(job.id)?.jd).toBeNull();
+  await act(async () => app.unmount());
+  const reopened = await screen(undefined, undefined, stream);
+  await chooseCommand(reopened, "jobs");
+  await clickText(reopened, "截图岗位");
+  await clickText(reopened, "继续未保存的 JD 草稿");
+  expect(reopened.lastFrame()).toContain("熟悉 Vue");
+  await reopened.key("\u0013");
+  const saved = store.getJob(job.id)!;
+  expect(saved.jd?.text).toBe("熟悉 Vue");
+  expect(saved.jd?.material.some((part) => part.kind === "image")).toBe(true);
+  const source = saved.jd!.transcriptions[0]!;
+  expect(store.getSource(source.id, source.revision)?.text).toBe("熟悉 Vne");
+  expect(calls).toBe(1);
+  expect(store.listFacts()).toEqual([]);
+  captureFrame(reopened, "jobs-image-reviewed-dark", 100, 24);
+});
+
+it.each([
+  [120, 36, "dark"],
   [80, 24, "dark"],
   [60, 18, "dark"],
   [24, 12, "dark"],
@@ -866,7 +1184,7 @@ describe("page shell", () => {
     expect(app.lastFrame()).toContain("姓名：________");
     expect(app.lastFrame()).toContain("中文👩‍💻草稿");
     await app.mouse({ kind: "click", x: 15, y: workspaceLayout(100, 24).navigation.y });
-    expect(app.lastFrame()).toContain("待 P2 实现");
+    expect(app.lastFrame()).toContain("岗位列表");
     await app.key("\u001b");
     expect(app.lastFrame()).toContain("中文👩‍💻草稿");
     expect(app.lastFrame()).not.toContain("焦点：");
@@ -966,7 +1284,7 @@ it("restores submitted messages, command history and a pending panel without run
   await second.key("\u001b[D");
   expect(second.lastFrame()).toContain("项目选择与排序");
 });
-it("excludes unsent drafts and form edits from persistence and clears input history explicitly", async () => {
+it("restores unsent drafts without adding history and clears input history explicitly", async () => {
   const first = await screen();
   await first.key("未发送草稿");
   await chooseCommand(first, "settings");
@@ -975,7 +1293,8 @@ it("excludes unsent drafts and form edits from persistence and clears input hist
     cleanup();
   });
   const second = await screen();
-  expect(second.lastFrame()).not.toContain("未发送草稿");
+  expect(second.lastFrame()).toContain("未发送草稿");
+  await second.key("\u0001");
   await second.key("/settings");
   await second.key("\r");
   expect(store.getSession(store.openGeneralSession().id)?.history).toEqual(["/settings"]);
@@ -1059,7 +1378,7 @@ describe("chat input and temporary conversation", () => {
     await app.mouse({ kind: "click", x: 4, y: 21 });
     await app.key("保留后台草稿");
     await app.tick(5000);
-    expect(app.lastFrame()).toContain("待 P2 实现");
+    expect(app.lastFrame()).toContain("岗位列表");
     expect(app.lastFrame()).toContain("保留后台草稿");
     expect(app.lastFrame()).not.toContain("── 对话");
     await app.key("继续");
@@ -1509,13 +1828,7 @@ describe("Windows Terminal acceptance feedback", () => {
     const app = await screen();
     await app.resize(columns, rows);
     await app.key("导航草稿");
-    for (const text of [
-      "姓名：________",
-      "岗位功能待 P2",
-      "简历功能待 P2",
-      "显示设置",
-      "通用对话",
-    ]) {
+    for (const text of ["姓名：________", "岗位列表", "简历功能待 P2", "显示设置", "通用对话"]) {
       await app.key("\t");
       expect(app.lastFrame()).toContain(text);
       expect(app.lastFrame()).toContain("导航草稿");
@@ -1534,7 +1847,7 @@ describe("Windows Terminal acceptance feedback", () => {
     await app.key("\u0001");
     await app.key("新名称👩‍💻");
     await app.key("\t");
-    expect(app.lastFrame()).toContain("岗位功能待 P2");
+    expect(app.lastFrame()).toContain("岗位列表");
     expect(store.listFacts()[0]?.content).toMatchObject({ value: "新名称👩‍💻" });
     await chooseCommand(app, "personal");
     expect(app.lastFrame()).toContain("新名称👩‍💻");

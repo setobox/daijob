@@ -14,6 +14,7 @@ import { MessageContentSchema } from "../sources/assets.ts";
 import { ExecutionMetadataSchema } from "../tasks/execution.ts";
 import { ExtractionIntentSchema, ExtractionBatchSchema } from "../sources/extraction.ts";
 import { ProfileReviewSchema, reviewedProposals } from "../proposals/review.ts";
+import { JobDraftDataSchema } from "../jobs/contracts.ts";
 
 const EditorSchema = z
   .strictObject({
@@ -125,6 +126,8 @@ export const SessionSchema = z
     extractionIntent: ExtractionIntentSchema.nullable().default(null),
     extractions: z.array(ExtractionBatchSchema).default([]),
     profileReview: ProfileReviewSchema.nullable().default(null),
+    jobDraft: JobDraftDataSchema.nullable().default(null),
+    draftContent: MessageContentSchema.default([]),
   })
   .superRefine((session, ctx) => {
     const review = session.profileReview;
@@ -185,6 +188,8 @@ export function newSession(): Session {
     extractionIntent: null,
     extractions: [],
     profileReview: null,
+    jobDraft: null,
+    draftContent: [],
   };
 }
 export function restoreSession(session: Session): Session {
