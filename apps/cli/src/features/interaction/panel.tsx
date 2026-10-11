@@ -42,6 +42,7 @@ export function InteractionPanel({
   onNavigate,
   finalContents = {},
   importPreviews = {},
+  presentation,
 }: {
   state: Interaction;
   rect: Rect;
@@ -54,6 +55,9 @@ export function InteractionPanel({
   onNavigate: (direction: -1 | 1) => void;
   finalContents?: Record<string, string>;
   importPreviews?: Record<string, { before: string; after: string }>;
+  presentation?:
+    | { title: string; confirm: string; completed: string; blocked?: string }
+    | undefined;
 }) {
   const dragging = useRef(false);
   const colors = useColors();
@@ -175,16 +179,19 @@ export function InteractionPanel({
         : !question
           ? [
               {
-                id: "confirm",
-                label: purpose
-                  ? "确认用途并识别"
-                  : demo
-                    ? "确认模拟"
-                    : state.plan.target.kind === "job"
-                      ? "确认并保存岗位要求"
-                      : state.plan.target.kind === "profile"
-                        ? "确认并更新个人资料"
-                        : "保存审阅进度",
+                id: presentation?.blocked ? "blocked" : "confirm",
+                label:
+                  presentation?.blocked ??
+                  presentation?.confirm ??
+                  (purpose
+                    ? "确认用途并识别"
+                    : demo
+                      ? "确认模拟"
+                      : state.plan.target.kind === "job"
+                        ? "确认并保存岗位要求"
+                        : state.plan.target.kind === "profile"
+                          ? "确认并更新个人资料"
+                          : "保存审阅进度"),
               },
               { id: "previous", label: "返回修改" },
             ]
@@ -485,11 +492,13 @@ export function InteractionPanel({
     <Box width={rect.width} height={rect.height} flexDirection="column">
       <Text wrap="truncate" {...(colors.muted ? { color: colors.muted } : {})}>
         {fit(
-          state.status === "completed" && !demo && !purpose
-            ? state.plan.target.kind === "job"
-              ? `已完成 · 岗位要求已确认 · 计划 v${state.plan.revision}`
-              : `已完成 · 更新 ${summary.retained} 项个人资料 · 计划 v${state.plan.revision}`
-            : `${purpose ? "图片用途" : demo ? "本地测试面板" : state.plan.target.kind === "job" ? "岗位要求核对" : "资料修改计划"} v${state.plan.revision} · ${state.status === "completed" ? "已完成（未写业务数据）" : state.status === "abandoned" ? "已放弃" : "选择尚未提交"}`,
+          presentation
+            ? `${presentation.title} v${state.plan.revision} · ${state.status === "completed" ? presentation.completed : state.status === "abandoned" ? "已放弃" : "选择尚未提交"}`
+            : state.status === "completed" && !demo && !purpose
+              ? state.plan.target.kind === "job"
+                ? `已完成 · 岗位要求已确认 · 计划 v${state.plan.revision}`
+                : `已完成 · 更新 ${summary.retained} 项个人资料 · 计划 v${state.plan.revision}`
+              : `${purpose ? "图片用途" : demo ? "本地测试面板" : state.plan.target.kind === "job" ? "岗位要求核对" : "资料修改计划"} v${state.plan.revision} · ${state.status === "completed" ? "已完成（未写业务数据）" : state.status === "abandoned" ? "已放弃" : "选择尚未提交"}`,
           rect.width,
         )}
       </Text>

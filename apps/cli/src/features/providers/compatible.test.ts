@@ -38,6 +38,29 @@ const input: ProviderRequest = {
     },
   ],
 };
+it("transports the job suggestion schema and validates a complete question-only response", async () => {
+  const result = {
+    kind: "job-suggestions",
+    text: "资料不足",
+    items: [],
+    questions: [{ id: "q", requirements: ["r"], text: "请补充个人实践依据" }],
+  };
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      response(frame(JSON.stringify(result)) + frame(null, "stop") + "data: [DONE]\r\n\r\n"),
+    );
+  const events = await collect(compatibleProvider({ fetch: send, env: { TEST_KEY: "test" } }), {
+    ...input,
+    purpose: "job-suggestions",
+    instruction: "岗位要求 r",
+  });
+  expect(events.at(-1)).toEqual({ type: "result", result });
+  const body = send.mock.calls[0]?.[1]?.body;
+  expect(body).toContain("job-suggestions");
+  expect(body).toContain("self-assessment");
+  expect(body).toContain("岗位要求 r");
+});
 function frame(content: string | null, finish: string | null = null) {
   return `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: finish }] })}\r\n\r\n`;
 }

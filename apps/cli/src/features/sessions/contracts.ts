@@ -17,6 +17,7 @@ import { ProfileReviewSchema, reviewedProposals } from "../proposals/review.ts";
 import { JobDraftDataSchema } from "../jobs/contracts.ts";
 
 import { RequirementsReviewSchema } from "../jobs/requirements.ts";
+import { SuggestionReviewSchema, selectedSuggestions } from "../jobs/suggestions.ts";
 
 const EditorSchema = z
   .strictObject({
@@ -129,10 +130,34 @@ export const SessionSchema = z
     extractions: z.array(ExtractionBatchSchema).default([]),
     profileReview: ProfileReviewSchema.nullable().default(null),
     requirementsReview: RequirementsReviewSchema.nullable().default(null),
+    suggestionReview: SuggestionReviewSchema.nullable().default(null),
     jobDraft: JobDraftDataSchema.nullable().default(null),
     draftContent: MessageContentSchema.default([]),
   })
   .superRefine((session, ctx) => {
+    const suggestions = session.suggestionReview;
+    if (suggestions) {
+      if (session.workspace.kind !== "job" || session.workspace.jobId !== suggestions.job.id)
+        ctx.addIssue({ code: "custom", message: "岗位建议归属无效" });
+      if (suggestions.submission && session.interaction?.plan.id === suggestions.id) {
+        if (
+          session.interaction.status !==
+          (suggestions.submission.status === "prepared" ? "completed" : "abandoned")
+        )
+          ctx.addIssue({ code: "custom", message: "建议审阅状态无效" });
+        if (suggestions.submission.status === "prepared")
+          try {
+            if (
+              JSON.stringify(
+                selectedSuggestions(suggestions, session.interaction, suggestions.inputs),
+              ) !== JSON.stringify(suggestions.submission.selected)
+            )
+              ctx.addIssue({ code: "custom", message: "建议选择记录与最终文案不一致" });
+          } catch {
+            ctx.addIssue({ code: "custom", message: "建议选择记录无效" });
+          }
+      }
+    }
     const requirements = session.requirementsReview;
     if (
       requirements &&
@@ -203,6 +228,7 @@ export function newSession(): Session {
     extractions: [],
     profileReview: null,
     requirementsReview: null,
+    suggestionReview: null,
     jobDraft: null,
     draftContent: [],
   };

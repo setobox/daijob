@@ -28,6 +28,7 @@ import {
   interactionSummary,
   answerQuestion,
   updateProgress,
+  visitQuestion,
   type Interaction,
 } from "../features/interaction/plan.ts";
 import type { MessageDraft, MessageHistory, PasteEdit } from "./message.ts";
@@ -147,6 +148,13 @@ import { inputsAreCurrent } from "../domain/revisions.ts";
 import type { Session } from "../features/sessions/contracts.ts";
 import type { RetrievalReport } from "../features/jobs/retrieval.ts";
 import { openEvidenceImage, type EvidenceLocation } from "../features/jobs/evidence.ts";
+import {
+  suggestionsInteraction,
+  suggestionsInstruction,
+  suggestionGap,
+} from "../features/jobs/suggestions.ts";
+import { ConfirmedFactSchema } from "../features/profile/contracts.ts";
+import { z } from "zod";
 
 type Page = "chat" | "me" | "jobs" | "resume" | "settings";
 type Focus = "navigation" | "content" | "conversation" | "input";
@@ -420,6 +428,7 @@ function Workspace({
     | "organize"
     | "profile-exit"
     | "retrieval"
+    | "suggestions"
     | "evidence"
     | null
   >(null);
@@ -461,6 +470,9 @@ function Workspace({
   const [extractions, setExtractions] = useState(restored.extractions);
   const [profileReview, setProfileReview] = useState(restored.profileReview);
   const [requirementsReview, setRequirementsReview] = useState(restored.requirementsReview);
+  const [suggestionReview, setSuggestionReview] = useState(restored.suggestionReview);
+  const suggestionRef = useRef(suggestionReview);
+  suggestionRef.current = suggestionReview;
   const requirementsRef = useRef(requirementsReview);
   requirementsRef.current = requirementsReview;
   const reviewRef = useRef(profileReview);
@@ -487,6 +499,34 @@ function Workspace({
         },
         (inputs) => currentInputs(inputs),
         (result, value) => {
+          if (result.kind === "job-suggestions") {
+            const previous = value.execution.suggestionsContext ? suggestionRef.current : null;
+            const panel = interactionRef.current;
+            if (
+              (value.execution.suggestionsContext &&
+                (!previous ||
+                  previous.id !== value.execution.suggestionsContext.id ||
+                  previous.revision !== value.execution.suggestionsContext.revision ||
+                  previous.submission ||
+                  panel?.plan.id !== previous.id ||
+                  panel.status !== "pending")) ||
+              (!previous && panel?.status === "pending")
+            )
+              throw new ProviderFailure("invalid-result");
+            const ref = value.task.inputs.find((ref) => ref.kind === "job");
+            if (!ref) throw new ProviderFailure("invalid-result");
+            const review = store.prepareJobSuggestions(
+              { id: ref.id, revision: ref.revision },
+              result,
+              value.execution.request.facts,
+              previous,
+            );
+            setSuggestionReview(review);
+            setInteraction(suggestionsInteraction(review, previous ? panel : null));
+            setNotice(
+              `岗位建议已生成 · ${review.items.length} 项待核对 · ${review.questions.length} 项追问；未修改资料或简历`,
+            );
+          }
           if (result.kind === "job-requirements") {
             const previous = value.execution.requirementsContext ? requirementsRef.current : null;
             const panel = interactionRef.current;
@@ -518,7 +558,8 @@ function Workspace({
           if (result.kind === "profile-plan") {
             if (
               interactionRef.current?.status === "pending" &&
-              interactionRef.current.plan.target.kind === "job"
+              (interactionRef.current.plan.target.kind === "job" ||
+                interactionRef.current.plan.id === suggestionRef.current?.id)
             )
               throw new ProviderFailure("invalid-result");
             const previous = value.execution.reviewContext ? reviewRef.current : null;
@@ -665,6 +706,7 @@ function Workspace({
       extractions,
       profileReview,
       requirementsReview,
+      suggestionReview,
       jobDraft: jobEdit
         ? {
             name: jobEdit.name.text,
@@ -798,6 +840,109 @@ function Workspace({
       setNotice(error instanceof Error ? error.message : "要求拆解准备失败");
     }
   }
+  function dispatchSuggestions(discussion = false) {
+    if (!job) {
+      setNotice("请先打开岗位并确认要求");
+      return;
+    }
+    if (!provider) {
+      setNotice("未配置模型；请先配置模型，岗位和审阅进度已保留");
+      return;
+    }
+    if (running) {
+      setNotice("本会话已有执行，请先停止或等待完成");
+      return;
+    }
+    const previous =
+      discussion &&
+      interaction?.status === "pending" &&
+      interaction.plan.id === suggestionReview?.id
+        ? suggestionReview
+        : null;
+    if (interaction?.status === "pending" && !previous) {
+      setNotice("请先处理当前审阅计划；已有建议可进入题目讨论");
+      return;
+    }
+    try {
+      if (previous && !inputsAreCurrent(previous.inputs, currentInputs(previous.inputs)))
+        throw new Error("建议依据已过期，请放弃旧计划并重新生成");
+      if (previous && contextFacts(provider, previous.facts).length !== previous.facts.length)
+        throw new Error("资料发送范围已变化，请放弃旧计划后重新生成");
+      const report = store.retrieveRequirements(job.id);
+      const currentJob = store.getJob(job.id)!;
+      if (currentJob.revision !== report.job.revision || !currentJob.requirements?.items.length)
+        throw new Error("请先确认有效岗位要求");
+      const budgeted = z
+        .object({ evidence: z.array(z.object({ fact: ConfirmedFactSchema })) })
+        .parse(JSON.parse(report.context) as unknown)
+        .evidence.map((entry) => entry.fact);
+      const allowed = contextFacts(provider, budgeted);
+      const facts = budgeted.filter((fact) => allowed.some((ref) => ref.id === fact.id));
+      const inputs = store.suggestionInputs(currentJob, facts);
+      const text = discussion
+        ? messageText(message)
+        : "基于当前已确认要求和资料，生成排序、替换、技能及表达建议";
+      const userMessage = {
+        id: randomUUID(),
+        role: "user" as const,
+        text,
+        content: [{ kind: "text" as const, text, importMethod: "typed" as const }],
+        inputs,
+        discussionId: discussion ? discussionId : null,
+      };
+      const instruction = suggestionsInstruction(
+        { requirements: currentJob.requirements.items, facts },
+        previous,
+        previous ? interaction : null,
+      );
+      if (
+        Buffer.byteLength(JSON.stringify({ instruction, messages: [userMessage], facts }), "utf8") >
+        128_000
+      )
+        throw new Error("建议请求超过上下文预算，请缩短要求或讨论内容后重试；未发送");
+      const next = createExecution(
+        {
+          config: provider,
+          purpose: "job-suggestions",
+          facts,
+          messages: [userMessage],
+          instruction,
+        },
+        { sessionId: restored.id, workspace: restored.workspace },
+        inputs,
+      );
+      if (previous)
+        next.execution.suggestionsContext = { id: previous.id, revision: previous.revision };
+      setDemoOwner(owner);
+      runner.start(next);
+      setSubmittedMessages((current) => [...current, userMessage]);
+      if (discussion) setHistory((current) => recordMessage(current, text));
+      setNotice(
+        `正在生成岗位建议；发送 ${facts.length} 条预算内确认资料${provider.sendingScope === "conversation" ? "（当前设置仅发送对话，缺少依据将转为追问）" : ""}`,
+      );
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "建议生成准备失败");
+    }
+  }
+  function submitSuggestionReview(revision: number, decision: "prepare" | "discard") {
+    try {
+      const saved = store.submitSuggestions(sessionSnapshot(), revision, decision);
+      savedSession.current = saved;
+      setSuggestionReview(saved.suggestionReview);
+      setInteraction(saved.interaction);
+      setNotice(
+        decision === "discard"
+          ? "已放弃本次建议；未修改资料或简历"
+          : "已保存待提交建议；未修改个人资料或简历",
+      );
+    } catch (error) {
+      setInteraction((current) =>
+        current
+          ? { ...current, error: error instanceof Error ? error.message : "建议保存失败" }
+          : null,
+      );
+    }
+  }
   function submitReview(revision: number, decision: "confirm" | "reject") {
     if (!interaction) return;
     try {
@@ -857,6 +1002,7 @@ function Workspace({
     extractions,
     profileReview,
     requirementsReview,
+    suggestionReview,
     jobEdit,
     mainMessage,
   ]);
@@ -927,7 +1073,44 @@ function Workspace({
   const lines: Line[] = [];
   const addText = (text: string) =>
     lines.push(...layoutText(plainText(text), bodyRect.width).lines.map((text) => ({ text })));
-  if (overlay === "evidence" && evidence) {
+  if (overlay === "suggestions" && suggestionReview) {
+    lines.push({ text: "返回岗位", action: "back" });
+    addText(
+      `岗位建议计划 v${suggestionReview.revision} · ${suggestionReview.items.length} 项建议 · ${suggestionReview.questions.length} 项追问\n只保存候选选择，不修改个人资料或简历`,
+    );
+    if (!inputsAreCurrent(suggestionReview.inputs, currentInputs(suggestionReview.inputs)))
+      addText("依据已变化，请放弃旧计划后重新生成");
+    suggestionReview.items.forEach((item, index) => {
+      const answer =
+        interaction?.plan.id === suggestionReview.id
+          ? interaction.progress[`suggestion/${item.id}`]?.answer
+          : null;
+      const selected = suggestionReview.submission?.selected.find((s) => s.id === item.id);
+      const status = suggestionReview.submission
+        ? selected
+          ? "已选候选"
+          : "未选择"
+        : answer?.kind === "change"
+          ? answer.decision === "exclude"
+            ? "已排除"
+            : answer.decision === "edit"
+              ? "已改写"
+              : "已接受"
+          : "待核对";
+      lines.push({
+        text: `${index + 1}. ${status} · ${selected?.text ?? item.after}`,
+        action: `suggestions:item:${index}`,
+      });
+    });
+    for (const question of suggestionReview.questions) addText(`缺少依据／追问：${question.text}`);
+    if (!suggestionReview.items.length && !suggestionReview.questions.length)
+      addText("当前没有可应用建议");
+    if (interaction?.plan.id === suggestionReview.id)
+      lines.push(
+        { text: "继续审阅建议", action: "panel:resume" },
+        { text: "查看最终候选内容", action: "suggestions:summary" },
+      );
+  } else if (overlay === "evidence" && evidence) {
     lines.push({ text: "返回相关资料", action: "evidence:back" });
     addText(
       `${evidence.label} · 修订 ${evidence.revision}\n引用范围 ${evidence.start}–${evidence.end}（UTF-16）\n引用片段：${evidence.quote}`,
@@ -1077,8 +1260,14 @@ function Workspace({
       );
       if (jobEdit) lines.push({ text: "放弃未保存的 JD 草稿", action: "job:discard" });
       if (shown.jd) {
+        if (!jobHistory && suggestionReview)
+          lines.push({ text: "查看建议概览", action: "suggestions:overview" });
         lines.push({ text: "查看原始材料与修订", action: "job:sources" });
-        if (!jobHistory) lines.push({ text: "分析匹配／相关资料", action: "job:match" });
+        if (!jobHistory)
+          lines.push(
+            { text: "分析匹配／相关资料", action: "job:match" },
+            { text: "生成结构化建议", action: "command:suggest" },
+          );
         lines.push(
           { text: "拆解 JD 要求", action: "command:analyze-jd" },
           { text: "核对／编辑／补充岗位要求", action: "command:requirements" },
@@ -1145,7 +1334,7 @@ function Workspace({
     lines.unshift({
       text: discussionId
         ? "返回问题 · 讨论草稿独立保留"
-        : `${interaction.plan.id.startsWith("image-purpose/") ? "图片用途" : interaction.plan.id === "local-panel-demo" ? "本地交互计划" : interaction.plan.target.kind === "job" ? "岗位要求核对" : "资料修改计划"} v${interaction.plan.revision} · ${interaction.status === "pending" ? `${interactionSummary(interaction).pending} 项待处理` : interaction.status === "completed" ? (interaction.plan.id === "local-panel-demo" ? "已完成（模拟）" : interaction.plan.target.kind === "job" ? "岗位要求已确认" : profileReview?.submission?.status === "confirmed" ? `已完成 · 更新 ${profileReview.submission.proposals.filter((proposal) => proposal.state.status === "confirmed").length} 项个人资料` : "已记录（未写个人事实）") : "已放弃"}`,
+        : `${interaction.plan.id === suggestionReview?.id ? "岗位建议计划" : interaction.plan.id.startsWith("image-purpose/") ? "图片用途" : interaction.plan.id === "local-panel-demo" ? "本地交互计划" : interaction.plan.target.kind === "job" ? "岗位要求核对" : "资料修改计划"} v${interaction.plan.revision} · ${interaction.status === "pending" ? `${interactionSummary(interaction).pending} 项待处理` : interaction.status === "completed" ? (interaction.plan.id === suggestionReview?.id ? "候选已保存，未应用到简历" : interaction.plan.id === "local-panel-demo" ? "已完成（模拟）" : interaction.plan.target.kind === "job" ? "岗位要求已确认" : profileReview?.submission?.status === "confirmed" ? `已完成 · 更新 ${profileReview.submission.proposals.filter((proposal) => proposal.state.status === "confirmed").length} 项个人资料` : "已记录（未写个人事实）") : "已放弃"}`,
       action: "panel:resume",
     });
   if (extractions.length && !overlay) {
@@ -1347,7 +1536,7 @@ function Workspace({
     setOverlay(null);
     if (
       interaction?.status === "pending" &&
-      interaction.plan.target.kind === "job" &&
+      (interaction.plan.target.kind === "job" || interaction.plan.id === suggestionReview?.id) &&
       [
         "demo-panel",
         "demo-revise",
@@ -1357,7 +1546,7 @@ function Workspace({
         "propose",
       ].includes(id)
     ) {
-      setNotice("请先处理岗位要求计划，再开启其他审阅");
+      setNotice("请先处理当前岗位审阅计划，再开启其他审阅");
       return;
     }
     if (id === "chat" || id === "me" || id === "jobs" || id === "resume" || id === "settings") {
@@ -1542,6 +1731,9 @@ function Workspace({
       }
       case "analyze-jd":
         dispatchRequirements();
+        break;
+      case "suggest":
+        dispatchSuggestions();
         break;
       case "requirements":
         openRequirements();
@@ -1758,6 +1950,27 @@ function Workspace({
       return;
     }
     if (!id) return;
+    if (id === "suggestions:overview") {
+      setOverlay("suggestions");
+      setFocus("content");
+      return;
+    }
+    if (
+      (id.startsWith("suggestions:item:") || id === "suggestions:summary") &&
+      suggestionReview &&
+      interaction?.plan.id === suggestionReview.id
+    ) {
+      setInteraction(
+        visitQuestion(
+          interaction,
+          id === "suggestions:summary" ? interaction.plan.questions.length : Number(id.slice(17)),
+        ),
+      );
+      setOverlay(null);
+      setPanelOpen(true);
+      setFocus("content");
+      return;
+    }
     if (id === "job:match" && job) {
       try {
         setRetrieval(store.retrieveRequirements(job.id));
@@ -1906,6 +2119,7 @@ function Workspace({
       return;
     }
     if (id === "panel:resume") {
+      setOverlay(null);
       setPanelOpen(true);
       setDiscussionId(null);
       return;
@@ -1991,6 +2205,18 @@ function Workspace({
         );
         if (
           discussionId &&
+          interaction?.plan.id === suggestionReview?.id &&
+          interaction?.status === "pending"
+        ) {
+          if (hasMaterial) {
+            setNotice("建议讨论请使用文字；新事实须另行确认");
+            return;
+          }
+          dispatchSuggestions(true);
+          return;
+        }
+        if (
+          discussionId &&
           interaction?.plan.target.kind === "job" &&
           interaction.status === "pending"
         ) {
@@ -2043,9 +2269,9 @@ function Workspace({
     if (
       purpose === "profile-plan" &&
       interaction?.status === "pending" &&
-      interaction.plan.target.kind === "job"
+      (interaction.plan.target.kind === "job" || interaction.plan.id === suggestionReview?.id)
     ) {
-      setNotice("请先处理岗位要求计划");
+      setNotice("请先处理当前岗位审阅计划");
       return;
     }
     const text = messageText(message);
@@ -2597,6 +2823,25 @@ function Workspace({
           />
         ) : panelOpen && interaction ? (
           <InteractionPanel
+            presentation={
+              interaction.plan.id === suggestionReview?.id
+                ? {
+                    title: "岗位建议审阅",
+                    confirm:
+                      interactionSummary(interaction).retained ||
+                      interactionSummary(interaction).pending
+                        ? "保存待提交建议"
+                        : "结束审阅，不作修改",
+                    completed: "已保存待提交建议，未应用到简历",
+                    ...(!inputsAreCurrent(
+                      suggestionReview.inputs,
+                      currentInputs(suggestionReview.inputs),
+                    )
+                      ? { blocked: "依据已变化，请放弃并重新生成" }
+                      : {}),
+                  }
+                : undefined
+            }
             errorColor={colors.error}
             onNavigate={cyclePage}
             state={interaction}
@@ -2634,6 +2879,26 @@ function Workspace({
               setInteraction(next);
             }}
             finalContents={(() => {
+              if (
+                suggestionReview &&
+                interaction.plan.id === suggestionReview.id &&
+                interaction.index === interaction.plan.questions.length
+              ) {
+                return Object.fromEntries(
+                  suggestionReview.items.map((item) => {
+                    const id = `suggestion/${item.id}`;
+                    const answer = interaction.progress[id]?.answer;
+                    if (answer?.kind !== "change") return [id, "尚未核对"];
+                    if (answer.decision === "exclude") return [id, "已排除，不应用此建议"];
+                    const gap = suggestionGap(
+                      { ...item, after: answer.text },
+                      suggestionReview.facts,
+                      suggestionReview.requirements,
+                    );
+                    return [id, gap ? `${answer.text}\n需重新核对：${gap}` : answer.text];
+                  }),
+                );
+              }
               if (
                 requirementsReview &&
                 interaction.plan.id === requirementsReview.id &&
@@ -2763,6 +3028,8 @@ function Workspace({
                 setInteraction(confirmed);
                 setPanelOpen(false);
                 dispatchDraft("extraction", intent);
+              } else if (suggestionReview && interaction.plan.id === suggestionReview.id) {
+                submitSuggestionReview(revision, "prepare");
               } else if (requirementsReview && interaction.plan.id === requirementsReview.id) {
                 submitJobRequirements(revision, "confirm");
               } else if (profileReview && interaction.plan.id === profileReview.id) {
@@ -2792,7 +3059,9 @@ function Workspace({
                 );
             }}
             onAbandon={() => {
-              if (requirementsReview && interaction.plan.id === requirementsReview.id)
+              if (suggestionReview && interaction.plan.id === suggestionReview.id)
+                submitSuggestionReview(interaction.plan.revision, "discard");
+              else if (requirementsReview && interaction.plan.id === requirementsReview.id)
                 submitJobRequirements(interaction.plan.revision, "reject");
               else if (
                 profileReview?.target === "profile" &&
