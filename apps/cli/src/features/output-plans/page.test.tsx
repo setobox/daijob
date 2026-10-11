@@ -99,7 +99,7 @@ async function screen(columns = 80, rows = 24, providerStream?: ProviderStream) 
         return;
       }
       if (!scroll) break;
-      await mouse({ kind: "wheel", x: layout.content.x, y: layout.content.y, direction: 1 });
+      await mouse({ kind: "wheel", x: layout.content.x, y: layout.content.y + 2, direction: 1 });
     }
     throw new Error(
       `Action not visible: ${text}\n${frame()}\nErrors: ${app.stderr.frames.join("\n")}`,
@@ -149,6 +149,55 @@ it("creates, selects granular materials and edits only the resume", async () => 
   expect(store.listResumes()[0]?.plan.entries[0]?.locked).toBe(true);
   await app.click("查看来源");
   expect(app.frame()).toContain("本人使用 Vue 开发");
+});
+it("confirms every final expression through the explicit final summary without a model", async () => {
+  const fact = store.saveManual({ type: "project", name: "页面", contribution: "本人编写页面" });
+  const app = await screen();
+  await app.command("resume");
+  await app.click("新建通用方案");
+  await app.click("添加条目");
+  await app.click("本人编写页面");
+  await app.click("返回编排");
+  await app.click("核对全部最终正文");
+  expect(app.frame()).toContain("本人贡献：本人编写页面");
+  await app.click("接受建议");
+  app.capture("confirmation-summary");
+  expect(store.listResumes()[0]?.plan.state.status).toBe("draft");
+  await app.click("确认并更新这份简历");
+  expect(store.listResumes()[0]?.plan.state.status).toBe("confirmed");
+  expect(store.getFact(fact.id)).toEqual(fact);
+  await app.click("返回页面");
+  expect(app.frame()).toContain("已确认");
+});
+it.each([
+  [120, 36, "dark"],
+  [80, 24, "light"],
+  [60, 18, "dark"],
+  [24, 12, "light"],
+] as const)("keeps long final confirmation usable at %ix%i %s", async (columns, rows, theme) => {
+  const fact = store.saveManual({
+    type: "project",
+    name: "中文工具👩‍💻",
+    contribution: "本人编写长段落\n".repeat(30),
+  });
+  let resume = store.createResume("长简历");
+  resume = store.editResume(resume.id, resume.revision, {
+    kind: "add",
+    fact,
+    part: "contribution",
+  });
+  const app = await screen(columns, rows);
+  await app.command("settings");
+  await app.click(theme === "light" ? "浅色" : "深色");
+  await app.command("resume");
+  await app.click("长简历 ·");
+  await app.click("核对全部最终正文");
+  app.capture("long-confirm", theme);
+  await app.click("接受建议");
+  app.capture("long-summary", theme);
+  await app.click("确认并更新这份简历");
+  expect(store.getResume(resume.id)?.plan.state.status).toBe("confirmed");
+  app.capture("long-confirmed", theme);
 });
 it("reviews an actual application, discusses without losing choices, applies and undoes", async () => {
   const f = applicationFixture(store);

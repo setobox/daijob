@@ -2916,7 +2916,8 @@ function Workspace({
     active &&
       !jobEditorOpen &&
       !panelOpen &&
-      (!(page === "resume" && resumeView.mode === "apply") || Boolean(overlay)) &&
+      (!(page === "resume" && (resumeView.mode === "apply" || resumeView.mode === "confirm")) ||
+        Boolean(overlay)) &&
       (Boolean(overlay) ||
         (!formVisible &&
           !(page === "settings" && providerOpen) &&
@@ -3139,7 +3140,10 @@ function Workspace({
           }
         />
         <Box height={layout.navigationGap} />
-        {page === "resume" && resumeView.mode === "apply" && !overlay && !panelOpen ? (
+        {page === "resume" &&
+        (resumeView.mode === "apply" || resumeView.mode === "confirm") &&
+        !overlay &&
+        !panelOpen ? (
           <ResumePage
             store={store}
             job={job}

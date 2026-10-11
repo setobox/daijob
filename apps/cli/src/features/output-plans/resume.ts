@@ -10,7 +10,7 @@ import { ConfirmedFactSchema, type ConfirmedFact } from "../profile/contracts.ts
 import { factTitle } from "../profile/forms.ts";
 import { type ProfileItem, skillLevelLabels } from "../profile/modern.ts";
 import { OutputPlanSchema } from "./contracts.ts";
-import { ApplicationSchema } from "./application-contracts.ts";
+import { ApplicationSchema, ConfirmationSchema } from "./application-contracts.ts";
 
 export const MaterialSchema = z.strictObject({
   entryId: IdSchema,
@@ -25,6 +25,7 @@ export const ResumeSchema = z
     plan: OutputPlanSchema,
     materials: z.array(MaterialSchema),
     application: ApplicationSchema.nullable().default(null),
+    confirmation: ConfirmationSchema.nullable().default(null),
     undo: z
       .strictObject({
         appliedRevision: z.int().positive(),
@@ -36,6 +37,12 @@ export const ResumeSchema = z
       .default(null),
   })
   .superRefine((value, ctx) => {
+    if (
+      value.confirmation &&
+      (value.confirmation.panel.plan.id !== value.confirmation.id ||
+        value.confirmation.panel.plan.target.label !== value.title)
+    )
+      ctx.addIssue({ code: "custom", message: "最终正文确认归属无效" });
     if (
       value.application &&
       (value.plan.workspace.kind !== "job" ||

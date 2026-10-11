@@ -68,10 +68,18 @@ import {
   editResume,
   type Resume,
   type ResumeEdit,
+  resumeInputs,
+  materialOptions,
 } from "../output-plans/resume.ts";
 import { prepareApplication, applySuggestions } from "../output-plans/application.ts";
 import { ApplicationSchema } from "../output-plans/application-contracts.ts";
 import { parseInteraction } from "../sessions/contracts.ts";
+import {
+  prepareConfirmation,
+  confirmResume,
+  confirmationPanel,
+  finalResumeText,
+} from "../output-plans/confirmation.ts";
 
 const applicationId = 0x444a4f42;
 const schemaVersion = 13;
@@ -230,6 +238,37 @@ export class ProfileStore {
     return value;
   }
   private validateResume(value: Resume): Resume {
+    if (value.plan.state.status === "confirmed") {
+      const confirmation = value.confirmation;
+      const answer = confirmation?.panel.progress["final-body"]?.answer;
+      if (
+        !confirmation ||
+        confirmation.confirmedRevision !== value.plan.revision ||
+        confirmation.panel.status !== "completed" ||
+        answer?.kind !== "change" ||
+        answer.decision === "exclude" ||
+        answer.text !== finalResumeText(value) ||
+        JSON.stringify(confirmation.panel.plan) !==
+          JSON.stringify(
+            confirmationPanel(
+              { ...value, plan: { ...value.plan, revision: confirmation.basePlanRevision } },
+              confirmation.id,
+            ).plan,
+          )
+      )
+        throw new Error("简历确认回执与最终正文不一致");
+    }
+    if (
+      !inputsAreCurrent(
+        resumeInputs(
+          value.plan.workspace,
+          value.materials,
+          value.plan.inputs.find((r) => r.kind === "job")?.revision,
+        ),
+        value.plan.inputs,
+      )
+    )
+      throw new Error("简历缺少事实或来源依赖修订");
     for (const material of [...value.materials, ...(value.undo?.materials ?? [])]) {
       if (
         JSON.stringify(this.getFact(material.fact.id, material.fact.revision)) !==
@@ -237,9 +276,120 @@ export class ProfileStore {
       )
         throw new Error("简历事实快照无效");
     }
+    for (const fact of value.application?.review.facts ?? []) {
+      if (JSON.stringify(this.getFact(fact.id, fact.revision)) !== JSON.stringify(fact))
+        throw new Error("建议事实快照无效");
+    }
     if (value.plan.workspace.kind === "job" && !this.getJob(value.plan.workspace.jobId))
       throw new Error("简历所属岗位不存在");
     return value;
+  }
+  recheckResume(id: string, revision: number): Resume {
+    return this.transaction(() => {
+      const resume = this.requireResume(id, revision);
+      const materials = resume.materials.map((m) => {
+        const fact = this.getFact(m.fact.id);
+        if (
+          !fact ||
+          fact.status !== "active" ||
+          !materialOptions(fact).some((o) => o.part === m.part)
+        )
+          throw new Error("原事实已移除或归档，请先移除对应简历条目并重新选材");
+        if (
+          !inputsAreCurrent(
+            fact.sources.map((s) => ({ kind: "source" as const, ...s.source })),
+            this.currentInputs(fact.sources.map((s) => ({ kind: "source" as const, ...s.source }))),
+          )
+        )
+          throw new Error("来源已变更，请先核对并更新对应个人资料");
+        return { ...m, fact };
+      });
+      const nextRevision = resume.revision + 1;
+      const inputs = resumeInputs(
+        resume.plan.workspace,
+        materials,
+        resume.plan.workspace.kind === "job"
+          ? this.getJob(resume.plan.workspace.jobId)!.revision
+          : undefined,
+      );
+      const entries = resume.plan.entries.map((entry) => {
+        const old = resume.materials.find((m) => m.entryId === entry.id)!;
+        const material = materials.find((m) => m.entryId === entry.id)!;
+        const original = materialOptions(old.fact).find((o) => o.part === old.part)!;
+        const current = materialOptions(material.fact).find((o) => o.part === material.part)!;
+        return {
+          ...entry,
+          text: !entry.locked && entry.text === original.text ? current.text : entry.text,
+          facts: [{ id: material.fact.id, revision: material.fact.revision }],
+        };
+      });
+      return this.writeResume({
+        ...resume,
+        revision: nextRevision,
+        materials,
+        application: null,
+        confirmation: null,
+        undo: null,
+        plan: {
+          ...resume.plan,
+          revision: nextRevision,
+          inputs,
+          entries,
+          state: { status: "draft" },
+        },
+      });
+    });
+  }
+  prepareResumeConfirmation(id: string, revision: number): Resume {
+    return this.transaction(() => {
+      const resume = this.requireResume(id, revision);
+      if (resume.plan.state.status === "expired")
+        throw new Error("来源或岗位已变更，请先重新核对并刷新依据");
+      if (
+        resume.confirmation?.basePlanRevision === resume.plan.revision &&
+        resume.confirmation.panel.status === "pending"
+      )
+        return resume;
+      return this.writeResume({
+        ...resume,
+        revision: resume.revision + 1,
+        confirmation: prepareConfirmation(resume),
+      });
+    });
+  }
+  saveResumeConfirmation(id: string, revision: number, input: unknown): Resume {
+    return this.transaction(() => {
+      const resume = this.requireResume(id, revision);
+      const panel = parseInteraction(input);
+      if (
+        !resume.confirmation ||
+        resume.confirmation.panel.status !== "pending" ||
+        panel.status === "completed" ||
+        JSON.stringify(panel.plan) !== JSON.stringify(resume.confirmation.panel.plan)
+      )
+        throw new Error("最终确认计划已变化");
+      return this.writeResume({
+        ...resume,
+        revision: resume.revision + 1,
+        confirmation: { ...resume.confirmation, panel },
+      });
+    });
+  }
+  confirmResume(id: string, revision: number, confirmationId: string): Resume {
+    return this.transaction(() => {
+      const stored = this.getResume(id);
+      if (
+        stored?.confirmation?.id === confirmationId &&
+        stored.confirmation.confirmedRevision === stored.plan.revision &&
+        stored.plan.state.status === "confirmed"
+      )
+        return stored;
+      const resume = this.requireResume(id, revision);
+      if (resume.confirmation?.id !== confirmationId) throw new Error("最终确认计划已变化");
+      const current = this.currentInputs(resume.plan.inputs);
+      current.push({ kind: "output-plan", id, revision: resume.plan.revision });
+      return this.writeResume(confirmResume(resume, current));
+    });
   }
   isResumeCurrent(id: string): boolean {
     const resume = this.getResume(id);

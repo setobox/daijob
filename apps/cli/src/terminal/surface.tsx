@@ -62,7 +62,7 @@ export function Lines({
                 ? `${line.selected ? "› " : line.checked ? "✓ " : line.action ? "  " : ""}${line.text}`
                 : " ",
               rect.width,
-            )}
+            ) || " "}
           </Text>
         );
       })}

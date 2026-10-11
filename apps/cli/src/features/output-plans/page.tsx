@@ -20,10 +20,11 @@ import type { MouseEvent } from "../../terminal/mouse.ts";
 import { InteractionPanel } from "../interaction/panel.tsx";
 import { abandonInteraction } from "../interaction/plan.ts";
 import { operationPreview } from "./application.ts";
+import { finalResumeText } from "./confirmation.ts";
 export type ResumeView = {
   id: string | null;
   entryId: string | null;
-  mode: "list" | "arrange" | "pick" | "edit" | "sources" | "apply";
+  mode: "list" | "arrange" | "pick" | "edit" | "sources" | "apply" | "confirm";
   index: number;
   top: number;
   draft: Editor;
@@ -119,7 +120,7 @@ export function ResumePage({
     add("返回编排", "arrange");
   } else if (view.mode !== "edit") {
     add(
-      `${resume.title} · 第 ${resume.revision} 次保存 · ${resume.plan.state.status === "expired" ? "依据变化，需重新选材核对" : "草稿"}`,
+      `${resume.title} · 第 ${resume.plan.revision} 次保存 · ${resume.plan.state.status === "confirmed" ? "已确认" : resume.plan.state.status === "expired" ? "依据变化，需重新核对" : "草稿"}`,
     );
     for (const e of resume.plan.entries) {
       const m = resume.materials.find((m) => m.entryId === e.id)!;
@@ -140,6 +141,8 @@ export function ResumePage({
       add("查看来源", "sources");
     }
     add("保存草稿", "save");
+    if (resume.plan.entries.length) add("核对全部最终正文", "confirm");
+    if (resume.plan.state.status === "expired") add("重新核对并刷新依据", "recheck");
     if (resume.plan.workspace.kind === "job")
       add(
         resume.application?.panel.status === "pending" ? "继续应用建议审阅" : "审阅待提交岗位建议",
@@ -174,6 +177,17 @@ export function ResumePage({
         return;
       }
       if (!resume) return;
+      if (id === "confirm") {
+        store.prepareResumeConfirmation(resume.id, resume.revision);
+        update({ mode: "confirm" });
+        return;
+      }
+      if (id === "recheck") {
+        store.recheckResume(resume.id, resume.revision);
+        update({ index: 0, top: 0 });
+        setNotice("依据已刷新，请核对全部最终正文后确认");
+        return;
+      }
       if (id === "apply") {
         store.prepareResumeApplication(resume.id, resume.revision);
         update({ mode: "apply" });
@@ -270,7 +284,7 @@ export function ResumePage({
     (text) => {
       if (view.mode === "edit") update({ draft: insertText(view.draft, text) });
     },
-    active && view.mode !== "apply",
+    active && view.mode !== "apply" && view.mode !== "confirm",
     onMouse,
     () => (view.mode === "edit" ? selectedText(view.draft) : ""),
   );
@@ -289,6 +303,54 @@ export function ResumePage({
     }
   }
   useImperativeHandle(ref, () => ({ onMouse }));
+  if (view.mode === "confirm" && resume?.confirmation) {
+    const confirmation = resume.confirmation;
+    const handle = (operation: () => void) => {
+      try {
+        operation();
+        setNotice("");
+        onChange({ ...view });
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : "确认失败，进度保留");
+      }
+    };
+    return (
+      <InteractionPanel
+        state={{ ...confirmation.panel, error: notice || confirmation.panel.error }}
+        rect={rect}
+        onChange={(panel) =>
+          handle(() => {
+            store.saveResumeConfirmation(resume.id, resume.revision, panel);
+          })
+        }
+        onClose={() => update({ mode: "arrange" })}
+        onNavigate={onNavigate}
+        onDiscuss={() =>
+          setNotice("确认页核对全部正文；要改写请返回编排，岗位建议可在应用面板讨论")
+        }
+        onConfirm={() =>
+          handle(() => {
+            store.confirmResume(resume.id, resume.revision, confirmation.id);
+          })
+        }
+        onAbandon={() =>
+          handle(() => {
+            store.saveResumeConfirmation(
+              resume.id,
+              resume.revision,
+              abandonInteraction(confirmation.panel),
+            );
+          })
+        }
+        finalContents={{ "final-body": finalResumeText(resume) }}
+        presentation={{
+          title: "最终正文核对",
+          confirm: "确认并更新这份简历",
+          completed: "全部最终正文已确认 · 只更新这份简历",
+        }}
+      />
+    );
+  }
   if (view.mode === "apply" && resume?.application) {
     const application = resume.application;
     const handle = (operation: () => void) => {
