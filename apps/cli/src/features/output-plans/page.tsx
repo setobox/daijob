@@ -14,8 +14,8 @@ import {
 } from "../../terminal/editor.ts";
 import { EditorView } from "../../terminal/editor-view.tsx";
 import { useTerminalInput } from "../../terminal/input.tsx";
-import { clamp, contains, type Rect } from "../../terminal/layout.ts";
-import { Lines, type Line } from "../../terminal/surface.tsx";
+import { clamp, contains, linkPositions, type Rect } from "../../terminal/layout.ts";
+import { Lines, Links, type Line } from "../../terminal/surface.tsx";
 import type { MouseEvent } from "../../terminal/mouse.ts";
 import { InteractionPanel } from "../interaction/panel.tsx";
 import { abandonInteraction } from "../interaction/plan.ts";
@@ -24,12 +24,14 @@ import { finalResumeText } from "./confirmation.ts";
 export type ResumeView = {
   id: string | null;
   entryId: string | null;
-  mode: "list" | "arrange" | "pick" | "edit" | "sources" | "apply" | "confirm";
+  mode: "list" | "arrange" | "pick" | "edit" | "sources" | "apply" | "confirm" | "preview";
   index: number;
   top: number;
   draft: Editor;
   draftEntryId: string | null;
   draftRevision: number | null;
+  markdown: boolean;
+  positions: Record<string, { index: number; top: number }>;
 };
 export const newResumeView = (): ResumeView => ({
   id: null,
@@ -40,6 +42,8 @@ export const newResumeView = (): ResumeView => ({
   draft: editor(),
   draftEntryId: null,
   draftRevision: null,
+  markdown: false,
+  positions: {},
 });
 export type ResumePageHandle = { onMouse: (event: MouseEvent) => void };
 export function ResumePage({
@@ -75,12 +79,20 @@ export function ResumePage({
   const resume = view.id ? store.getResume(view.id) : undefined;
   const body = { ...rect, y: rect.y + 1, height: Math.max(1, rect.height - 2) };
   const lines: Line[] = [];
-  const add = (text: string, action?: string) => {
+  const add = (text: string, action?: string, emphasis = false) => {
     layoutText(plainText(text), Math.max(1, body.width - 2)).lines.forEach((line, i) =>
-      lines.push({ text: line, ...(action && i === 0 ? { action } : {}) }),
+      lines.push({ text: line, emphasis, ...(action && i === 0 ? { action } : {}) }),
     );
   };
   const update = (change: Partial<ResumeView>) => onChange({ ...view, ...change });
+  const changeMode = (mode: ResumeView["mode"], change: Partial<ResumeView> = {}) => {
+    const positions = {
+      ...view.positions,
+      [`${view.id}/${view.mode}`]: { index: view.index, top: view.top },
+    };
+    const saved = positions[`${view.id}/${mode}`] ?? { index: 0, top: 0 };
+    update({ mode, ...saved, positions, ...change });
+  };
   const open = (value: Resume) => {
     setNotice("");
     update({ id: value.id, mode: "arrange", index: 0, top: 0 });
@@ -97,6 +109,16 @@ export function ResumePage({
         `open:${item.id}`,
       );
     add("返回对话", "back");
+  } else if (view.mode === "preview") {
+    const markdown = finalResumeText(resume);
+    for (const line of markdown.split("\n")) {
+      if (!view.markdown && (line === "# 简历" || (!line && body.height < 8))) continue;
+      add(
+        view.markdown ? line : line.replace(/^#{1,3} /, "").replace(/\\([\\`*_[\]<>!#|])/g, "$1"),
+        undefined,
+        /^#{1,3} /.test(line),
+      );
+    }
   } else if (view.mode === "pick") {
     add("从已确认资料选材 · 点击条目后立即保存草稿");
     for (const fact of store.listFacts().filter((f) => f.status === "active")) {
@@ -140,6 +162,7 @@ export function ResumePage({
       add("移除条目", "remove");
       add("查看来源", "sources");
     }
+    add("预览正文", "preview");
     add("保存草稿", "save");
     if (resume.plan.entries.length) add("核对全部最终正文", "confirm");
     if (resume.plan.state.status === "expired") add("重新核对并刷新依据", "recheck");
@@ -153,7 +176,7 @@ export function ResumePage({
   }
   function back() {
     if (view.mode === "list") onBack();
-    else update({ mode: view.mode === "arrange" ? "list" : "arrange", index: 0, top: 0 });
+    else changeMode(view.mode === "arrange" ? "list" : "arrange");
   }
   function action(id?: string) {
     try {
@@ -179,7 +202,7 @@ export function ResumePage({
       if (!resume) return;
       if (id === "confirm") {
         store.prepareResumeConfirmation(resume.id, resume.revision);
-        update({ mode: "confirm" });
+        changeMode("confirm");
         return;
       }
       if (id === "recheck") {
@@ -190,7 +213,7 @@ export function ResumePage({
       }
       if (id === "apply") {
         store.prepareResumeApplication(resume.id, resume.revision);
-        update({ mode: "apply" });
+        changeMode("apply");
         return;
       }
       if (id === "undo") {
@@ -249,8 +272,15 @@ export function ResumePage({
         });
         return;
       }
-      if (id === "pick" || id === "list" || id === "arrange" || id === "sources")
-        update({ mode: id, index: 0, top: 0 });
+      if (
+        id === "pick" ||
+        id === "list" ||
+        id === "arrange" ||
+        id === "sources" ||
+        id === "preview"
+      )
+        changeMode(id);
+      if (id === "markdown") update({ markdown: !view.markdown });
       if (id === "save") setNotice("草稿已保存 · 尚未确认最终正文");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "操作失败，输入已保留");
@@ -271,6 +301,9 @@ export function ResumePage({
       if (key.tab) onNavigate(key.shift ? -1 : 1);
       else if (key.ctrl && text === "p") onCommands();
       else if (key.escape) back();
+      else if (view.mode === "preview" && key.ctrl && text === "o") action("markdown");
+      else if (view.mode === "preview" && key.ctrl && text === "s") action("confirm");
+      else if (key.home || key.end) locate(key.home ? 0 : lines.length - 1);
       else if (view.mode === "edit") {
         if (key.ctrl && text === "s") action("save-edit");
         else update({ draft: editKey(view.draft, text, key) });
@@ -288,16 +321,29 @@ export function ResumePage({
     onMouse,
     () => (view.mode === "edit" ? selectedText(view.draft) : ""),
   );
+  const previewLinks = [
+    { id: "arrange", label: "返回编排" },
+    { id: "markdown", label: view.markdown ? "正文" : "原文" },
+    { id: "confirm", label: "确认" },
+  ];
+  const footer = { ...rect, y: rect.y + rect.height - 1, height: 1 };
   function onMouse(event: MouseEvent) {
     if (!contains(rect, event.x, event.y)) {
       onOutsideMouse(event);
       return;
     }
     if (event.kind === "click") onFocus();
+    if (view.mode === "preview" && event.kind === "click" && contains(footer, event.x, event.y)) {
+      action(
+        linkPositions(previewLinks, footer).find((link) => contains(link.rect, event.x, event.y))
+          ?.id,
+      );
+      return;
+    }
     if (event.kind === "wheel")
       update({ top: clamp(view.top + event.direction * 3, lines.length - body.height) });
     else if (event.kind === "click" && view.mode !== "edit") {
-      const index = view.top + event.y - body.y;
+      const index = clamp(view.top, lines.length - body.height) + event.y - body.y;
       locate(index);
       action(lines[index]?.action);
     }
@@ -323,7 +369,7 @@ export function ResumePage({
             store.saveResumeConfirmation(resume.id, resume.revision, panel);
           })
         }
-        onClose={() => update({ mode: "arrange" })}
+        onClose={() => changeMode("arrange")}
         onNavigate={onNavigate}
         onDiscuss={() =>
           setNotice("确认页核对全部正文；要改写请返回编排，岗位建议可在应用面板讨论")
@@ -387,7 +433,7 @@ export function ResumePage({
             store.saveResumeApplication(resume.id, resume.revision, panel);
           })
         }
-        onClose={() => update({ mode: "arrange" })}
+        onClose={() => changeMode("arrange")}
         onNavigate={onNavigate}
         onDiscuss={(id) => onDiscuss(resume, id)}
         onConfirm={() =>
@@ -416,9 +462,11 @@ export function ResumePage({
     <Box width={rect.width} height={rect.height} flexDirection="column">
       <Text wrap="truncate">
         {notice ||
-          (view.mode === "edit"
-            ? "简历表述 · Ctrl+S 保存 · Esc 暂离保留草稿"
-            : "简历 · ↑↓ 选择 · Enter 操作 · Esc 返回")}
+          (view.mode === "preview" && resume
+            ? `${resume.plan.state.status === "confirmed" ? "已确认" : resume.plan.state.status === "expired" ? "需重新核对" : "尚未确认"} · ${resume.title} · Ctrl+O 切换 · Ctrl+S 确认`
+            : view.mode === "edit"
+              ? "简历表述 · Ctrl+S 保存 · Esc 暂离保留草稿"
+              : "简历 · ↑↓ 选择 · Enter 操作 · Esc 返回")}
       </Text>
       {view.mode === "edit" ? (
         <EditorView
@@ -432,16 +480,23 @@ export function ResumePage({
         />
       ) : (
         <Lines
-          lines={lines.map((line, i) => ({ ...line, selected: i === view.index }))}
+          lines={lines.map((line, i) => ({
+            ...line,
+            selected: view.mode !== "preview" && i === view.index,
+          }))}
           rect={body}
-          top={view.top}
+          top={clamp(view.top, lines.length - body.height)}
         />
       )}
-      <Text wrap="truncate">
-        {view.mode === "edit"
-          ? "Ctrl+S 保存表述 · Esc 返回"
-          : "只更新当前简历 · 原有事实与来源保留"}
-      </Text>
+      {view.mode === "preview" ? (
+        <Links links={previewLinks} rect={footer} />
+      ) : (
+        <Text wrap="truncate">
+          {view.mode === "edit"
+            ? "Ctrl+S 保存表述 · Esc 返回"
+            : "只更新当前简历 · 原有事实与来源保留"}
+        </Text>
+      )}
     </Box>
   );
 }

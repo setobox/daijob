@@ -23,7 +23,13 @@ export function palette(theme: Theme) {
 }
 export const SurfaceTheme = createContext<ReturnType<typeof palette> | null>(null);
 export const useColors = () => use(SurfaceTheme) ?? palette("auto");
-export type Line = { text: string; action?: string; selected?: boolean; checked?: boolean };
+export type Line = {
+  text: string;
+  action?: string;
+  selected?: boolean;
+  checked?: boolean;
+  emphasis?: boolean;
+};
 export function Lines({
   lines,
   rect,
@@ -47,10 +53,13 @@ export function Lines({
         return (
           <Text
             key={row}
-            bold={Boolean(line?.selected || hover)}
+            bold={Boolean(line?.selected || hover || line?.emphasis)}
             inverse={Boolean((hover || line?.selected) && !colors.hover)}
             {...(colors.muted
-              ? { color: hover || line?.selected ? colors.hoverText! : colors.muted }
+              ? {
+                  color:
+                    hover || line?.selected || line?.emphasis ? colors.hoverText! : colors.muted,
+                }
               : {})}
             {...((hover || line?.selected) && colors.hover
               ? { backgroundColor: colors.hover }
