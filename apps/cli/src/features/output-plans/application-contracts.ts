@@ -10,3 +10,10 @@ export const ApplicationSchema = z.strictObject({
   appliedRevision: RevisionSchema.nullable(),
 });
 export type Application = z.infer<typeof ApplicationSchema>;
+export const ConfirmationSchema = z.strictObject({
+  id: IdSchema,
+  basePlanRevision: RevisionSchema,
+  panel: InteractionSchema,
+  confirmedRevision: RevisionSchema.nullable(),
+});
+export type Confirmation = z.infer<typeof ConfirmationSchema>;
