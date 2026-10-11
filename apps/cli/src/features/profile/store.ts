@@ -44,8 +44,11 @@ import {
   type RequirementDocument,
 } from "../jobs/requirements.ts";
 
+import { ProfileSearchIndex } from "../profile-search/sqlite-index.ts";
+import { ProfileSearchSchema, type ProfileSearchPage } from "../profile-search/search.ts";
+
 const applicationId = 0x444a4f42;
-const schemaVersion = 9;
+const schemaVersion = 10;
 type Table = "source_revisions" | "fact_revisions" | "job_revisions";
 export type ProfileStateChange = {
   id: string;
@@ -66,11 +69,13 @@ export function dataDirectory(explicit?: string): string {
 export class ProfileStore {
   readonly filename: string;
   private readonly db: DatabaseSync;
+  private readonly searchIndex: ProfileSearchIndex;
 
   constructor(directory: string) {
     mkdirSync(directory, { recursive: true });
     this.filename = resolve(directory, "profile.sqlite3");
     this.db = new DatabaseSync(this.filename);
+    this.searchIndex = new ProfileSearchIndex(this.db);
     try {
       this.db.exec("PRAGMA busy_timeout = 3000; PRAGMA foreign_keys = ON;");
       this.transaction(() => {
@@ -87,7 +92,7 @@ export class ProfileStore {
           `);
         } else if (
           identity !== applicationId ||
-          ![1, 2, 3, 4, 5, 6, 7, 8, schemaVersion].includes(Number(version))
+          ![1, 2, 3, 4, 5, 6, 7, 8, 9, schemaVersion].includes(Number(version))
         ) {
           throw new Error("数据库不属于 DAIJOB 或 schema 版本不兼容；原有数据未修改");
         }
@@ -157,13 +162,15 @@ export class ProfileStore {
           );
         if (this.db.prepare("PRAGMA user_version").get()?.user_version === 8)
           this.db.exec(
-            `CREATE TABLE job_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (id, revision)); PRAGMA user_version = ${schemaVersion};`,
+            `CREATE TABLE job_revisions (id TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (id, revision)); PRAGMA user_version = 9;`,
           );
         for (const row of this.db.prepare("SELECT * FROM job_revisions").all())
           this.validateJob(this.decode(row, JobSchema));
         for (const session of sessions) this.validateSessionWorkspace(session);
         for (const row of this.db.prepare("SELECT * FROM profile_drafts").all())
           this.validateDraftTarget(validateProfileDraft(this.decode(row, ProfileDraftSchema)));
+        this.searchIndex.ensure(() => this.listFacts());
+        this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
       });
     } catch (cause) {
       this.db.close();
@@ -942,8 +949,8 @@ export class ProfileStore {
     });
   }
 
-  private transaction<T>(operation: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
+  private transaction<T>(operation: () => T, mode: "read" | "write" = "write"): T {
+    this.db.exec(mode === "read" ? "BEGIN" : "BEGIN IMMEDIATE");
     try {
       const result = operation();
       this.db.exec("COMMIT");
@@ -1011,6 +1018,24 @@ export class ProfileStore {
       .map((row) => this.validateFact(this.decode(row, ConfirmedFactSchema)));
   }
 
+  /** Search returns original confirmed facts, with their source revisions and attribution intact. */
+  searchFacts(input: unknown = {}): ProfileSearchPage {
+    const query = ProfileSearchSchema.parse(input);
+    return this.transaction(() => {
+      const { refs, total } = this.searchIndex.search(query);
+      const items = refs.map((ref) => {
+        const fact = this.getFact(ref.id);
+        if (!fact || fact.revision !== ref.revision || fact.status !== "active")
+          throw new Error("资料索引与当前修订不一致，请重建索引");
+        return fact;
+      });
+      return { items, total, limit: query.limit, offset: query.offset };
+    }, "read");
+  }
+  /** Rebuild only derived data; never rewrite facts, source evidence, sessions or drafts. */
+  rebuildProfileIndex(): number {
+    return this.transaction(() => this.searchIndex.rebuild(this.listFacts()));
+  }
   private validateDraftTarget(draft: ProfileDraft): void {
     if (
       draft.target &&
@@ -1205,6 +1230,8 @@ export class ProfileStore {
     this.db
       .prepare(`INSERT INTO ${table} (id, revision, payload) VALUES (?, ?, ?)`)
       .run(value.id, value.revision, JSON.stringify(value));
+    if (table === "fact_revisions" && value.kind === "confirmed-fact")
+      this.searchIndex.write(value);
   }
 
   /** Explicit manual save: fact and user-statement evidence commit together. */
