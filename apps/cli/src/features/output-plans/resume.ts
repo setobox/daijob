@@ -10,6 +10,7 @@ import { ConfirmedFactSchema, type ConfirmedFact } from "../profile/contracts.ts
 import { factTitle } from "../profile/forms.ts";
 import { type ProfileItem, skillLevelLabels } from "../profile/modern.ts";
 import { OutputPlanSchema } from "./contracts.ts";
+import { ApplicationSchema } from "./application-contracts.ts";
 
 export const MaterialSchema = z.strictObject({
   entryId: IdSchema,
@@ -23,11 +24,34 @@ export const ResumeSchema = z
     title: TextSchema,
     plan: OutputPlanSchema,
     materials: z.array(MaterialSchema),
+    application: ApplicationSchema.nullable().default(null),
+    undo: z
+      .strictObject({
+        appliedRevision: z.int().positive(),
+        title: TextSchema,
+        plan: OutputPlanSchema,
+        materials: z.array(MaterialSchema),
+      })
+      .nullable()
+      .default(null),
   })
   .superRefine((value, ctx) => {
     if (
+      value.application &&
+      (value.plan.workspace.kind !== "job" ||
+        value.application.review.job.id !== value.plan.workspace.jobId ||
+        value.application.panel.plan.id !== value.application.id)
+    )
+      ctx.addIssue({ code: "custom", message: "简历建议应用归属无效" });
+    if (
+      value.undo &&
+      (value.undo.plan.id !== value.id ||
+        JSON.stringify(value.undo.plan.workspace) !== JSON.stringify(value.plan.workspace))
+    )
+      ctx.addIssue({ code: "custom", message: "撤销快照不属于这份简历" });
+    if (
       value.id !== value.plan.id ||
-      value.revision !== value.plan.revision ||
+      value.plan.revision > value.revision ||
       value.materials.length !== value.plan.entries.length ||
       new Set(value.materials.map((m) => m.entryId)).size !== value.materials.length ||
       new Set(value.materials.map((m) => `${m.fact.id}/${m.part}`)).size !==
