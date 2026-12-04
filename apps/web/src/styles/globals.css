@@ -1,0 +1,69 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@layer base {
+  html {
+    @apply bg-canvas font-sans text-ink tabular-nums;
+  }
+
+  body {
+    @apply text-sm leading-relaxed;
+  }
+
+  button:not(:disabled),
+  a,
+  label:has(input[type="radio"]) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .assistant-drawer[data-state="open"] {
+    animation: slide-in var(--duration-ui) ease-out;
+  }
+
+  .assistant-drawer[data-state="closed"] {
+    animation: slide-out var(--duration-ui) ease-out;
+  }
+
+  @keyframes slide-in {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes slide-out {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+}
+
+@media (max-width: 767px) {
+  :root {
+    --page-gutter: calc(6 * var(--space-unit));
+  }
+
+  .expanded-rail {
+    position: fixed;
+    z-index: 20;
+    box-shadow: var(--shadow-high);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-drawer[data-state] {
+    animation: none;
+  }
+}
