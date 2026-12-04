@@ -11,9 +11,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { App } from "../src/terminal/app.tsx";
 import { commands, type CommandId } from "../src/terminal/commands.ts";
 import type { MouseEvent } from "../src/terminal/mouse.ts";
-import { ProfileStore } from "../src/features/profile/store.ts";
-import type { ProviderResult } from "../src/features/providers/result.ts";
-import { RevisionRefSchema } from "../src/domain/revisions.ts";
+import { ProfileStore } from "@daijob/core";
+import type { ProviderResult } from "@daijob/core";
+import { RevisionRefSchema } from "@daijob/core";
 
 // Only the external service is simulated: use the production HTTP/SSE adapter,
 // task runner, input/panel components and SQLite store, with no personal data.

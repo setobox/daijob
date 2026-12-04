@@ -1,12 +1,13 @@
 import { useState, useImperativeHandle, type Ref } from "react";
 import { Box, Text } from "ink";
-import { editor, editKey, insertText, graphemes, type Editor } from "../../terminal/editor.ts";
+import { editor, graphemes, type Editor } from "@daijob/core";
+import { editKey, insertText } from "../../terminal/editor.ts";
 import { EditorView } from "../../terminal/editor-view.tsx";
 import { useTerminalInput, usePointer } from "../../terminal/input.tsx";
 import { clamp, contains, fit, linkPositions, type Rect } from "../../terminal/layout.ts";
 import { Links, useColors } from "../../terminal/surface.tsx";
 import type { MouseEvent } from "../../terminal/mouse.ts";
-import { ProviderConfigSchema, type ProviderConfig, type CheckState } from "./settings.ts";
+import { ProviderConfigSchema, type ProviderConfig, type CheckState } from "@daijob/core";
 
 const types = ["openai-compatible", "openai", "anthropic", "google"] as const;
 const scopes = ["profile-without-contacts", "conversation"] as const;

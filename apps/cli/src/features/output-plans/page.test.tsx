@@ -1,4 +1,4 @@
-import type { ProviderStream } from "../providers/compatible.ts";
+import type { ProviderStream } from "@daijob/core";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
@@ -9,13 +9,13 @@ import { render, cleanup } from "ink-testing-library";
 import stringWidth from "string-width";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { App } from "../../terminal/app.tsx";
-import { ProfileStore } from "../profile/store.ts";
+import { ProfileStore } from "@daijob/core";
 import { workspaceLayout } from "../../terminal/layout.ts";
 import type { MouseEvent } from "../../terminal/mouse.ts";
 import { commands } from "../../terminal/commands.ts";
-import { applicationFixture, confirmFixture } from "./testing.ts";
+import { applicationFixture, confirmFixture } from "@daijob/core/testing";
 import type { Clipboard } from "../../terminal/clipboard.ts";
-import { renderMarkdown } from "./markdown.ts";
+import { renderMarkdown } from "@daijob/core";
 vi.hoisted(() => {
   vi.stubEnv("FORCE_COLOR", "3");
   vi.stubEnv("NO_COLOR", undefined);
@@ -23,8 +23,8 @@ vi.hoisted(() => {
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const exportGate = vi.hoisted(() => ({ current: null as Promise<void> | null }));
-vi.mock("./export.ts", async (original) => {
-  const actual = await original<typeof import("./export.ts")>();
+vi.mock("@daijob/core", async (original) => {
+  const actual = await original<typeof import("@daijob/core")>();
   return {
     ...actual,
     exportResume: async (options: Parameters<typeof actual.exportResume>[0]) => {

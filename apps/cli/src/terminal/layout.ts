@@ -1,5 +1,6 @@
 import stringWidth from "string-width";
-import { graphemes, plainText } from "./editor.ts";
+import { graphemes } from "@daijob/core";
+import { plainText } from "./editor.ts";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 export const contains = (rect: Rect, x: number, y: number): boolean =>

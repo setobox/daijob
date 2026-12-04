@@ -6,7 +6,7 @@ import { act } from "react";
 import { render, cleanup } from "ink-testing-library";
 import { beforeEach, afterEach, expect, it, vi } from "vite-plus/test";
 import { App } from "./app.tsx";
-import { ProfileStore } from "../features/profile/store.ts";
+import { ProfileStore } from "@daijob/core";
 import { palette, type Theme } from "./surface.tsx";
 import type { MouseEvent } from "./mouse.ts";
 import stringWidth from "string-width";

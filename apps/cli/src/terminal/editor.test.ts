@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { Key } from "ink";
 import stringWidth from "string-width";
-import { editor, editKey, editorView, insertText, layoutText, selectedText } from "./editor.ts";
+import { editor } from "@daijob/core";
+import { editKey, editorView, insertText, layoutText, selectedText } from "./editor.ts";
 
 const key = (parts: Partial<Key>): Key => ({
   upArrow: false,

@@ -1,17 +1,11 @@
 import type { Key } from "ink";
-import {
-  editKey,
-  graphemes,
-  plainText,
-  layoutText,
-  selectionRange,
-  type Editor,
-} from "./editor.ts";
+import { graphemes, type Editor } from "@daijob/core";
+import { editKey, plainText, layoutText, selectionRange } from "./editor.ts";
 import { moveLogicalLine } from "./navigation.ts";
-import type { Imported } from "../features/sources/import.ts";
-import type { Source } from "../features/sources/contracts.ts";
-import type { MessageContent } from "../features/sources/assets.ts";
-import type { RevisionRef } from "../domain/revisions.ts";
+import type { Imported } from "@daijob/core";
+import type { Source } from "@daijob/core";
+import type { MessageContent } from "@daijob/core";
+import type { RevisionRef } from "@daijob/core";
 
 export type PasteEdit = { value: Editor; top: number | undefined };
 type Part =

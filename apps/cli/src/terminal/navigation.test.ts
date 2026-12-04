@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { editor } from "./editor.ts";
+import { editor } from "@daijob/core";
 import {
   adjacentRegion,
   emptyHistory,

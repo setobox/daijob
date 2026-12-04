@@ -1,5 +1,6 @@
 import { Box, Text, useCursor } from "ink";
-import { editorView, type Editor } from "./editor.ts";
+import { type Editor } from "@daijob/core";
+import { editorView } from "./editor.ts";
 import { useColors } from "./surface.tsx";
 
 function Cursor({ x, y }: { x: number; y: number }) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { runTerminal } from "./terminal/session.tsx";
-import { ProfileStore, dataDirectory } from "./features/profile/store.ts";
+import { ProfileStore, dataDirectory } from "@daijob/core";
 
 const help = `DAIJOB — 个人职业资料与 Markdown 简历定制
 

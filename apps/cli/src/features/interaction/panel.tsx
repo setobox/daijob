@@ -28,7 +28,7 @@ import {
   type Interaction,
   type QuestionProgress,
   type Answer,
-} from "./plan.ts";
+} from "@daijob/core";
 
 export function InteractionPanel({
   state,

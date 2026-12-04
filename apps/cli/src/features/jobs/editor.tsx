@@ -1,13 +1,7 @@
 import { Box, Text } from "ink";
-import type { Job } from "./contracts.ts";
-import {
-  editor,
-  editorView,
-  editKey,
-  insertText,
-  selectedText,
-  type Editor,
-} from "../../terminal/editor.ts";
+import type { Job } from "@daijob/core";
+import { editor, type Editor } from "@daijob/core";
+import { editorView, editKey, insertText, selectedText } from "../../terminal/editor.ts";
 import { useRef, useState } from "react";
 import { cursorAt } from "../../terminal/message.ts";
 import { EditorView } from "../../terminal/editor-view.tsx";
