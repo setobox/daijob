@@ -63,10 +63,7 @@ export function ServiceWarning({
         <div className="min-w-0">
           <p className="font-semibold">本地服务未连接</p>
           <p className="mt-1 text-xs leading-relaxed wrap-anywhere">
-            在仓库根目录运行{" "}
-            <code className="break-words font-semibold">pnpm --filter @daijob/server... build</code>
-            ， 再运行{" "}
-            <code className="break-words font-semibold">pnpm --filter @daijob/web dev:api</code>。
+            在终端运行 <code className="break-words font-semibold">daijob</code> 启动
           </p>
         </div>
       </div>

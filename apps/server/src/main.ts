@@ -7,7 +7,7 @@ const hostname = "127.0.0.1";
 const portSchema = z.int().min(0).max(65_535);
 
 export { createApp } from "./app.ts";
-export { resolveDataDir } from "./data-dir.ts";
+export { dataDirectoryId, resolveDataDir } from "./data-dir.ts";
 
 export async function startServer(options: {
   dataDir?: string;
@@ -35,6 +35,9 @@ export async function startServer(options: {
       }
       resolve(`http://${hostname}:${address.port}`);
     });
+  }).catch((error: unknown) => {
+    app.close();
+    throw error;
   });
 
   let closing: Promise<void> | undefined;
@@ -43,7 +46,7 @@ export async function startServer(options: {
     close() {
       closing ??= new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
-      }).then(() => app.close());
+      }).finally(() => app.close());
       return closing;
     },
   };

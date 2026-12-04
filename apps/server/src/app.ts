@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { ProfileStore } from "@daijob/core";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { dataDirectoryId } from "./data-dir.ts";
 import { errorResponse } from "./errors.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { jobRoutes } from "./routes/jobs.ts";
@@ -42,7 +43,7 @@ export function createApp(options: {
   app.onError((_error, context) => errorResponse(context, "INTERNAL_ERROR"));
   app.notFound((context) => errorResponse(context, "NOT_FOUND"));
 
-  app.route("/api", healthRoutes);
+  app.route("/api", healthRoutes(dataDirectoryId(options.dataDir)));
   app.route("/api", profileRoutes(getStore));
   app.route("/api", jobRoutes(getStore));
 

@@ -24,7 +24,11 @@ pnpm build
 pnpm start
 ```
 
-当前可用入口为 CLI；运行 `daijob --help` 查看帮助。主界面将迁移到本地 Web，相关功能开发中。
+`pnpm start` 启动本地 Web 并自动打开浏览器。安装 CLI 后，直接运行 `daijob` 即可。
+默认地址为 `http://127.0.0.1:4318`，按 Ctrl+C 关闭本次启动的服务。
+可用 `--port <端口>` 指定端口，或用 `--no-open` 手动打开终端显示的地址。
+运行 `daijob tui` 进入原来的交互终端。用 `daijob --help` 查看命令选项，用 `daijob tui --help` 查看终端快捷键。
+Web、TUI 和重建索引的数据目录按 `--data-dir`、`DAIJOB_HOME`、`DAIJOB_DATA_DIR`（旧名）、`~/.daijob/tui` 的顺序选取。
 
 ## 开发
 

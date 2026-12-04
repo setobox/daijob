@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -69,11 +70,16 @@ describe("资料库生命周期", () => {
 });
 
 describe("GET /api/health", () => {
-  it("返回当前服务版本，即使数据目录不可用", async () => {
+  it("即使数据目录不可用，也只返回版本和规范化目录的摘要标识", async () => {
     const app = createApp({ dataDir: store.filename });
     const response = await app.request("/api/health", { headers });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, version: packageInfo.version });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      ok: true,
+      version: packageInfo.version,
+      dataDirId: createHash("sha256").update(resolve(store.filename)).digest("hex").slice(0, 12),
+    });
   });
 
   it("拒绝写入方法", async () => {

@@ -2,7 +2,7 @@
 
 对话式职业资料与 Markdown 简历工具。需要 Node.js 22.18+。
 
-`daijob` 在交互终端进入通用对话。顶部文字导航打开资料、岗位、简历和设置；未实现的入口会说明状态。没有模型时仍可维护本地资料。`daijob --help` 查看帮助。
+`daijob` 启动本地 Web 并自动打开浏览器，按 Ctrl+C 关闭。`daijob tui` 在交互终端进入通用对话。顶部文字导航打开资料、岗位、简历和设置；未实现的入口会说明状态。没有模型时仍可维护本地资料。`daijob --help` 查看帮助。
 
 ## 本地资料
 
@@ -126,11 +126,11 @@ daijob --rebuild-index --data-dir ./test-data
 
 ## 数据目录
 
-优先顺序：`--data-dir <目录>`、`DAIJOB_DATA_DIR`、`~/.daijob/tui`。例如 `daijob --data-dir ./test-data`。
+Web、TUI 和重建索引共用数据目录规则。优先顺序为 `--data-dir <目录>`、`DAIJOB_HOME`、`DAIJOB_DATA_DIR`（兼容旧配置）、`~/.daijob/tui`。例如 `daijob tui --data-dir ./test-data`。
 
 目录内为 `profile.sqlite3`，使用 Node.js 内置 SQLite，schema 版本 13。该 TUI 的版本 1～12 在完整校验后事务升级；旧计划仍待审阅，不自动确认；岗位与会话的新增要求、建议审阅和补充事实字段以空值兼容旧记录，并新增独立简历方案表；升级失败回滚，旧程序拒绝新版数据。资料与来源事务写入；不兼容版本、无效资料或引用明确报错，不自动修复或覆盖。默认独立 `tui` 子目录，不迁移归档旧 CLI 的个人数据。
 
-帮助、版本和普通非 TTY 启动不打开数据库。普通非 TTY 输出可读帮助；显式 `--rebuild-index` 是无需 TTY 的本地维护操作。终端正常退出、可捕获异常或信号退出时关闭原始模式、鼠标与粘贴报告，恢复主终端。真实鼠标设备、输入法候选窗和跨终端实机范围见[第一里程碑验收](../../docs/p1-milestone-acceptance.md)。
+帮助、版本和非 TTY 中的 `daijob tui` 不打开数据库。非 TTY 中运行 `daijob tui` 会输出帮助；显式 `--rebuild-index` 是无需 TTY 的本地维护操作。终端正常退出、可捕获异常或信号退出时关闭原始模式、鼠标与粘贴报告，恢复主终端。真实鼠标设备、输入法候选窗和跨终端实机范围见[第一里程碑验收](../../docs/p1-milestone-acceptance.md)。
 
 ## 手动简历编排
 

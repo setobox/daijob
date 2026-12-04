@@ -1,10 +1,28 @@
 #!/usr/bin/env node
-import { runTerminal } from "./terminal/session.tsx";
-import { ProfileStore, dataDirectory } from "@daijob/core";
+import { fileURLToPath } from "node:url";
+import { ProfileStore } from "@daijob/core";
+import { parseArguments } from "./arguments.ts";
 
-const help = `DAIJOB — 个人职业资料与 Markdown 简历定制
+const dataDirHelp = "数据目录：--data-dir > DAIJOB_HOME > DAIJOB_DATA_DIR（旧名）> ~/.daijob/tui";
 
-用法：daijob [--help] [--version] [--data-dir <目录>] [--rebuild-index]
+const help = `Daijob — 本地优先的个人求职副驾
+
+用法：
+  daijob [--data-dir <目录>] [--port <端口>] [--no-open]  启动本地 Web
+  daijob tui [--data-dir <目录>]                         进入交互终端
+  daijob tui --help                                   查看交互终端帮助
+  daijob --rebuild-index [--data-dir <目录>]             重建资料索引
+  daijob --help                                       显示帮助
+  daijob --version                                    显示版本
+
+Web 默认端口为 4318。--port 0 自动分配端口，--no-open 不自动打开浏览器。
+${dataDirHelp}
+`;
+
+const tuiHelp = `Daijob — 交互终端
+
+用法：daijob tui [--data-dir <目录>] [--help]
+${dataDirHelp}
 
 交互终端：Tab/Shift+Tab 切换导航页，导航方向键立即切页；点击聚焦，滚轮就地滚动。
 Ctrl+P 命令面板。Ctrl+A 全选输入，Ctrl+Backspace 删词；Ctrl+C 复制选区，无选区时退出。
@@ -31,37 +49,26 @@ Ctrl+P 命令面板。Ctrl+A 全选输入，Ctrl+Backspace 删词；Ctrl+C 复�
 /demo 仅模拟流式输出，不调用网络。
 /demo-fail、/demo-interrupt 模拟当前任务失败或中断，保留部分输出。
 /demo-panel 测试分题面板；/demo-revise 模拟讨论后新版，均不写业务资料。
-数据目录：--data-dir > DAIJOB_DATA_DIR > ~/.daijob/tui
---rebuild-index 重建已确认资料索引后退出，可与 --data-dir 配合；无需模型或 TTY。
-无维护参数时，非 TTY 只输出帮助，不打开数据库。
+daijob tui 在非 TTY 中只输出帮助。
 `;
 
 async function main() {
-  const args = process.argv.slice(2);
-  if (args.includes("--help")) {
-    process.stdout.write(help);
+  const args = parseArguments(process.argv.slice(2));
+  if (args.command === "help" || args.command === "tui-help") {
+    process.stdout.write(args.command === "tui-help" ? tuiHelp : help);
     return;
   }
-  if (args.includes("--version")) {
+  if (args.command === "version") {
     process.stdout.write("0.1.0\n");
     return;
   }
-  const rebuildIndex = args.includes("--rebuild-index");
-  if (rebuildIndex) args.splice(args.indexOf("--rebuild-index"), 1);
-  let directory: string | undefined;
-  if (args.length) {
-    if (
-      args.length !== 2 ||
-      args[0] !== "--data-dir" ||
-      !args[1]?.trim() ||
-      args[1].startsWith("--")
-    ) {
-      throw new Error("参数无效，请运行 daijob --help");
-    }
-    directory = args[1];
+  if (args.command === "web") {
+    const { runWeb } = await import("./web.ts");
+    await runWeb({ ...args, staticDir: fileURLToPath(new URL("./web/", import.meta.url)) });
+    return;
   }
-  if (rebuildIndex) {
-    const store = new ProfileStore(dataDirectory(directory));
+  if (args.command === "rebuild-index") {
+    const store = new ProfileStore(args.dataDir);
     try {
       process.stdout.write(
         `已重建资料索引 · ${store.rebuildProfileIndex()} 条已确认且未归档资料\n`,
@@ -72,10 +79,11 @@ async function main() {
     return;
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    process.stdout.write(help);
+    process.stdout.write(tuiHelp);
     return;
   }
-  const store = new ProfileStore(dataDirectory(directory));
+  const { runTerminal } = await import("./terminal/session.tsx");
+  const store = new ProfileStore(args.dataDir);
   try {
     await runTerminal(store);
   } finally {
