@@ -1,0 +1,168 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import type { QueryStatus } from "@tanstack/react-query";
+import { PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react";
+import { NavLink } from "react-router";
+import { Button } from "../components/ui/button.tsx";
+import { Kbd } from "../components/ui/kbd.tsx";
+import { Tooltip } from "../components/ui/tooltip.tsx";
+import { cn } from "../lib/class-name.ts";
+import { destinations } from "./destinations.ts";
+
+const serviceStatuses = {
+  pending: { label: "正在检测本地服务", dot: "bg-muted" },
+  success: { label: "本地服务已连接", dot: "bg-brand-accent" },
+  error: { label: "本地服务未连接", dot: "bg-warning" },
+};
+
+export function Sidebar({
+  isExpanded,
+  onToggle,
+  serviceStatus,
+}: {
+  isExpanded: boolean;
+  onToggle: () => void;
+  serviceStatus: QueryStatus;
+}) {
+  const toggleLabel = isExpanded ? "收起侧栏" : "展开侧栏";
+  const ToggleIcon = isExpanded ? PanelLeftClose : PanelLeftOpen;
+  const { label: statusLabel, dot } = serviceStatuses[serviceStatus];
+  const status = (
+    <div
+      role="status"
+      tabIndex={isExpanded ? undefined : 0}
+      className={cn(
+        "flex min-h-8 items-center gap-3 rounded-control text-xs text-muted outline-offset-[-2px]",
+        isExpanded ? "px-3" : "justify-center",
+      )}
+    >
+      <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center">
+        <span className={cn("size-2 rounded-full", dot)} />
+      </span>
+      <span className={isExpanded ? undefined : "sr-only"}>{statusLabel}</span>
+    </div>
+  );
+
+  return (
+    <div className={cn("shrink-0", isExpanded ? "w-rail md:w-rail-expanded" : "w-rail")}>
+      <aside
+        className={cn(
+          "sticky top-0 flex h-dvh flex-col overflow-y-auto border-r border-edge bg-panel px-2",
+          isExpanded ? "expanded-rail w-rail-expanded" : "w-rail",
+        )}
+      >
+        <div
+          className={cn(
+            "flex min-h-rail items-center border-b border-edge",
+            isExpanded ? "px-3" : "justify-center",
+          )}
+        >
+          <span
+            role="img"
+            aria-label="Daijob"
+            className={cn(
+              "select-none font-extrabold leading-none",
+              isExpanded
+                ? "inline-flex gap-1.5 text-lg tracking-wide"
+                : "grid size-7 place-items-center rounded-control bg-brand-mark text-base text-on-brand-mark",
+            )}
+          >
+            {isExpanded ? (
+              <>
+                <span className="text-brand">DAI</span>
+                <span className="text-brand-accent">JOB</span>
+              </>
+            ) : (
+              "D"
+            )}
+          </span>
+        </div>
+
+        <nav aria-label="主导航" className="grid gap-2 pt-4">
+          {destinations.map(({ to, title, icon: Icon, key }) => {
+            const link = (
+              <NavLink
+                to={to}
+                end
+                aria-label={title}
+                className={cn(
+                  "relative flex min-h-10 items-center gap-3 rounded-control text-sm font-medium text-muted outline-offset-[-2px] hover:bg-subtle hover:text-ink motion-safe:transition-colors",
+                  "aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand-text aria-[current=page]:before:absolute aria-[current=page]:before:inset-y-2 aria-[current=page]:before:left-0 aria-[current=page]:before:w-0.5 aria-[current=page]:before:rounded-label aria-[current=page]:before:bg-brand",
+                  isExpanded ? "px-3" : "justify-center",
+                )}
+              >
+                <Icon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.75} />
+                {isExpanded && title}
+              </NavLink>
+            );
+
+            return isExpanded ? (
+              <div key={to}>{link}</div>
+            ) : (
+              <Tooltip
+                key={to}
+                label={
+                  <>
+                    {title}
+                    <Kbd>G {key.toUpperCase()}</Kbd>
+                  </>
+                }
+              >
+                {link}
+              </Tooltip>
+            );
+          })}
+        </nav>
+
+        <div className="mt-auto grid gap-1 pt-4 pb-2">
+          <div className="grid gap-1 border-t border-edge pt-2">
+            <Tooltip
+              label={
+                <>
+                  AI 助手 <Kbd>Ctrl+J</Kbd>
+                </>
+              }
+            >
+              <Dialog.Trigger asChild>
+                <Button
+                  variant="ghost"
+                  aria-label="AI 助手"
+                  aria-keyshortcuts="Control+J"
+                  className={cn(
+                    "min-h-10 outline-offset-[-2px]",
+                    isExpanded ? "w-full justify-start gap-3 px-3" : "w-full px-0",
+                  )}
+                >
+                  <Sparkles aria-hidden="true" className="size-5 shrink-0 text-brand-text" />
+                  {isExpanded && (
+                    <>
+                      AI 助手{" "}
+                      <span className="ml-auto">
+                        <Kbd>Ctrl+J</Kbd>
+                      </span>
+                    </>
+                  )}
+                </Button>
+              </Dialog.Trigger>
+            </Tooltip>
+            <Tooltip label={toggleLabel}>
+              <Button
+                variant="ghost"
+                aria-label={toggleLabel}
+                aria-expanded={isExpanded}
+                onClick={onToggle}
+                className={cn(
+                  "min-h-10 outline-offset-[-2px]",
+                  isExpanded ? "justify-start gap-3 px-3" : "px-0",
+                )}
+              >
+                <ToggleIcon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.75} />
+                {isExpanded && toggleLabel}
+              </Button>
+            </Tooltip>
+          </div>
+          {isExpanded ? status : <Tooltip label={statusLabel}>{status}</Tooltip>}
+        </div>
+      </aside>
+    </div>
+  );
+}

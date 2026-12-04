@@ -28,6 +28,18 @@ pnpm start
 
 ## 开发
 
+在仓库根目录构建本地服务，然后分别在两个终端启动 API 和 Web：
+
+```sh
+pnpm --filter @daijob/server... build
+pnpm --filter @daijob/web dev:api
+pnpm --filter @daijob/web dev
+```
+
+打开终端显示的 Web 地址。开发服务器默认将 `/api` 转发到 `http://127.0.0.1:4318`，也可在 Web 开发服务器的启动环境中用 `DAIJOB_API_URL` 指定地址。
+
+构建本地服务后，可运行 `pnpm --filter @daijob/web test:e2e`。测试使用系统 Edge 和临时 `DAIJOB_HOME`，截图写入 `test-results/screens/w0.3/`。
+
 - [开发规范](docs/dev-standards.md)
 - [Web 路线图](docs/web-roadmap.md)
 - [TUI 阶段交付记录（已冻结）](docs/history.md)
