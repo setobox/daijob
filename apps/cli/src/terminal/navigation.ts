@@ -1,4 +1,5 @@
-import { moveEditorLine, editor, graphemes, type Editor } from "./editor.ts";
+import { editor, graphemes, type Editor } from "@daijob/core";
+import { moveEditorLine } from "./editor.ts";
 import type { Region } from "./commands.ts";
 
 export type Navigation<T> = { kind: "handled"; value: T } | { kind: "boundary" };

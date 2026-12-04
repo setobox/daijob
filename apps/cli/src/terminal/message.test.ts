@@ -14,7 +14,7 @@ import {
   navigateMessage,
   cursorAt,
 } from "./message.ts";
-import { editor } from "./editor.ts";
+import { editor } from "@daijob/core";
 const key = (parts: Partial<Key>): Key => ({
   upArrow: false,
   downArrow: false,

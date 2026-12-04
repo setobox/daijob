@@ -1,26 +1,19 @@
 import { Box, Text } from "ink";
 import { useState, useImperativeHandle, type Ref, type Dispatch, type SetStateAction } from "react";
-import type { ProfileStore } from "../profile/store.ts";
-import type { Job } from "../jobs/contracts.ts";
-import { materialOptions, materialHeading, attribution, type Resume } from "./resume.ts";
-import {
-  editor,
-  editKey,
-  insertText,
-  layoutText,
-  plainText,
-  selectedText,
-  type Editor,
-} from "../../terminal/editor.ts";
+import type { ProfileStore } from "@daijob/core";
+import type { Job } from "@daijob/core";
+import { materialOptions, materialHeading, attribution, type Resume } from "@daijob/core";
+import { editor, type Editor } from "@daijob/core";
+import { editKey, insertText, layoutText, plainText, selectedText } from "../../terminal/editor.ts";
 import { EditorView } from "../../terminal/editor-view.tsx";
 import { useTerminalInput } from "../../terminal/input.tsx";
 import { clamp, contains, linkPositions, type Rect } from "../../terminal/layout.ts";
 import { Lines, Links, type Line } from "../../terminal/surface.tsx";
 import type { MouseEvent } from "../../terminal/mouse.ts";
 import { InteractionPanel } from "../interaction/panel.tsx";
-import { abandonInteraction } from "../interaction/plan.ts";
-import { operationPreview } from "./application.ts";
-import { finalResumeText } from "./confirmation.ts";
+import { abandonInteraction } from "@daijob/core";
+import { operationPreview } from "@daijob/core";
+import { finalResumeText } from "@daijob/core";
 import { ResumeExportPage, newExportDraft, type ExportDraft } from "./export-page.tsx";
 export type ResumeView = {
   id: string | null;

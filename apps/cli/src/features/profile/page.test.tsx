@@ -8,7 +8,7 @@ import { render, cleanup } from "ink-testing-library";
 import stringWidth from "string-width";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { App } from "../../terminal/app.tsx";
-import { ProfileStore } from "./store.ts";
+import { ProfileStore } from "@daijob/core";
 import { workspaceLayout } from "../../terminal/layout.ts";
 import type { MouseEvent } from "../../terminal/mouse.ts";
 import { commands } from "../../terminal/commands.ts";

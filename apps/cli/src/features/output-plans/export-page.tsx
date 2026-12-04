@@ -1,14 +1,13 @@
 import { Box, Text } from "ink";
 import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { editor, type Editor } from "@daijob/core";
 import {
-  editor,
   editKey,
   insertText,
   selectedText,
   layoutText,
   plainText,
   editorView,
-  type Editor,
 } from "../../terminal/editor.ts";
 import { EditorView } from "../../terminal/editor-view.tsx";
 import {
@@ -21,10 +20,10 @@ import { clamp, contains, linkPositions, type Rect } from "../../terminal/layout
 import { Lines, Links } from "../../terminal/surface.tsx";
 import type { MouseEvent } from "../../terminal/mouse.ts";
 import { cursorAt } from "../../terminal/message.ts";
-import type { ProfileStore } from "../profile/store.ts";
-import type { Resume } from "./resume.ts";
+import type { ProfileStore } from "@daijob/core";
+import type { Resume } from "@daijob/core";
 import type { ResumeView } from "./page.tsx";
-import { defaultFilename, exportResume, type ExportResult } from "./export.ts";
+import { defaultFilename, exportResume, type ExportResult } from "@daijob/core";
 
 export type ExportDraft = {
   directory: Editor;

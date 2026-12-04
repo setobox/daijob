@@ -18,6 +18,7 @@
     "test": "vp test"
   },
   "dependencies": {
+    "@daijob/core": "workspace:*",
     "ink": "catalog:",
     "react": "catalog:",
     "string-width": "catalog:",

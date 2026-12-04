@@ -7,27 +7,23 @@ import { render, cleanup } from "ink-testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import stringWidth from "string-width";
 import { App } from "./app.tsx";
-import { ProfileStore } from "../features/profile/store.ts";
+import { ProfileStore } from "@daijob/core";
 import type { MouseEvent } from "./mouse.ts";
 import { workspaceLayout } from "./layout.ts";
 import type { Clipboard } from "./clipboard.ts";
-import type { ConnectionProbe } from "../features/providers/settings.ts";
-import type { ProviderStream } from "../features/providers/compatible.ts";
-import { describeContent } from "../features/profile/forms.ts";
-import type { SourceCitation } from "../features/sources/contracts.ts";
-import { prepareReview, reviewInteraction } from "../features/proposals/review.ts";
+import type { ConnectionProbe } from "@daijob/core";
+import type { ProviderStream } from "@daijob/core";
+import { describeContent } from "@daijob/core";
+import type { SourceCitation } from "@daijob/core";
+import { prepareReview, reviewInteraction } from "@daijob/core";
 import {
   prepareRequirements,
   requirementsInteraction,
   requirementText,
   type Requirement,
-} from "../features/jobs/requirements.ts";
-import { answerQuestion, visitQuestion } from "../features/interaction/plan.ts";
-import {
-  suggestionBefore,
-  suggestionsInteraction,
-  type Suggestion,
-} from "../features/jobs/suggestions.ts";
+} from "@daijob/core";
+import { answerQuestion, visitQuestion } from "@daijob/core";
+import { suggestionBefore, suggestionsInteraction, type Suggestion } from "@daijob/core";
 function followupUiFixture() {
   const text = "Vue Docker";
   const job = store.createJob("补充岗位", {
@@ -556,7 +552,7 @@ it.each([
       { kind: "job-suggestions", text: "核对", items, questions: [] },
       [fact],
     );
-    const { suggestionsInteraction } = await import("../features/jobs/suggestions.ts");
+    const { suggestionsInteraction } = await import("@daijob/core");
     store.saveSession({
       ...store.openJobSession(job.id),
       suggestionReview: review,

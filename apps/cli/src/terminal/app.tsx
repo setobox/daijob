@@ -10,19 +10,19 @@ import {
   requirementText,
   reviewedRequirements,
   categories,
-} from "../features/jobs/requirements.ts";
+} from "@daijob/core";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { randomUUID } from "node:crypto";
 import { Box, Text, useApp, useWindowSize } from "ink";
-import type { ProfileStore } from "../features/profile/store.ts";
-import type { ConfirmedFact, ProfileContent } from "../features/profile/contracts.ts";
+import type { ProfileStore } from "@daijob/core";
+import type { ConfirmedFact, ProfileContent } from "@daijob/core";
 import {
   describeContent,
   factTitle,
   labels,
   personalFields,
   personalFieldLabels,
-} from "../features/profile/forms.ts";
+} from "@daijob/core";
 import { InteractionPanel } from "../features/interaction/panel.tsx";
 import {
   createInteraction,
@@ -35,7 +35,7 @@ import {
   updateProgress,
   visitQuestion,
   type Interaction,
-} from "../features/interaction/plan.ts";
+} from "@daijob/core";
 import type { MessageDraft, MessageHistory, PasteEdit } from "./message.ts";
 import {
   ProfileForm,
@@ -50,17 +50,10 @@ import {
   failDemo,
   interruptDemo,
   type Demo,
-} from "../features/tasks/demo.ts";
+} from "@daijob/core";
 import { commands, type CommandId } from "./commands.ts";
-import {
-  editor,
-  editorView,
-  editKey,
-  insertText,
-  layoutText,
-  plainText,
-  selectedText,
-} from "./editor.ts";
+import { editor } from "@daijob/core";
+import { editorView, editKey, insertText, layoutText, plainText, selectedText } from "./editor.ts";
 import { EditorView } from "./editor-view.tsx";
 import {
   TerminalInput,
@@ -69,7 +62,7 @@ import {
   usePointer,
   useExitHandler,
 } from "./input.tsx";
-import { ProfileEditing } from "../features/profile/editing.ts";
+import { ProfileEditing } from "@daijob/core";
 import {
   ProfilePage,
   createProfileView,
@@ -103,22 +96,13 @@ import {
 import { clamp, contains, fit, linkPositions, workspaceLayout } from "./layout.ts";
 import { Lines, Links, palette, SurfaceTheme, type Line, type Theme } from "./surface.tsx";
 import type { MouseSource, MouseEvent } from "./mouse.ts";
-import { importFiles, looksLikePaths, parsePaths } from "../features/sources/import.ts";
+import { importFiles, looksLikePaths, parsePaths } from "@daijob/core";
 import { attachImports, attachPaste, messageContent, fromMessageContent } from "./message.ts";
 import { ProviderForm, providerDraft, draftFields } from "../features/providers/form.tsx";
-import {
-  compatibleProvider,
-  ProviderFailure,
-  type ProviderStream,
-} from "../features/providers/compatible.ts";
-import {
-  createExecution,
-  retryExecution,
-  TaskRunner,
-  type Execution,
-} from "../features/tasks/execution.ts";
-import { contextFacts } from "../features/providers/settings.ts";
-import type { InputSnapshot } from "../domain/revisions.ts";
+import { compatibleProvider, ProviderFailure, type ProviderStream } from "@daijob/core";
+import { createExecution, retryExecution, TaskRunner, type Execution } from "@daijob/core";
+import { contextFacts } from "@daijob/core";
+import type { InputSnapshot } from "@daijob/core";
 import {
   explicitPurpose,
   newExtractionIntent,
@@ -127,40 +111,36 @@ import {
   extractionInstruction,
   prepareExtraction,
   type ExtractionIntent,
-} from "../features/sources/extraction.ts";
-import type { ProviderResult } from "../features/providers/result.ts";
-import type { MessageContent } from "../features/sources/assets.ts";
-import { importDecisionId, mergeImportContent } from "../features/proposals/imports.ts";
+} from "@daijob/core";
+import type { ProviderResult } from "@daijob/core";
+import type { MessageContent } from "@daijob/core";
+import { importDecisionId, mergeImportContent } from "@daijob/core";
 import {
   prepareReview,
   reviewInteraction,
   reviewInstruction,
   reviewedProposals,
   extractionReview,
-} from "../features/proposals/review.ts";
+} from "@daijob/core";
 import {
   ConnectionCheck,
   credentialStatus,
   imageRequestStatus,
   type CheckState,
   type ConnectionProbe,
-} from "../features/providers/settings.ts";
+} from "@daijob/core";
 
-import type { Job } from "../features/jobs/contracts.ts";
+import type { Job } from "@daijob/core";
 import { JobEditor, jobDraft, type JobDraft } from "../features/jobs/editor.tsx";
-import { expireTask } from "../features/tasks/lifecycle.ts";
-import { inputsAreCurrent } from "../domain/revisions.ts";
-import type { Session } from "../features/sessions/contracts.ts";
-import type { RetrievalReport } from "../features/jobs/retrieval.ts";
-import { openEvidenceImage, type EvidenceLocation } from "../features/jobs/evidence.ts";
-import {
-  suggestionsInteraction,
-  suggestionsInstruction,
-  suggestionGap,
-} from "../features/jobs/suggestions.ts";
-import { ConfirmedFactSchema } from "../features/profile/contracts.ts";
+import { expireTask } from "@daijob/core";
+import { inputsAreCurrent } from "@daijob/core";
+import type { Session } from "@daijob/core";
+import type { RetrievalReport } from "@daijob/core";
+import { openEvidenceImage, type EvidenceLocation } from "@daijob/core";
+import { suggestionsInteraction, suggestionsInstruction, suggestionGap } from "@daijob/core";
+import { ConfirmedFactSchema } from "@daijob/core";
 import { z } from "zod";
-import { prepareFollowupReview } from "../features/jobs/followup.ts";
+import { prepareFollowupReview } from "@daijob/core";
 
 type Page = "chat" | "me" | "jobs" | "resume" | "settings";
 type Focus = "navigation" | "content" | "conversation" | "input";
@@ -328,10 +308,7 @@ function Workspace({
     inputs: InputSnapshot;
     context: string;
   } | null>(null);
-  function discussResume(
-    resume: import("../features/output-plans/resume.ts").Resume,
-    questionId: string,
-  ) {
+  function discussResume(resume: import("@daijob/core").Resume, questionId: string) {
     if (resume.plan.workspace.kind === "job" && resume.plan.workspace.jobId !== jobId) {
       setNotice("请从这份简历所属岗位进入讨论；审阅进度已保留");
       return;

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { useImperativeHandle, useState, useSyncExternalStore, type Ref } from "react";
 import { Box, Text } from "ink";
 import stringWidth from "string-width";
-import { ProfileEditing, type ProfileRecord } from "./editing.ts";
+import { ProfileEditing, type ProfileRecord } from "@daijob/core";
 import {
   displayField,
   personalNames,
@@ -12,17 +12,16 @@ import {
   profileFields,
   profileTypeLabels,
   type ProfileField,
-} from "./document.ts";
-import type { ProfileType } from "./modern.ts";
+} from "@daijob/core";
+import type { ProfileType } from "@daijob/core";
+import { editor, type Editor } from "@daijob/core";
 import {
-  editor,
   editorView,
   plainText,
   editKey,
   insertText,
   layoutText,
   selectedText,
-  type Editor,
 } from "../../terminal/editor.ts";
 import { EditorView } from "../../terminal/editor-view.tsx";
 import { useTerminalInput, usePointer } from "../../terminal/input.tsx";
@@ -31,8 +30,8 @@ import type { Line } from "../../terminal/surface.tsx";
 import { clamp, contains, fit, type Rect } from "../../terminal/layout.ts";
 import { cursorAt } from "../../terminal/message.ts";
 import type { MouseEvent } from "../../terminal/mouse.ts";
-import type { ProfileStore } from "./store.ts";
-import { describeContent } from "./forms.ts";
+import type { ProfileStore } from "@daijob/core";
+import { describeContent } from "@daijob/core";
 
 export type ProfileView = {
   detailId?: string;

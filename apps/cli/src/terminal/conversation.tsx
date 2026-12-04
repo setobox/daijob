@@ -1,5 +1,5 @@
 import { Box, Text } from "ink";
-import type { Demo } from "../features/tasks/demo.ts";
+import type { Demo } from "@daijob/core";
 import { layoutText, plainText } from "./editor.ts";
 import { clamp, type Rect } from "./layout.ts";
 import { useColors } from "./surface.tsx";

@@ -1,11 +1,7 @@
 import stringWidth from "string-width";
 import type { Key } from "ink";
 
-const segmenter = new Intl.Segmenter("zh", { granularity: "grapheme" });
-export const graphemes = (text: string): string[] =>
-  Array.from(segmenter.segment(text), (part) => part.segment);
-export type Editor = { text: string; cursor: number; anchor?: number };
-export const editor = (text = ""): Editor => ({ text, cursor: graphemes(text).length });
+import { graphemes, type Editor } from "@daijob/core";
 export const selectionRange = (state: Pick<Editor, "cursor" | "anchor">) =>
   [
     Math.min(state.cursor, state.anchor ?? state.cursor),

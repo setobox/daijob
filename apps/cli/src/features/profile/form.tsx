@@ -1,7 +1,7 @@
 import stringWidth from "string-width";
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, type Ref } from "react";
 import { Box, Text } from "ink";
-import { ProfileContentSchema, type ConfirmedFact, type ProfileContent } from "./contracts.ts";
+import { ProfileContentSchema, type ConfirmedFact, type ProfileContent } from "@daijob/core";
 import {
   contentFromFields,
   describeContent,
@@ -9,14 +9,13 @@ import {
   labels,
   personalFields,
   personalFieldLabels,
-} from "./forms.ts";
+} from "@daijob/core";
+import { editor, type Editor } from "@daijob/core";
 import {
-  editor,
   editorView,
   editKey,
   insertText,
   layoutText,
-  type Editor,
   selectedText,
 } from "../../terminal/editor.ts";
 import { EditorView } from "../../terminal/editor-view.tsx";
