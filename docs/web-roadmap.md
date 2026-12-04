@@ -17,7 +17,7 @@
 | W0.3 | `apps/web` 骨架：Vite+ React、Tailwind v4、设计令牌、浅深主题、路由与应用外壳占位                                                   | gpt-6.2-sol / high   | [x]  |
 | W0.4 | `daijob` 无参数启动服务并打开浏览器；TUI 移到 `daijob tui`                                                                          | gpt-6.2-sol / medium | [x]  |
 | W0.5 | README 改为面向用户的说明，交付日志移入 docs                                                                                        | gpt-6-luna / low     | [x]  |
-| W0.6 | 修复迁移前就存在的 106 个失败测试：Node 24+ 下 Worker 的 `--experimental-transform-types` 参数失效、`app.test.tsx` 在全量并行时超时 | gpt-6.2-sol / medium | [ ]  |
+| W0.6 | 修复迁移前就存在的 106 个失败测试：Node 24+ 下 Worker 的 `--experimental-transform-types` 参数失效、`app.test.tsx` 在全量并行时超时 | gpt-6.2-sol / medium | [x]  |
 
 ## 阶段 1：最小闭环
 

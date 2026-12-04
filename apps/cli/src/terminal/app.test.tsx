@@ -7,6 +7,7 @@ import { render, cleanup } from "ink-testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import stringWidth from "string-width";
 import { App } from "./app.tsx";
+import { commands } from "./commands.ts";
 import { ProfileStore } from "@daijob/core";
 import type { MouseEvent } from "./mouse.ts";
 import { workspaceLayout } from "./layout.ts";
@@ -1898,11 +1899,30 @@ describe("page shell", () => {
 // Direct editing, drafts, undo and six-section layout are covered in profile/page.test.tsx.
 async function chooseCommand(app: Awaited<ReturnType<typeof screen>>, id: string) {
   await app.key("\u0010");
-  const { commands } = await import("./commands.ts");
-  await app.key("\u001b[A".repeat(commands.length));
-  const index = commands.findIndex((item) => item.id === id);
-  if (index > 0) await app.key("\u001b[B".repeat(index));
-  await app.key("\r");
+  const targetIndex = commands.findIndex((command) => command.id === id);
+  // The command list retains its scroll position. Move from the visible rows
+  // so setup does not queue a separate React update for every arrow key.
+  for (let step = 0; step < commands.length; step++) {
+    const visible = (app.lastFrame() ?? "").split("\n").flatMap((line, y) => {
+      const name = /\/([a-z-]+)[ …]/.exec(line)?.[1];
+      return name ? [{ name, y }] : [];
+    });
+    const target = visible.find((command) => command.name === id);
+    if (target) {
+      await app.mouse({ kind: "click", x: 3, y: target.y });
+      return;
+    }
+    const first = visible[0];
+    if (!first) break;
+    const firstIndex = commands.findIndex((command) => command.id === first.name);
+    await app.mouse({
+      kind: "wheel",
+      x: 3,
+      y: first.y,
+      direction: targetIndex < firstIndex ? -1 : 1,
+    });
+  }
+  throw new Error(`Missing visible command /${id}\n${app.lastFrame()}`);
 }
 it("restores submitted messages, command history and a pending panel without running restored commands or executions", async () => {
   const first = await screen();
