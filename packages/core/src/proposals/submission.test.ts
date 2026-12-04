@@ -2,7 +2,9 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { build } from "vite-plus";
 import { afterEach, expect, it } from "vite-plus/test";
 import { ProfileStore } from "../profile/store.ts";
 import { prepareReview, reviewInteraction, ProfileReviewSchema } from "./review.ts";
@@ -332,7 +334,24 @@ it("migrates v5 pending plans without granting consent and rolls back invalid mi
 it("allows exactly one application from simultaneous independent SQLite connections", async () => {
   const store = open();
   const session = plan(store, 2);
-  const sourceUrl = new URL("../profile/store.ts", import.meta.url).href;
+  // Workers run outside Vitest's TypeScript transform. Bundle the current
+  // store for both workers so the test is independent of Node's TS flags.
+  const bundle = await build({
+    configFile: false,
+    logLevel: "error",
+    ssr: { noExternal: true },
+    build: {
+      ssr: fileURLToPath(new URL("../profile/store.ts", import.meta.url)),
+      target: "node22",
+      write: false,
+    },
+  });
+  if (Array.isArray(bundle) || !("output" in bundle)) throw new Error("Expected a store bundle");
+  const [chunk] = bundle.output;
+  if (bundle.output.length !== 1 || chunk?.type !== "chunk") {
+    throw new Error("Expected one JavaScript chunk for the worker");
+  }
+  const storeUrl = `data:text/javascript;base64,${Buffer.from(chunk.code).toString("base64")}`;
   const workers = [0, 1].map(
     () =>
       new Worker(
@@ -351,8 +370,7 @@ it("allows exactly one application from simultaneous independent SQLite connecti
   `,
         {
           eval: true,
-          execArgv: ["--experimental-transform-types"],
-          workerData: { url: sourceUrl, path: paths[0], session },
+          workerData: { url: storeUrl, path: paths[0], session },
         },
       ),
   );
