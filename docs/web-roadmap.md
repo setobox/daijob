@@ -13,7 +13,7 @@
 | 编号 | 任务                                                                                                                                | 模型 / 强度          | 状态 |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------- | ---- |
 | W0.1 | 抽出 `packages/core`：`features/` 与 `domain/` 中不依赖 Ink 的逻辑迁移，CLI 改为引用，测试随迁                                      | gpt-6.2-astra / high | [x]  |
-| W0.2 | `apps/server` 骨架：Hono、`127.0.0.1`、`DAIJOB_HOME`、统一错误格式、健康检查与资料只读接口                                          | gpt-6.2-sol / medium | [ ]  |
+| W0.2 | `apps/server` 骨架：Hono、`127.0.0.1`、`DAIJOB_HOME`、统一错误格式、健康检查与资料只读接口                                          | gpt-6.2-sol / medium | [x]  |
 | W0.3 | `apps/web` 骨架：Vite+ React、Tailwind v4、设计令牌、浅深主题、路由与应用外壳占位                                                   | gpt-6.2-sol / high   | [ ]  |
 | W0.4 | `daijob` 无参数启动服务并打开浏览器；TUI 移到 `daijob tui`                                                                          | gpt-6.2-sol / medium | [ ]  |
 | W0.5 | README 改为面向用户的说明，交付日志移入 docs                                                                                        | gpt-6-luna / low     | [x]  |
