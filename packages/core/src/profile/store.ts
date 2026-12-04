@@ -94,7 +94,7 @@ export type ProfileStateChange = {
 const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.string() });
 
 export function dataDirectory(explicit?: string): string {
-  const configured = explicit ?? process.env.DAIJOB_DATA_DIR;
+  const configured = explicit ?? process.env.DAIJOB_HOME ?? process.env.DAIJOB_DATA_DIR;
   if (configured !== undefined && !configured.trim()) throw new Error("数据目录不能为空");
   return resolve(configured ?? resolve(homedir(), ".daijob", "tui"));
 }

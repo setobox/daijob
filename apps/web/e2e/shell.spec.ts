@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 test.use({ baseURL: process.env.DAIJOB_E2E_URL });
 
 const screens = new URL("../../../test-results/screens/w0.3/", import.meta.url);
+const warningScreens = new URL("../../../test-results/screens/w0.4/", import.meta.url);
 const pages = [
   { title: "工作台", file: "workbench" },
   { title: "事实库", file: "facts", action: "导入旧简历" },
@@ -22,6 +23,19 @@ const themes = [
 
 for (const size of sizes) {
   for (const { mode, label } of themes) {
+    test(`${size.width}×${size.height} ${label}的断线提示显示启动命令`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await page.emulateMedia({ colorScheme: mode === "dark" ? "dark" : "light" });
+      await page.route("**/api/health", (route) => route.abort());
+      await page.goto("/");
+      await expect(page.getByRole("alert")).toContainText("在终端运行 daijob 启动");
+      const suffix = `${size.width}x${size.height}-${mode}.png`;
+      await page.screenshot({
+        path: fileURLToPath(new URL(`workbench-offline-${suffix}`, warningScreens)),
+        animations: "disabled",
+      });
+    });
+
     test(`${size.width}×${size.height} ${label}界面完整呈现`, async ({ page }) => {
       await page.setViewportSize(size);
       await page.goto("/settings");
@@ -119,11 +133,7 @@ test("断开时可关闭工作台警告，重试成功后更新侧栏状态", as
   const status = page.getByRole("complementary").getByRole("status");
   const warning = page.getByRole("alert");
   await expect(status).toHaveText("本地服务未连接");
-  await expect(warning.getByText("pnpm --filter @daijob/web dev:api")).toBeVisible();
-  await page.screenshot({
-    path: fileURLToPath(new URL("workbench-offline-1440x900-light.png", screens)),
-    animations: "disabled",
-  });
+  await expect(warning).toContainText("在终端运行 daijob 启动");
   await status.hover();
   await expect(page.getByRole("tooltip", { name: "本地服务未连接" })).toBeVisible();
   await page.getByRole("button", { name: "关闭连接警告" }).click();
