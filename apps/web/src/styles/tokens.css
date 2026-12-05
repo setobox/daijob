@@ -26,6 +26,8 @@
   --warning-soft: #fff3dc;
   --danger: #b12734;
   --danger-soft: #fcecee;
+  --danger-action: #b12734;
+  --danger-action-hover: #951f2a;
   --on-danger: #ffffff;
   --info: #1762a7;
   --info-soft: #eaf3fc;
@@ -41,6 +43,7 @@
   --page-gutter: calc(8 * var(--space-unit));
   --page-max: 1280px;
   --measure: 360px;
+  --select-menu-width: 360px;
   --empty-offset: clamp(calc(24 * var(--space-unit)), 21dvh, calc(48 * var(--space-unit)));
   --rail: 56px;
   --rail-expanded: 200px;
@@ -71,7 +74,8 @@
   --warning-soft: #392d20;
   --danger: #ff9ba5;
   --danger-soft: #3c262e;
-  --on-danger: #34151b;
+  --danger-action: #b83643;
+  --danger-action-hover: #ca414e;
   --info: #8cc7fa;
   --info-soft: #1c3044;
   --focus: #78c4ff;
@@ -105,6 +109,8 @@
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-danger-action: var(--danger-action);
+  --color-danger-action-hover: var(--danger-action-hover);
   --color-on-danger: var(--on-danger);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);

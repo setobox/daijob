@@ -1,6 +1,6 @@
-import * as Dialog from "@radix-ui/react-dialog";
+import { SheetTrigger } from "../components/ui/sheet.tsx";
 import type { QueryStatus } from "@tanstack/react-query";
-import { PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, Search, Sparkles } from "lucide-react";
 import { NavLink } from "react-router";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
@@ -18,10 +18,12 @@ export function Sidebar({
   isExpanded,
   onToggle,
   serviceStatus,
+  openCommands,
 }: {
   isExpanded: boolean;
   onToggle: () => void;
   serviceStatus: QueryStatus;
+  openCommands: () => void;
 }) {
   const toggleLabel = isExpanded ? "收起侧栏" : "展开侧栏";
   const ToggleIcon = isExpanded ? PanelLeftClose : PanelLeftOpen;
@@ -43,7 +45,7 @@ export function Sidebar({
   );
 
   return (
-    <div className={cn("shrink-0", isExpanded ? "w-rail md:w-rail-expanded" : "w-rail")}>
+    <div className={cn("shrink-0 bg-panel", isExpanded ? "w-rail md:w-rail-expanded" : "w-rail")}>
       <aside
         className={cn(
           "sticky top-0 flex h-dvh flex-col overflow-y-auto border-r border-edge bg-panel px-2",
@@ -77,6 +79,34 @@ export function Sidebar({
           </span>
         </div>
 
+        <Tooltip
+          label={
+            <>
+              搜索 / 命令 <Kbd>Ctrl+K</Kbd>
+            </>
+          }
+        >
+          <Button
+            variant="ghost"
+            aria-label="搜索 / 命令"
+            aria-keyshortcuts="Control+K"
+            className={cn(
+              "mt-3 min-h-10 outline-offset-[-2px]",
+              isExpanded ? "justify-start px-3" : "px-0",
+            )}
+            onClick={openCommands}
+          >
+            <Search className="size-5 shrink-0" />
+            {isExpanded && (
+              <>
+                搜索 / 命令{" "}
+                <span className="ml-auto">
+                  <Kbd>Ctrl+K</Kbd>
+                </span>
+              </>
+            )}
+          </Button>
+        </Tooltip>
         <nav aria-label="主导航" className="grid gap-2 pt-4">
           {destinations.map(({ to, title, icon: Icon, key }) => {
             const link = (
@@ -122,7 +152,7 @@ export function Sidebar({
                 </>
               }
             >
-              <Dialog.Trigger asChild>
+              <SheetTrigger asChild>
                 <Button
                   variant="ghost"
                   aria-label="AI 助手"
@@ -142,7 +172,7 @@ export function Sidebar({
                     </>
                   )}
                 </Button>
-              </Dialog.Trigger>
+              </SheetTrigger>
             </Tooltip>
             <Tooltip label={toggleLabel}>
               <Button
