@@ -1,7 +1,7 @@
 import { Sheet } from "../components/ui/sheet.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BriefcaseBusiness, Files, LibraryBig, Plus, Upload } from "lucide-react";
+import { BriefcaseBusiness, Files, Plus } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import { EmptyState } from "../components/ui/empty-state.tsx";
@@ -21,17 +21,11 @@ import { useTheme } from "./theme.ts";
 const DesignPage = import.meta.env.DEV
   ? lazy(() => import("../features/design/design-page.tsx"))
   : undefined;
+const FactsPage = lazy(() =>
+  import("../features/facts/facts-page.tsx").then(({ FactsPage }) => ({ default: FactsPage })),
+);
 const railKey = "daijob.sidebar-expanded";
 const emptyPages = [
-  {
-    path: "/facts",
-    title: "事实库",
-    icon: LibraryBig,
-    heading: "还没有职业事实",
-    description: "把旧简历里的经历和技能整理成可引用的事实。",
-    action: "导入旧简历",
-    actionIcon: Upload,
-  },
   {
     path: "/jobs",
     title: "岗位",
@@ -104,6 +98,14 @@ function AppShell() {
                         )
                       }
                     />
+                  }
+                />
+                <Route
+                  path="/facts"
+                  element={
+                    <Suspense fallback={<Page title="事实库">{null}</Page>}>
+                      <FactsPage />
+                    </Suspense>
                   }
                 />
                 {emptyPages.map(

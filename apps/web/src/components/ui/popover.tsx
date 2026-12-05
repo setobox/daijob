@@ -7,6 +7,7 @@ export function Popover({
   label,
   className,
   align = "start",
+  contentProps,
   ...props
 }: ComponentProps<typeof R.Root> & {
   trigger: ReactElement;
@@ -14,12 +15,14 @@ export function Popover({
   label: string;
   className?: string;
   align?: "start" | "center" | "end";
+  contentProps?: Omit<ComponentProps<typeof R.Content>, "children" | "className" | "align">;
 }) {
   return (
     <R.Root modal {...props}>
       <R.Trigger asChild>{trigger}</R.Trigger>
       <R.Portal>
         <R.Content
+          {...contentProps}
           aria-label={label}
           align={align}
           sideOffset={6}

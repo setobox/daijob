@@ -7,11 +7,12 @@ const limit = 40;
 type Props = Pick<
   ComponentProps<"input">,
   "id" | "aria-label" | "aria-describedby" | "aria-invalid" | "disabled" | "placeholder"
-> & { value: readonly string[]; onValueChange: (tags: string[]) => void };
+> & { value: readonly string[]; onValueChange: (tags: string[]) => void; single?: boolean };
 export function TagInput({
   value,
   onValueChange,
   disabled,
+  single = false,
   placeholder = "添加标签",
   ...props
 }: Props) {
@@ -19,7 +20,16 @@ export function TagInput({
   const composing = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState("");
+  function setSingle(raw: string) {
+    const tag = raw.trim();
+    if (tag !== (value[0] ?? "")) onValueChange(tag ? [tag] : []);
+  }
   function commit(raw: string) {
+    if (single) {
+      if (raw) setSingle(raw);
+      setDraft("");
+      return;
+    }
     const next = new Set(value);
     let message = "";
     for (const part of raw.split(separators)) {
@@ -42,7 +52,7 @@ export function TagInput({
   return (
     <div className="min-w-0">
       <div className="ui-control flex min-h-11 flex-wrap items-center gap-1.5 p-1.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus has-[:disabled]:opacity-65 has-[input[aria-invalid=true]]:border-danger">
-        {value.map((tag) => (
+        {(!single || !draft ? value : []).map((tag) => (
           <span
             key={tag}
             className="inline-flex max-w-full items-center gap-1 rounded-label bg-brand-soft py-0.5 pr-0.5 pl-2 text-xs font-medium text-brand-text"
@@ -71,21 +81,25 @@ export function TagInput({
           className="min-h-6 w-20 min-w-16 flex-1 px-1 placeholder:text-muted focus-visible:outline-none"
           onChange={(event) => {
             const raw = event.target.value;
-            if (!composing.current && separators.test(raw)) commit(raw);
-            else setDraft(raw);
+            if (!composing.current && !single && separators.test(raw)) commit(raw);
+            else {
+              setDraft(raw);
+              if (single && !composing.current) setSingle(raw);
+            }
           }}
           onCompositionStart={() => {
             composing.current = true;
           }}
-          onCompositionEnd={() => {
+          onCompositionEnd={(event) => {
             composing.current = false;
+            if (single) setSingle(event.currentTarget.value);
           }}
           onBlur={(event) => {
             if (!composing.current) commit(event.currentTarget.value);
           }}
           onKeyDown={(event) => {
             if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (["Enter", ",", "，"].includes(event.key)) {
+            if (event.key === "Enter" || (!single && [",", "，"].includes(event.key))) {
               event.preventDefault();
               commit(draft);
             }
@@ -95,7 +109,7 @@ export function TagInput({
             }
           }}
           onPaste={(event) => {
-            if (composing.current) return;
+            if (single || composing.current) return;
             const pasted = event.clipboardData.getData("text");
             if (!pasted) return;
             event.preventDefault();
