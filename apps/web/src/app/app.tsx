@@ -1,15 +1,16 @@
-import * as Dialog from "@radix-ui/react-dialog";
+import { Sheet } from "../components/ui/sheet.tsx";
+import { CommandPalette } from "./command-palette.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BriefcaseBusiness, Files, LibraryBig, Plus, Upload } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Navigate, Route, Routes } from "react-router";
-import { EmptyState, Page } from "../components/empty-page.tsx";
+import { EmptyState } from "../components/ui/empty-state.tsx";
+import { Page } from "../components/empty-page.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { showComingSoon, ToastViewport } from "../components/ui/toast.tsx";
 import { TooltipProvider } from "../components/ui/tooltip.tsx";
 import { SettingsPage } from "../features/settings/settings-page.tsx";
 import { ServiceWarning, WorkbenchPage } from "../features/workbench/workbench-page.tsx";
-import { cn } from "../lib/class-name.ts";
 import { readPreference, writePreference } from "../lib/preferences.ts";
 import { useServiceHealth } from "../lib/use-service-health.ts";
 import { useShortcuts } from "../lib/use-shortcuts.ts";
@@ -17,6 +18,9 @@ import { AssistantDrawer } from "./assistant-drawer.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { useTheme } from "./theme.ts";
 
+const DesignPage = import.meta.env.DEV
+  ? lazy(() => import("../features/design/design-page.tsx"))
+  : undefined;
 const railKey = "daijob.sidebar-expanded";
 const emptyPages = [
   {
@@ -63,7 +67,8 @@ function AppShell() {
   const [dismissedErrorAt, setDismissedErrorAt] = useState(0);
   const health = useServiceHealth();
   const { theme, selectTheme } = useTheme();
-  useShortcuts({ isAssistantOpen, setAssistantOpen });
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  useShortcuts({ isAssistantOpen, setAssistantOpen, commandsOpen, setCommandsOpen });
 
   function toggleSidebar() {
     const expanded = !isExpanded;
@@ -73,9 +78,14 @@ function AppShell() {
 
   return (
     <TooltipProvider>
-      <Dialog.Root open={isAssistantOpen} onOpenChange={setAssistantOpen}>
-        <div className={cn("flex min-h-dvh", isAssistantOpen && "lg:pr-assistant")}>
-          <Sidebar isExpanded={isExpanded} onToggle={toggleSidebar} serviceStatus={health.status} />
+      <Sheet open={isAssistantOpen} onOpenChange={setAssistantOpen}>
+        <div className="flex min-h-dvh">
+          <Sidebar
+            openCommands={() => setCommandsOpen(true)}
+            isExpanded={isExpanded}
+            onToggle={toggleSidebar}
+            serviceStatus={health.status}
+          />
           <main className="min-w-0 flex-1 px-gutter pb-8">
             <div className="mx-auto max-w-content">
               <Routes>
@@ -125,13 +135,34 @@ function AppShell() {
                   path="/settings"
                   element={<SettingsPage theme={theme} onThemeChange={selectTheme} />}
                 />
+                {DesignPage && (
+                  <Route
+                    path="/__design"
+                    element={
+                      <Suspense>
+                        <DesignPage
+                          theme={theme}
+                          onThemeChange={selectTheme}
+                          openCommands={() => setCommandsOpen(true)}
+                          openAssistant={() => setAssistantOpen(true)}
+                        />
+                      </Suspense>
+                    }
+                  />
+                )}
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </div>
           </main>
         </div>
         <AssistantDrawer />
-      </Dialog.Root>
+      </Sheet>
+      <CommandPalette
+        open={commandsOpen}
+        onOpenChange={setCommandsOpen}
+        selectTheme={selectTheme}
+        openAssistant={() => setAssistantOpen(true)}
+      />
       <ToastViewport />
     </TooltipProvider>
   );

@@ -1,6 +1,7 @@
 import { Monitor, Moon, Sun } from "lucide-react";
 import type { Theme } from "../../app/theme.ts";
 import { Page } from "../../components/empty-page.tsx";
+import { SegmentedControl } from "../../components/ui/segmented-control.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { showComingSoon } from "../../components/ui/toast.tsx";
 
@@ -10,6 +11,26 @@ const choices: { value: Theme; label: string; icon: typeof Monitor }[] = [
   { value: "dark", label: "深色", icon: Moon },
 ];
 
+export function ThemeControl({
+  theme,
+  onThemeChange,
+}: {
+  theme: Theme;
+  onThemeChange: (value: Theme) => void;
+}) {
+  return (
+    <SegmentedControl
+      label="主题"
+      options={choices.map(({ value, label, icon: Icon }) => ({
+        value,
+        label,
+        icon: <Icon aria-hidden="true" className="size-3.5 shrink-0" />,
+      }))}
+      value={theme}
+      onValueChange={onThemeChange}
+    />
+  );
+}
 export function SettingsPage({
   theme,
   onThemeChange,
@@ -28,27 +49,7 @@ export function SettingsPage({
             <span id="theme-label" className="font-medium">
               主题
             </span>
-            <fieldset
-              aria-labelledby="theme-label"
-              className="grid w-full max-w-80 min-w-0 grid-cols-[1.35fr_1fr_1fr] gap-1 rounded-control border border-edge bg-subtle p-1"
-            >
-              {choices.map(({ value, label, icon: Icon }) => (
-                <label key={value} className="relative block min-w-0">
-                  <input
-                    className="peer sr-only"
-                    type="radio"
-                    name="theme"
-                    value={value}
-                    checked={theme === value}
-                    onChange={() => onThemeChange(value)}
-                  />
-                  <span className="flex min-h-8 items-center justify-center gap-1.5 rounded-label border border-transparent px-1 text-sm font-medium whitespace-nowrap text-muted hover:text-ink peer-checked:border-edge peer-checked:bg-panel peer-checked:text-brand-text peer-checked:shadow-low peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-focus">
-                    <Icon aria-hidden="true" className="hidden size-3.5 shrink-0 sm:block" />
-                    {label}
-                  </span>
-                </label>
-              ))}
-            </fieldset>
+            <ThemeControl theme={theme} onThemeChange={onThemeChange} />
           </div>
         </section>
         <section aria-labelledby="model">

@@ -119,3 +119,28 @@ describe("应用外壳", () => {
     expect(window.localStorage.getItem("daijob.sidebar-expanded")).toBe("false");
   });
 });
+it("按拼音过滤命令、执行导航并将使用过的命令置顶", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  Element.prototype.scrollIntoView = vi.fn();
+  const user = userEvent.setup();
+  renderApp();
+  await user.keyboard("{Control>}k{/Control}");
+  const input = screen.getByRole("combobox");
+  await user.type(input, "sjk");
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  expect(screen.getByRole("option").textContent).toContain("事实库");
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("heading", { name: "事实库" });
+  await user.click(screen.getByRole("button", { name: "搜索 / 命令" }));
+  expect(screen.getAllByRole("option")[0]?.textContent).toContain("事实库");
+  expect(screen.getByText("最近使用")).toBeTruthy();
+});

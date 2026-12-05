@@ -1,0 +1,63 @@
+@layer components {
+  .ui-control {
+    @apply block min-h-9 w-full min-w-0 rounded-control border border-control-edge bg-panel px-3 py-1.5 text-sm text-ink transition-colors placeholder:text-muted hover:border-muted focus-visible:border-focus disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60 aria-invalid:border-danger;
+  }
+  .ui-check {
+    @apply inline-grid size-4.5 shrink-0 place-items-center border border-control-edge bg-panel text-on-action transition-colors disabled:opacity-55 aria-invalid:border-danger data-[state=checked]:border-action data-[state=checked]:bg-action data-[state=indeterminate]:bg-action;
+  }
+  .ui-menu {
+    @apply z-50 rounded-control border border-edge bg-panel p-1 text-ink shadow-high;
+  }
+  .select-menu {
+    --select-menu-max: min(var(--select-menu-width), var(--radix-select-content-available-width));
+    width: max-content;
+    min-width: min(var(--radix-select-trigger-width), var(--select-menu-max));
+    max-width: var(--select-menu-max);
+    max-height: var(--radix-select-content-available-height);
+  }
+  .select-menu [data-radix-select-viewport] {
+    max-height: inherit;
+  }
+  .select-menu [role="option"] > span:first-child {
+    min-width: 0;
+  }
+  .ui-option {
+    @apply flex min-h-9 min-w-0 cursor-pointer items-center gap-2 rounded-label px-2 py-1.5 text-sm data-highlighted:bg-brand-soft data-highlighted:text-brand-text data-highlighted:outline-2 data-highlighted:-outline-offset-2 data-highlighted:outline-focus data-[selected=true]:bg-brand-soft data-[selected=true]:text-brand-text aria-disabled:pointer-events-none aria-disabled:opacity-50;
+  }
+  .ui-overlay {
+    @apply fixed inset-0 z-30 bg-scrim;
+  }
+  .ui-dialog {
+    @apply fixed top-1/2 left-1/2 z-40 max-h-[85dvh] w-[min(28rem,90vw)] -translate-1/2 overflow-auto rounded-panel border border-edge bg-panel p-5 text-ink shadow-high;
+  }
+  .ui-dialog-footer {
+    @apply mt-5 flex justify-end gap-2 border-t border-edge pt-4;
+  }
+  .ui-toast {
+    @apply flex w-full items-center gap-3 overflow-hidden rounded-panel border border-edge bg-panel px-4 py-3 text-sm text-ink shadow-high;
+  }
+  .undo-toast::after {
+    content: "";
+    @apply absolute inset-x-0 bottom-0 h-0.5 origin-left bg-brand-accent;
+    animation: undo-time 5s linear forwards;
+  }
+  [data-sonner-toaster]:is(:hover, :focus-within) .undo-toast::after {
+    animation-play-state: paused;
+  }
+  .delayed-indicator {
+    animation: reveal 300ms step-end both;
+  }
+  @keyframes reveal {
+    from {
+      visibility: hidden;
+    }
+    to {
+      visibility: visible;
+    }
+  }
+  @keyframes undo-time {
+    to {
+      transform: scaleX(0);
+    }
+  }
+}
