@@ -392,6 +392,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@daijob/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@radix-ui/react-alert-dialog':
         specifier: 'catalog:'
         version: 1.2.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)

@@ -84,6 +84,13 @@ import {
 const applicationId = 0x444a4f42;
 const schemaVersion = 13;
 type Table = "source_revisions" | "fact_revisions" | "job_revisions";
+export class ProfileRevisionConflict extends Error {
+  readonly code = "REVISION_CONFLICT";
+
+  constructor() {
+    super("资料已变更，本次未覆盖；本地编辑仍保留");
+  }
+}
 export type ProfileStateChange = {
   id: string;
   expectedRevision: number | null;
@@ -210,6 +217,12 @@ export class ProfileStore {
           );
         for (const row of this.db.prepare("SELECT * FROM resumes").all())
           this.validateResume(this.decode(row, ResumeSchema));
+        // Older clients can keep reading and writing source revisions without recording metadata.
+        this.db.exec(`CREATE TABLE IF NOT EXISTS source_recordings (
+          id TEXT NOT NULL, revision INTEGER NOT NULL, recorded_at TEXT NOT NULL,
+          PRIMARY KEY (id, revision),
+          FOREIGN KEY (id, revision) REFERENCES source_revisions (id, revision)
+        )`);
         this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
       });
     } catch (cause) {
@@ -1396,6 +1409,13 @@ export class ProfileStore {
     const row = this.read("source_revisions", id, revision);
     return row ? this.decode(row, SourceSchema) : undefined;
   }
+
+  getSourceRecordedAt(id: string, revision: number): string | undefined {
+    const row = this.db
+      .prepare("SELECT recorded_at FROM source_recordings WHERE id = ? AND revision = ?")
+      .get(id, revision);
+    return row ? z.iso.datetime().parse(row.recorded_at) : undefined;
+  }
   private validateSource(source: Source): void {
     if (
       source.origin.kind === "image-transcription" &&
@@ -1955,6 +1975,7 @@ export class ProfileStore {
     content: ProfileContent;
     status: ConfirmedFact["status"];
     sources?: ConfirmedFact["sources"];
+    retainImportedSources?: boolean;
     draft?: { id: string; revision: number };
   }): ConfirmedFact {
     return this.transaction(() => this.writeProfileChange(input));
@@ -1965,12 +1986,13 @@ export class ProfileStore {
     content: ProfileContent;
     status: ConfirmedFact["status"];
     sources?: ConfirmedFact["sources"];
+    retainImportedSources?: boolean;
     draft?: { id: string; revision: number };
   }): ConfirmedFact {
     const content = ProfileContentSchema.parse(input.content);
     const previous = this.getFact(input.id);
     if ((previous?.revision ?? null) !== input.expectedRevision)
-      throw new Error("资料已变更，本次未覆盖；本地编辑仍保留");
+      throw new ProfileRevisionConflict();
     if (previous && previous.content.type !== content.type) throw new Error("编辑不能改变资料类型");
     let sources = input.sources;
     if (!sources) {
@@ -1984,6 +2006,13 @@ export class ProfileStore {
       });
       this.insert("source_revisions", source);
       sources = [
+        ...(input.retainImportedSources
+          ? (previous?.sources ?? []).filter(
+              (citation) =>
+                this.getSource(citation.source.id, citation.source.revision)?.origin.kind !==
+                "user-statement",
+            )
+          : []),
         { source: { id: source.id, revision: 1 }, start: 0, end: text.length, quote: text },
       ];
     }
@@ -2089,6 +2118,10 @@ export class ProfileStore {
     this.db
       .prepare(`INSERT INTO ${table} (id, revision, payload) VALUES (?, ?, ?)`)
       .run(value.id, value.revision, JSON.stringify(value));
+    if (value.kind === "source")
+      this.db
+        .prepare("INSERT INTO source_recordings VALUES (?, ?, ?)")
+        .run(value.id, value.revision, new Date().toISOString());
     if (table === "fact_revisions" && value.kind === "confirmed-fact")
       this.searchIndex.write(value);
   }

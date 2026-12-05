@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite-plus";
 import { startServer } from "../../server/dist/main.mjs";
+import { seedFacts } from "./seed-facts.mjs";
 
-export default async function startServices() {
+async function startPair(seed) {
   const testHome = await mkdtemp(join(tmpdir(), "daijob-web-"));
   let api;
   let web;
@@ -23,6 +24,7 @@ export default async function startServices() {
   }
 
   try {
+    seed?.(testHome);
     const previousHome = process.env.DAIJOB_HOME;
     process.env.DAIJOB_HOME = testHome;
     try {
@@ -40,10 +42,28 @@ export default async function startServices() {
     await web.listen();
     const url = web.resolvedUrls?.local.at(0);
     if (!url) throw new Error("无法获取 Web 测试地址");
-    process.env.DAIJOB_E2E_URL = url;
-    return stopServices;
+    return { url, stopServices };
   } catch (error) {
     await stopServices();
+    throw error;
+  }
+}
+
+export default async function startServices() {
+  const empty = await startPair();
+  try {
+    const facts = await startPair(seedFacts);
+    process.env.DAIJOB_E2E_URL = empty.url;
+    process.env.DAIJOB_E2E_FACTS_URL = facts.url;
+    return async () => {
+      try {
+        await facts.stopServices();
+      } finally {
+        await empty.stopServices();
+      }
+    };
+  } catch (error) {
+    await empty.stopServices();
     throw error;
   }
 }

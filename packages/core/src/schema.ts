@@ -3,6 +3,7 @@ export * from "./domain/revisions.ts";
 export * from "./jobs/contracts.ts";
 export * from "./output-plans/contracts.ts";
 export * from "./profile/contracts.ts";
+export * from "./profile/web-contracts.ts";
 export * from "./proposals/contracts.ts";
 export * from "./providers/contracts.ts";
 export * from "./sources/contracts.ts";

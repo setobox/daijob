@@ -1,0 +1,115 @@
+.facts-page {
+  --facts-directory: calc(50 * var(--space-unit));
+  --facts-content: calc(220 * var(--space-unit));
+  max-width: calc(var(--facts-directory) + var(--facts-content) + 6 * var(--space-unit));
+  margin-inline: auto;
+}
+
+.facts-page > header {
+  margin-block-end: calc(4 * var(--space-unit));
+}
+
+.facts-layout {
+  display: grid;
+  align-items: start;
+  grid-template-columns: var(--facts-directory) minmax(0, 1fr);
+  gap: calc(6 * var(--space-unit));
+}
+
+.fact-item:first-child,
+.fact-item:first-child > .fact-hit {
+  border-start-start-radius: var(--radius-panel);
+  border-start-end-radius: var(--radius-panel);
+}
+
+.fact-item:last-child,
+.fact-item:last-child > .fact-hit {
+  border-end-start-radius: var(--radius-panel);
+  border-end-end-radius: var(--radius-panel);
+}
+
+.fact-item[data-editing="true"] {
+  box-shadow: inset 2px 0 var(--focus);
+}
+
+.fact-item:not([data-editing="true"]):has(> .fact-hit):is(:hover, :focus-within) {
+  background: var(--surface-raised);
+}
+
+.fact-actions {
+  inline-size: 0;
+  block-size: calc(6 * var(--space-unit));
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.fact-item[data-editing] .fact-actions {
+  inline-size: calc(15 * var(--space-unit));
+}
+
+.fact-item:is(:hover, :focus-within, :has([data-source-open])) .fact-actions {
+  inline-size: calc(15 * var(--space-unit));
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.fact-item:is(:hover, :focus-within, :has([data-source-open])) .fact-source-indicator {
+  visibility: hidden;
+}
+
+.personal-facts > .fact-item {
+  border-radius: var(--radius-control);
+}
+
+.facts-directory {
+  position: sticky;
+  top: calc(6 * var(--space-unit));
+}
+
+.fact-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--duration-ui) ease-out,
+    visibility var(--duration-ui) allow-discrete;
+}
+
+.fact-reveal[data-open="true"] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition: grid-template-rows var(--duration-ui) ease-out;
+}
+
+.fact-reveal > div {
+  min-height: 0;
+  overflow: clip;
+}
+
+@media (max-width: 767px) {
+  .facts-toolbar {
+    justify-content: flex-start;
+  }
+
+  .facts-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: calc(3 * var(--space-unit));
+  }
+
+  .facts-directory {
+    position: static;
+  }
+
+  .facts-directory ul {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fact-reveal[data-open] {
+    transition: none;
+  }
+}
