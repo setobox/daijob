@@ -176,7 +176,7 @@ test("窄屏上可从展开侧栏进入设置并切换主题", async ({ page }) 
   await page.setViewportSize({ width: 320, height: 700 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await page.getByRole("button", { name: "配置模型" }).click();
-  await expect(page.getByText("即将推出", { exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "模型名称" })).toBeVisible();
 });
 
 test("重新载入时恢复侧栏偏好，页面脚本加载前已应用深色主题", async ({ page }) => {
@@ -187,7 +187,7 @@ test("重新载入时恢复侧栏偏好，页面脚本加载前已应用深色�
   await expect(page.getByRole("button", { name: "收起侧栏" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "深色" })).toBeChecked();
 
-  await page.route("**/src/main.tsx", (route) => route.abort());
+  await page.route(/\/src\/main\.tsx(?:\?.*)?$/, (route) => route.abort());
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");

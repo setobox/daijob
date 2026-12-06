@@ -7,4 +7,5 @@ export * from "./profile/web-contracts.ts";
 export * from "./proposals/contracts.ts";
 export * from "./providers/contracts.ts";
 export * from "./sources/contracts.ts";
+export * from "./sources/web-import-contracts.ts";
 export * from "./tasks/contracts.ts";

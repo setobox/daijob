@@ -8,6 +8,7 @@ import {
   type InputSnapshot,
 } from "../domain/revisions.ts";
 import { editor, type Editor } from "./editor.ts";
+import type { ProfileContent } from "../profile/contracts.ts";
 
 const OptionSchema = z.strictObject({ id: IdSchema, label: TextSchema, description: z.string() });
 const common = {
@@ -67,7 +68,12 @@ export type Question = InteractionPlan["questions"][number];
 export type Answer =
   | { kind: "choice"; ids: string[]; supplement: string }
   | { kind: "text"; text: string }
-  | { kind: "change"; decision: "accept" | "edit" | "exclude"; text: string };
+  | {
+      kind: "change";
+      decision: "accept" | "edit" | "exclude";
+      text: string;
+      content?: ProfileContent | undefined;
+    };
 export type QuestionProgress = {
   answer: Answer | null;
   editor: Editor;
@@ -151,6 +157,7 @@ export function validAnswer(question: Question, answer: Answer | null): boolean 
   if (question.kind === "change")
     return (
       answer.kind === "change" &&
+      (answer.content === undefined || answer.decision === "edit") &&
       (answer.decision === "exclude" ||
         (answer.decision === "accept"
           ? answer.text === question.after

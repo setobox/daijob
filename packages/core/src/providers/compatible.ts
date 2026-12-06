@@ -44,7 +44,12 @@ export type ProviderStream = (
   signal: AbortSignal,
 ) => AsyncIterable<ProviderEvent>;
 export type ImageReader = (id: string) => { asset: Asset; data: Buffer };
-type Dependencies = { fetch?: typeof fetch; env?: NodeJS.ProcessEnv; readImage?: ImageReader };
+type Dependencies = {
+  fetch?: typeof fetch;
+  env?: NodeJS.ProcessEnv;
+  readImage?: ImageReader;
+  maxOutputTokens?: number;
+};
 const ChunkSchema = z.object({
   choices: z.array(
     z.object({
@@ -187,7 +192,7 @@ export function compatibleProvider(dependencies: Dependencies = {}) {
       {
         model: input.config.model,
         stream: true,
-        max_completion_tokens: 2048,
+        max_completion_tokens: dependencies.maxOutputTokens ?? 2048,
         response_format: { type: "json_object" },
         messages: [
           {

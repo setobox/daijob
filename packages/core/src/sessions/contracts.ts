@@ -20,6 +20,7 @@ import { RequirementsReviewSchema } from "../jobs/requirements.ts";
 import { SuggestionReviewSchema, selectedSuggestions } from "../jobs/suggestions.ts";
 import { SourceSchema } from "../sources/contracts.ts";
 import { RevisionRefSchema } from "../domain/revisions.ts";
+import { ProfileContentSchema } from "../profile/contracts.ts";
 
 const EditorSchema = z
   .strictObject({
@@ -44,6 +45,7 @@ const AnswerSchema = z.discriminatedUnion("kind", [
     kind: z.literal("change"),
     decision: z.enum(["accept", "edit", "exclude"]),
     text: z.string(),
+    content: ProfileContentSchema.optional(),
   }),
 ]);
 export const InteractionSchema = z
@@ -145,6 +147,7 @@ export const SessionSchema = z
     jobFollowup: JobFollowupSchema.nullable().default(null),
     jobDraft: JobDraftDataSchema.nullable().default(null),
     draftContent: MessageContentSchema.default([]),
+    resumeImport: z.strictObject({ sources: z.array(RevisionRefSchema).min(1) }).optional(),
   })
   .superRefine((session, ctx) => {
     const followup = session.jobFollowup;

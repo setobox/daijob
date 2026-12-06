@@ -28,7 +28,7 @@
 | W1.0 | 视觉方向稿：生成 3 套主界面方向图（岗位页、简历工作室），由用户选定                                                      | gpt-6.1-terra / medium | [ ]  |
 | W1.1 | 设计系统与外壳：基础组件（Button、Input、Textarea、Select、Dialog、Tabs、Tooltip、Toast、TagInput、Kbd）、侧栏、命令面板 | gpt-6.2-astra / high   | [x]  |
 | W1.2 | 事实库页：经历、项目、技能、基本信息的浏览与直接编辑、自动保存、撤销、来源查看                                           | gpt-6.2-sol / high     | [x]  |
-| W1.3 | 旧简历导入：拖入 PDF / Word / 截图 → 拆成事实 → 一次核对入库（复用去重合并）                                             | gpt-6.2-sol / high     | [ ]  |
+| W1.3 | 旧简历导入：拖入 PDF / Word / 截图 → 拆成事实 → 一次核对入库（复用去重合并）                                             | gpt-6.2-sol / high     | [x]  |
 | W1.4 | 岗位页：粘贴文字或截图 JD、要求拆解、可点改、"要求 × 我的证据"对照                                                       | gpt-6.2-astra / high   | [ ]  |
 | W1.5 | 简历工作室：选材与排序、改写建议直接应用并可撤回、A4 实时预览、悬停看来源                                                | gpt-6.2-astra / xhigh  | [ ]  |
 | W1.6 | 简历模板 1 套 + PDF 导出（与预览同源）+ Markdown 导出                                                                    | gpt-6.2-sol / high     | [ ]  |

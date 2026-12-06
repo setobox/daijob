@@ -1,7 +1,7 @@
 import { Layers3, Search } from "lucide-react";
 import { useEffect } from "react";
 import type { Theme } from "../../app/theme.ts";
-import { ThemeControl } from "../settings/settings-page.tsx";
+import { ThemeControl } from "../settings/theme-control.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Kbd } from "../../components/ui/kbd.tsx";
 import { ActionSamples } from "./action-samples.tsx";

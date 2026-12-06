@@ -23,6 +23,7 @@ function PersonalField({
   focus,
   activate,
   finish,
+  highlighted,
 }: {
   row: FactRow;
   library: FactLibrary;
@@ -33,6 +34,7 @@ function PersonalField({
   focus: boolean;
   activate: () => void;
   finish: () => void;
+  highlighted: boolean;
 }) {
   const { id, entry } = row;
   const edit = editor.edits.get(id);
@@ -53,6 +55,7 @@ function PersonalField({
   return (
     <div
       data-fact-card={id}
+      data-imported={highlighted || undefined}
       className={cn("fact-item relative min-w-0 px-4 py-3", summary && "col-span-full")}
       onCompositionStart={() => editor.composition(id, true)}
       onCompositionEnd={() => editor.composition(id, false)}
@@ -123,6 +126,7 @@ export function PersonalFacts({
   setActive,
   finish,
   terms,
+  highlighted,
 }: {
   group: Group;
   items: FactRow[];
@@ -132,6 +136,7 @@ export function PersonalFacts({
   setActive: (id: string) => void;
   finish: (id: string) => void;
   terms: readonly string[];
+  highlighted: ReadonlySet<string>;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const active = items.some((item) => item.id === activeId);
@@ -177,6 +182,7 @@ export function PersonalFacts({
             editor={editor}
             active={active}
             focus={activeId === row.id}
+            highlighted={highlighted.has(row.id)}
             activate={() => setActive(row.id)}
             finish={() => finish(row.id)}
           />

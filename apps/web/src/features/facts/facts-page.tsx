@@ -8,7 +8,6 @@ import { DropdownMenu } from "../../components/ui/dropdown-menu.tsx";
 import { EmptyState } from "../../components/ui/empty-state.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { Kbd } from "../../components/ui/kbd.tsx";
-import { showComingSoon } from "../../components/ui/toast.tsx";
 import { FactCard } from "./fact-card.tsx";
 import {
   FactGroup,
@@ -26,7 +25,10 @@ import { PersonalFacts } from "./personal-facts.tsx";
 import { useFactEditor } from "./use-fact-editor.ts";
 import "./facts.css";
 
-export function FactsPage() {
+export function FactsPage({
+  openImport,
+  importedIds,
+}: { openImport?: () => void; importedIds?: string[] } = {}) {
   const library = useQuery({
     queryKey: libraryKey,
     queryFn: ({ signal }) => readLibrary(signal),
@@ -35,6 +37,12 @@ export function FactsPage() {
   const editor = useFactEditor(library.data);
   const [active, setActive] = useState<string>();
   const [fresh, setFresh] = useState<string>();
+  const [highlighted, setHighlighted] = useState(() => new Set(importedIds));
+  useEffect(() => {
+    if (!highlighted.size) return;
+    const timer = window.setTimeout(() => setHighlighted(new Set()), 5000);
+    return () => window.clearTimeout(timer);
+  }, [highlighted]);
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
   const searchBox = useRef<HTMLInputElement>(null);
@@ -176,7 +184,7 @@ export function FactsPage() {
   const canAdd = !!library.data;
   const empty = canAdd && !all.length && !fresh && !query;
   const importButton = (
-    <Button onClick={showComingSoon}>
+    <Button onClick={openImport}>
       <Upload aria-hidden className="size-4" />
       导入旧简历
     </Button>
@@ -338,6 +346,7 @@ export function FactsPage() {
                           terms={terms}
                           editor={editor}
                           activeId={active}
+                          highlighted={highlighted}
                           finish={finish}
                           setActive={(id) => {
                             beginPersonal(group);
@@ -357,6 +366,7 @@ export function FactsPage() {
                             }
                             editor={editor}
                             active={id === active}
+                            highlighted={highlighted.has(id)}
                             activate={() => {
                               editor.begin(id, draft, entry);
                               setActive(id);

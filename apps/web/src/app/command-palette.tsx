@@ -10,18 +10,25 @@ export function CommandPalette({
   open,
   onOpenChange,
   openAssistant,
+  openImport,
   selectTheme,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   openAssistant: () => void;
+  openImport: () => void;
   selectTheme: (value: Theme) => void;
 }) {
   const navigate = useNavigate();
   const [recent, setRecent] = useState(readRecent);
   const previous = useRef<Element | null>(null);
   const pending = useRef<(() => void) | null>(null);
-  const commands = getCommands((path) => void navigate(path), selectTheme, openAssistant);
+  const commands = getCommands(
+    (path) => void navigate(path),
+    selectTheme,
+    openAssistant,
+    openImport,
+  );
   const groups = new Map<string, typeof commands>();
   for (const id of recent) {
     const item = commands.find((command) => command.id === id);

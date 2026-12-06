@@ -1,6 +1,15 @@
 import { SheetTrigger } from "../components/ui/sheet.tsx";
 import type { QueryStatus } from "@tanstack/react-query";
-import { PanelLeftClose, PanelLeftOpen, Search, Sparkles } from "lucide-react";
+import {
+  FileCheck,
+  FileWarning,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Sparkles,
+} from "lucide-react";
+import type { ImportProgress } from "@daijob/core/schema";
+import { Spinner } from "../components/ui/spinner.tsx";
 import { NavLink } from "react-router";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
@@ -19,15 +28,25 @@ export function Sidebar({
   onToggle,
   serviceStatus,
   openCommands,
+  importTask,
+  openImport,
 }: {
   isExpanded: boolean;
   onToggle: () => void;
   serviceStatus: QueryStatus;
   openCommands: () => void;
+  importTask?: ImportProgress;
+  openImport?: () => void;
 }) {
   const toggleLabel = isExpanded ? "收起侧栏" : "展开侧栏";
   const ToggleIcon = isExpanded ? PanelLeftClose : PanelLeftOpen;
   const { label: statusLabel, dot } = serviceStatuses[serviceStatus];
+  const importLabel =
+    importTask?.status === "running"
+      ? "正在导入简历"
+      : importTask?.status === "ready"
+        ? "查看导入结果"
+        : "查看导入任务";
   const status = (
     <div
       role="status"
@@ -144,6 +163,25 @@ export function Sidebar({
         </nav>
 
         <div className="mt-auto grid gap-1 pt-4 pb-2">
+          {importTask && (
+            <Tooltip label={importLabel}>
+              <Button
+                variant="ghost"
+                aria-label={importLabel}
+                className={cn("min-h-10 text-brand-text", isExpanded ? "justify-start" : "px-0")}
+                onClick={openImport}
+              >
+                {importTask.status === "running" ? (
+                  <Spinner />
+                ) : importTask.status === "ready" ? (
+                  <FileCheck className="size-5" />
+                ) : (
+                  <FileWarning className="size-5" />
+                )}
+                {isExpanded && importLabel}
+              </Button>
+            </Tooltip>
+          )}
           <div className="grid gap-1 border-t border-edge pt-2">
             <Tooltip
               label={

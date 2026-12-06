@@ -21,6 +21,7 @@ export function Dialog({
   description,
   children,
   footer,
+  width = "default",
   ...root
 }: ComponentProps<typeof R.Root> & {
   trigger?: ReactElement;
@@ -28,6 +29,7 @@ export function Dialog({
   description?: string;
   children?: ReactNode;
   footer?: ReactNode;
+  width?: "default" | "wide";
 }) {
   const content = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLElement | null>(null);
@@ -41,6 +43,7 @@ export function Dialog({
           ref={content}
           {...(!description && { "aria-describedby": undefined })}
           className="ui-dialog"
+          data-width={width}
           onOpenAutoFocus={(event) => {
             previous.current =
               document.activeElement instanceof HTMLElement ? document.activeElement : null;

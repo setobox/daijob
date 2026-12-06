@@ -33,6 +33,9 @@
   .ui-dialog-footer {
     @apply mt-5 flex justify-end gap-2 border-t border-edge pt-4;
   }
+  .ui-dialog[data-width="wide"] {
+    width: min(40rem, 94vw);
+  }
   .ui-toast {
     @apply flex w-full items-center gap-3 overflow-hidden rounded-panel border border-edge bg-panel px-4 py-3 text-sm text-ink shadow-high;
   }

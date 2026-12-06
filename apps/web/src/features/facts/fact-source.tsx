@@ -19,7 +19,8 @@ import { readSource } from "./facts-api.ts";
 const originLabels = {
   "user-statement": "手动录入",
   paste: "粘贴文本",
-  "image-transcription": "图片识别",
+  "image-transcription": "图片转录",
+  "image-file": "原始截图",
   file: "文件导入",
 };
 const formatDate = new Intl.DateTimeFormat("zh-CN", {
@@ -172,6 +173,17 @@ export function FactSource({ entry }: { entry: FactEntry }) {
               </p>
             )}
             {metadata}
+            {data &&
+              ((data.source.origin.kind === "file" && data.source.origin.sha256) ||
+                data.source.origin.kind === "image-transcription") && (
+                <a
+                  className="justify-self-start text-brand-text underline"
+                  download
+                  href={`/api/sources/${encodeURIComponent(data.source.id)}/original?revision=${data.source.revision}`}
+                >
+                  下载原件
+                </a>
+              )}
             {source.isPending && <Skeleton className="h-28 w-full" />}
             {retry}
             {data && (

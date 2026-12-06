@@ -32,6 +32,11 @@
   box-shadow: inset 2px 0 var(--focus);
 }
 
+.fact-item[data-imported="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--brand-accent);
+}
+
 .fact-item:not([data-editing="true"]):has(> .fact-hit):is(:hover, :focus-within) {
   background: var(--surface-raised);
 }
