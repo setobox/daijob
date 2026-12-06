@@ -20,7 +20,15 @@ import {
 import { SourceSchema, resolveCitation, type Source } from "../sources/contracts.ts";
 import { describeContent, factTitle } from "./forms.ts";
 import { newSession, restoreSession, SessionSchema, type Session } from "../sessions/contracts.ts";
-import { AssetSchema, manageImage, readManagedImage, type Asset } from "../sources/assets.ts";
+import {
+  AssetSchema,
+  manageAttachment,
+  manageImage,
+  manageImageBytes,
+  readManagedAttachment,
+  readManagedImage,
+  type Asset,
+} from "../sources/assets.ts";
 import type { Imported } from "../sources/import.ts";
 import { ProviderConfigSchema, type ProviderConfig } from "../providers/settings.ts";
 import { inputsAreCurrent, type InputSnapshot } from "../domain/revisions.ts";
@@ -29,7 +37,7 @@ import { confirmProposal, rejectProposal } from "../proposals/lifecycle.ts";
 import { confirmInteraction, abandonInteraction, type Interaction } from "../interaction/plan.ts";
 import type { Proposal } from "../proposals/contracts.ts";
 import { duplicateFacts } from "../proposals/imports.ts";
-import { ExtractionBatchSchema } from "../sources/extraction.ts";
+import { ExtractionBatchSchema, manualImportCandidate } from "../sources/extraction.ts";
 import { MessageContentSchema } from "../sources/assets.ts";
 import { ProfileDraftSchema, type ProfileDraft } from "./modern.ts";
 import { JobSchema, JobEditSchema, type Job } from "../jobs/contracts.ts";
@@ -808,10 +816,12 @@ export class ProfileStore {
       const row = this.db
         .prepare("SELECT * FROM sessions ORDER BY rowid")
         .all()
-        .find(
-          (row) =>
-            JSON.stringify(this.decode(row, SessionSchema).workspace) === JSON.stringify(workspace),
-        );
+        .find((row) => {
+          const session = this.decode(row, SessionSchema);
+          return (
+            !session.resumeImport && JSON.stringify(session.workspace) === JSON.stringify(workspace)
+          );
+        });
       if (!row) {
         if (workspace.kind === "job") throw new Error("岗位会话缺失");
         const session = newSession();
@@ -875,6 +885,26 @@ export class ProfileStore {
     const session = this.decode(row, SessionSchema);
     this.validateMessageSources(session);
     return this.refreshJobInputs(session);
+  }
+
+  createResumeImport(id: string, imports: Imported[]): Session {
+    const session = SessionSchema.parse({
+      ...newSession(),
+      id,
+      resumeImport: {
+        sources: imports.flatMap((item) =>
+          item.kind === "text" ? [{ id: item.source.id, revision: item.source.revision }] : [],
+        ),
+      },
+    });
+    return this.transaction(() => {
+      this.insertImports(imports);
+      this.validateMessageSources(session);
+      this.db
+        .prepare("INSERT INTO sessions VALUES (?, ?, ?)")
+        .run(id, session.revision, JSON.stringify(session));
+      return session;
+    });
   }
 
   saveSession(input: unknown): Session {
@@ -961,20 +991,7 @@ export class ProfileStore {
         sources,
         questions: [],
         status: "unreviewed",
-        candidates: [
-          {
-            id: "manual-candidate",
-            content,
-            reason: "用户依据原文手动整理，尚待确认",
-            support: "supported",
-            sources: sources.map((source) => ({
-              source: { id: source.id, revision: source.revision },
-              start: 0,
-              end: source.text.length,
-              quote: source.text,
-            })),
-          },
-        ],
+        candidates: [manualImportCandidate("manual-candidate", content, sources)],
       });
       const review = extractionReview(
         batch,
@@ -1184,6 +1201,8 @@ export class ProfileStore {
   }
 
   private validateMessageSources(session: Session): void {
+    if (session.resumeImport?.sources.some((ref) => !this.getSource(ref.id, ref.revision)))
+      throw new Error("简历导入原文引用无效");
     if (session.jobFollowup) {
       const flow = session.jobFollowup;
       const review = session.suggestionReview!;
@@ -1342,6 +1361,18 @@ export class ProfileStore {
   prepareImage(path: string): Asset {
     return manageImage(dirname(this.filename), path);
   }
+  prepareImageUpload(filename: string, data: Buffer): Asset {
+    return manageImageBytes(dirname(this.filename), filename, data);
+  }
+  prepareSourceFile(data: Buffer): string {
+    return manageAttachment(dirname(this.filename), data);
+  }
+  readSourceFile(source: Source): Buffer | undefined {
+    if (source.origin.kind === "file" && source.origin.sha256)
+      return readManagedAttachment(dirname(this.filename), source.origin.sha256);
+    if (source.origin.kind === "image-file" || source.origin.kind === "image-transcription")
+      return this.readImage(source.origin.asset.id);
+  }
   getAsset(id: string, revision = 1): Asset | undefined {
     const row = this.db
       .prepare("SELECT * FROM assets WHERE id = ? AND revision = ?")
@@ -1354,20 +1385,24 @@ export class ProfileStore {
     return readManagedImage(dirname(this.filename), asset);
   }
   saveImports(imports: Imported[]): void {
+    this.transaction(() => this.insertImports(imports));
+  }
+  private insertImports(imports: Imported[]): void {
     const values = imports.map((value) =>
       value.kind === "text"
         ? { kind: "text" as const, source: SourceSchema.parse(value.source) }
         : { kind: "image" as const, asset: AssetSchema.parse(value.asset) },
     );
-    this.transaction(() => {
-      for (const value of values) {
-        if (value.kind === "text") this.insert("source_revisions", value.source);
-        else
-          this.db
-            .prepare("INSERT INTO assets VALUES (?, ?, ?)")
-            .run(value.asset.id, value.asset.revision, JSON.stringify(value.asset));
+    for (const value of values)
+      if (value.kind === "image")
+        this.db
+          .prepare("INSERT INTO assets VALUES (?, ?, ?)")
+          .run(value.asset.id, value.asset.revision, JSON.stringify(value.asset));
+    for (const value of values)
+      if (value.kind === "text") {
+        this.validateSource(value.source);
+        this.insert("source_revisions", value.source);
       }
-    });
   }
 
   private transaction<T>(operation: () => T, mode: "read" | "write" = "write"): T {
@@ -1418,7 +1453,7 @@ export class ProfileStore {
   }
   private validateSource(source: Source): void {
     if (
-      source.origin.kind === "image-transcription" &&
+      (source.origin.kind === "image-transcription" || source.origin.kind === "image-file") &&
       !this.getAsset(source.origin.asset.id, source.origin.asset.revision)
     )
       throw new Error("识别文本的图片来源无效");

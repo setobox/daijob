@@ -196,6 +196,32 @@ export function profileRoutes(getStore: () => ProfileStore) {
       context.header("Cache-Control", "no-store");
       return sourceDetail(context, getStore(), context.req.param("id"));
     })
+    .get("/sources/:id/original", (context) => {
+      const query = revisionQuery.safeParse(context.req.query());
+      if (!query.success) return errorResponse(context, "INVALID_PROFILE_REQUEST");
+      const store = getStore();
+      const source = store.getSource(context.req.param("id"), query.data.revision);
+      const bytes = source && store.readSourceFile(source);
+      if (!source || !bytes) return errorResponse(context, "SOURCE_NOT_FOUND");
+      context.header("Cache-Control", "no-store");
+      context.header("X-Content-Type-Options", "nosniff");
+      const origin = source.origin;
+      if (origin.kind === "file") {
+        const filename = encodeURIComponent(origin.filename).replace(
+          /[!'()*]/g,
+          (char) => `%${char.charCodeAt(0).toString(16)}`,
+        );
+        context.header("Content-Type", "application/octet-stream");
+        context.header("Content-Disposition", `attachment; filename*=UTF-8''${filename}`);
+      } else if (origin.kind === "image-file" || origin.kind === "image-transcription") {
+        context.header(
+          "Content-Type",
+          store.getAsset(origin.asset.id, origin.asset.revision)?.mediaType ??
+            "application/octet-stream",
+        );
+      }
+      return context.body(new Uint8Array(bytes));
+    })
     .post("/profile/facts", async (context) => {
       const parsed = create.safeParse(await jsonInput(context));
       if (!parsed.success) return errorResponse(context, "INVALID_PROFILE_REQUEST");

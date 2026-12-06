@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { ProfileStore } from "@daijob/core";
+import { ProfileStore, type ProviderStream } from "@daijob/core";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { dataDirectoryId } from "./data-dir.ts";
@@ -7,11 +7,14 @@ import { errorResponse } from "./errors.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { jobRoutes } from "./routes/jobs.ts";
 import { profileRoutes } from "./routes/profile.ts";
+import { importRoutes } from "./routes/imports.ts";
+import { providerRoutes } from "./routes/provider.ts";
 
 export function createApp(options: {
   dataDir: string;
   staticDir?: string;
   createStore?: (dataDir: string) => ProfileStore;
+  providerStream?: ProviderStream;
 }) {
   const app = new Hono<{ Bindings: { port: number | undefined } }>();
   const createStore = options.createStore ?? ((dataDir) => new ProfileStore(dataDir));
@@ -46,6 +49,9 @@ export function createApp(options: {
   app.route("/api", healthRoutes(dataDirectoryId(options.dataDir)));
   app.route("/api", profileRoutes(getStore));
   app.route("/api", jobRoutes(getStore));
+  const imports = importRoutes(getStore, options.providerStream);
+  app.route("/api", imports);
+  app.route("/api", providerRoutes(getStore));
 
   if (options.staticDir !== undefined) {
     const root = resolve(options.staticDir);
@@ -65,6 +71,7 @@ export function createApp(options: {
     close() {
       if (isClosed) return;
       isClosed = true;
+      imports.close();
       store?.close();
       store = undefined;
     },

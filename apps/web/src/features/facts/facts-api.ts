@@ -6,28 +6,8 @@ import {
   type FactDraft,
   type FactEntry,
 } from "@daijob/core/schema";
-import { z } from "zod";
-
-const errorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
-export class FactRequestError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, init);
-  const body: unknown = await response.json();
-  if (!response.ok) {
-    const error = errorSchema.safeParse(body);
-    if (error.success) throw new FactRequestError(error.data.error.code, error.data.error.message);
-    throw new Error("请求失败");
-  }
-  return schema.parse(body);
-}
+import { apiRequest as request } from "../../lib/api-request.ts";
+export { ApiRequestError as FactRequestError } from "../../lib/api-request.ts";
 
 export const libraryKey = ["fact-library"];
 export const searchKey = ["fact-search"];

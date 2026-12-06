@@ -437,8 +437,9 @@ export function reviewedProposals(
     if (answer?.kind !== "change" || answer.decision === "exclude") return [];
     const after =
       answer.decision === "edit"
-        ? contentFromReviewText(proposal.change.after, answer.text)
+        ? (answer.content ?? contentFromReviewText(proposal.change.after, answer.text))
         : proposal.change.after;
+    if (after.type !== proposal.change.after.type) throw new Error("编辑时不能改变事实类型");
     const mergeId =
       decision?.kind === "choice" && decision.ids[0]?.startsWith("merge/")
         ? decision.ids[0].slice(6)

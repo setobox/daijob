@@ -61,6 +61,14 @@ export function readInputFile(path: string, limit: number): Buffer {
 }
 export function manageImage(directory: string, path: string): Asset {
   const data = readInputFile(path, 20 * 1024 * 1024);
+  return manageImageBytes(directory, basename(path), data, resolve(path));
+}
+export function manageImageBytes(
+  directory: string,
+  filename: string,
+  data: Buffer,
+  path = filename,
+): Asset {
   const type = mediaType(data);
   const expected: Record<string, Asset["mediaType"]> = {
     ".png": "image/png",
@@ -69,37 +77,43 @@ export function manageImage(directory: string, path: string): Asset {
     ".gif": "image/gif",
     ".webp": "image/webp",
   };
-  if (expected[extname(path).toLowerCase()] !== type)
+  if (expected[extname(filename).toLowerCase()] !== type)
     throw new Error("图片扩展名与实际媒体类型不一致");
   const asset = AssetSchema.parse({
     id: randomUUID(),
     revision: 1,
-    filename: basename(path),
+    filename,
     mediaType: type,
     sha256: digest(data),
     bytes: data.length,
-    origin: { kind: "file", path: resolve(path) },
+    origin: { kind: "file", path },
   });
+  manageAttachment(directory, data);
+  return asset;
+}
+export function manageAttachment(directory: string, data: Buffer): string {
+  const hash = digest(data);
   const folder = resolve(directory, "attachments");
   mkdirSync(folder, { recursive: true });
   // Content-addressed immutable storage. A failed DB write may leave an unreferenced file,
   // but can never remove a file referenced by another message.
-  const filename = resolve(folder, asset.sha256);
+  const filename = resolve(folder, hash);
   try {
     writeFileSync(filename, data, { flag: "wx" });
   } catch (cause) {
-    if (digest(readFileSync(filename)) !== asset.sha256)
-      throw new Error("托管附件写入失败", { cause });
+    if (digest(readFileSync(filename)) !== hash) throw new Error("托管附件写入失败", { cause });
   }
-  return asset;
+  return hash;
+}
+export function readManagedAttachment(directory: string, hash: string): Buffer {
+  if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("附件引用无效");
+  const data = readInputFile(resolve(directory, "attachments", hash), 20 * 1024 * 1024);
+  if (digest(data) !== hash) throw new Error("托管附件已损坏，请重新导入");
+  return data;
 }
 export function readManagedImage(directory: string, asset: Asset): Buffer {
-  const data = readInputFile(resolve(directory, "attachments", asset.sha256), 20 * 1024 * 1024);
-  if (
-    data.length !== asset.bytes ||
-    digest(data) !== asset.sha256 ||
-    mediaType(data) !== asset.mediaType
-  )
+  const data = readManagedAttachment(directory, asset.sha256);
+  if (data.length !== asset.bytes || mediaType(data) !== asset.mediaType)
     throw new Error("托管图片缺失或已损坏，请重新导入");
   return data;
 }

@@ -14,6 +14,7 @@ export function getCommands(
   navigate: (path: string) => void,
   selectTheme: (theme: Theme) => void,
   openAssistant: () => void,
+  openImport: () => void,
 ) {
   return [
     ...destinations.map(({ to, title, icon, key }) => ({
@@ -41,7 +42,7 @@ export function getCommands(
       group: "常用操作",
       keywords: ["drjjl", "daorujiujianli"],
       shortcut: "",
-      run: showComingSoon,
+      run: openImport,
     },
     {
       id: "assistant",

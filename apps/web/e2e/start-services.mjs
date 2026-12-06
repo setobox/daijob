@@ -5,8 +5,9 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite-plus";
 import { startServer } from "../../server/dist/main.mjs";
 import { seedFacts } from "./seed-facts.mjs";
+import { importProvider, seedImports } from "./import-provider.mjs";
 
-async function startPair(seed) {
+async function startPair(seed, providerStream) {
   const testHome = await mkdtemp(join(tmpdir(), "daijob-web-"));
   let api;
   let web;
@@ -28,7 +29,7 @@ async function startPair(seed) {
     const previousHome = process.env.DAIJOB_HOME;
     process.env.DAIJOB_HOME = testHome;
     try {
-      api = await startServer({ port: 0 });
+      api = await startServer({ port: 0, ...(providerStream && { providerStream }) });
     } finally {
       if (previousHome === undefined) delete process.env.DAIJOB_HOME;
       else process.env.DAIJOB_HOME = previousHome;
@@ -50,20 +51,25 @@ async function startPair(seed) {
 }
 
 export default async function startServices() {
-  const empty = await startPair();
+  const services = [];
+  async function stopServices() {
+    const results = await Promise.allSettled(services.map((service) => service.stopServices()));
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
   try {
+    const empty = await startPair();
+    services.push(empty);
     const facts = await startPair(seedFacts);
+    services.push(facts);
+    const imports = await startPair(seedImports, importProvider);
+    services.push(imports);
     process.env.DAIJOB_E2E_URL = empty.url;
     process.env.DAIJOB_E2E_FACTS_URL = facts.url;
-    return async () => {
-      try {
-        await facts.stopServices();
-      } finally {
-        await empty.stopServices();
-      }
-    };
+    process.env.DAIJOB_E2E_IMPORTS_URL = imports.url;
+    return stopServices;
   } catch (error) {
-    await empty.stopServices();
+    await stopServices();
     throw error;
   }
 }

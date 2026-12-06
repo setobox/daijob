@@ -5,6 +5,7 @@ import { MessageContentSchema, type MessageContent } from "./assets.ts";
 import { SourceSchema, resolveCitation, type Source } from "./contracts.ts";
 import { CandidateSchema, ProviderResultSchema, type ProviderResult } from "../providers/result.ts";
 import { createInteraction, type Interaction } from "../interaction/plan.ts";
+import type { ProfileContent } from "../profile/contracts.ts";
 
 export const ExtractionIntentSchema = z.strictObject({
   id: IdSchema,
@@ -25,6 +26,25 @@ export const ExtractionBatchSchema = z.strictObject({
   status: z.literal("unreviewed"),
 });
 export type ExtractionBatch = z.infer<typeof ExtractionBatchSchema>;
+
+export function manualImportCandidate(
+  id: string,
+  content: ProfileContent,
+  sources: Source[],
+): ExtractionBatch["candidates"][number] {
+  return CandidateSchema.parse({
+    id,
+    content,
+    reason: "用户依据原文手动整理，尚待确认",
+    support: "supported",
+    sources: sources.map((source) => ({
+      source: { id: source.id, revision: source.revision },
+      start: 0,
+      end: source.text.length,
+      quote: source.text,
+    })),
+  });
+}
 
 export function explicitPurpose(text: string): string | null {
   return /(?:资料|经历|技能|简历|岗位|招聘|职位|\bJD\b|识别|提取|转录|解释|分析|翻译|总结)/i.test(

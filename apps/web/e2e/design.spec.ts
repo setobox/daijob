@@ -163,7 +163,7 @@ for (const width of [1440, 1280]) {
   }
 }
 
-test("点击命令执行主题切换与助手操作，最近使用优先显示", async ({ page }) => {
+test("命令面板切换主题、打开助手和导入对话框，最近使用优先显示", async ({ page }) => {
   await page.goto("/");
   const trigger = page.getByRole("button", { name: "搜索 / 命令" });
   await trigger.click();
@@ -178,5 +178,7 @@ test("点击命令执行主题切换与助手操作，最近使用优先显示",
   await expect(trigger).toBeFocused();
   await trigger.click();
   await page.getByRole("option", { name: "导入旧简历" }).click();
-  await expect(page.getByText("即将推出")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "导入旧简历" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
 });

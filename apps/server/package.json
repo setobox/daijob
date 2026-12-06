@@ -18,6 +18,8 @@
     "@daijob/core": "workspace:*",
     "@hono/node-server": "catalog:",
     "hono": "catalog:",
+    "mammoth": "catalog:",
+    "unpdf": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

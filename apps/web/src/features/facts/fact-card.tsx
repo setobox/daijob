@@ -17,6 +17,7 @@ export function FactCard({
   activate,
   finish,
   terms,
+  highlighted,
 }: FactRow & {
   library: FactLibrary;
   editor: ReturnType<typeof useFactEditor>;
@@ -24,6 +25,7 @@ export function FactCard({
   activate: () => void;
   finish: () => void;
   terms: readonly string[];
+  highlighted: boolean;
 }) {
   const edit = editor.edits.get(id);
   const form = useRef<HTMLDivElement>(null);
@@ -46,6 +48,7 @@ export function FactCard({
     <article
       data-fact-card={id}
       data-editing={active}
+      data-imported={highlighted || undefined}
       className="fact-item relative px-4 py-3"
       onCompositionStart={() => editor.composition(id, true)}
       onCompositionEnd={() => editor.composition(id, false)}

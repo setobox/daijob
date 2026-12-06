@@ -13,6 +13,7 @@ export async function startServer(options: {
   dataDir?: string;
   port?: number;
   staticDir?: string;
+  providerStream?: NonNullable<Parameters<typeof createApp>[0]["providerStream"]>;
 }) {
   const port = portSchema.safeParse(options.port ?? 0);
   if (!port.success) throw new Error("端口必须是 0 到 65535 之间的整数");
@@ -44,6 +45,7 @@ export async function startServer(options: {
   return {
     url,
     close() {
+      app.close();
       closing ??= new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
       }).finally(() => app.close());

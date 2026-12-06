@@ -3,7 +3,8 @@ import { CommandPalette } from "./command-palette.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BriefcaseBusiness, Files, Plus } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useLocation, useMatch } from "react-router";
+import { z } from "zod";
 import { EmptyState } from "../components/ui/empty-state.tsx";
 import { Page } from "../components/empty-page.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -17,12 +18,20 @@ import { useShortcuts } from "../lib/use-shortcuts.ts";
 import { AssistantDrawer } from "./assistant-drawer.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { useTheme } from "./theme.ts";
+import { ImportDialog } from "../features/imports/import-dialog.tsx";
+import { ImportOverlay } from "../features/imports/import-overlay.tsx";
+import { useImportFlow } from "../features/imports/use-import-flow.ts";
 
 const DesignPage = import.meta.env.DEV
   ? lazy(() => import("../features/design/design-page.tsx"))
   : undefined;
 const FactsPage = lazy(() =>
   import("../features/facts/facts-page.tsx").then(({ FactsPage }) => ({ default: FactsPage })),
+);
+const ImportReviewPage = lazy(() =>
+  import("../features/imports/review-page.tsx").then(({ ImportReviewPage }) => ({
+    default: ImportReviewPage,
+  })),
 );
 const railKey = "daijob.sidebar-expanded";
 const emptyPages = [
@@ -62,6 +71,9 @@ function AppShell() {
   const health = useServiceHealth();
   const { theme, selectTheme } = useTheme();
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const imports = useImportFlow();
+  const isReview = useMatch("/facts/import/:id");
+  const imported = z.object({ imported: z.array(z.string()) }).safeParse(useLocation().state);
   useShortcuts({ isAssistantOpen, setAssistantOpen, commandsOpen, setCommandsOpen });
 
   function toggleSidebar() {
@@ -79,9 +91,13 @@ function AppShell() {
             isExpanded={isExpanded}
             onToggle={toggleSidebar}
             serviceStatus={health.status}
+            {...(imports.task && {
+              importTask: imports.task.progress,
+              openImport: () => imports.setOpen(true),
+            })}
           />
           <main className="min-w-0 flex-1 px-gutter pb-8">
-            <div className="mx-auto max-w-content">
+            <div className={isReview ? undefined : "mx-auto max-w-content"}>
               <Routes>
                 <Route
                   path="/"
@@ -104,7 +120,18 @@ function AppShell() {
                   path="/facts"
                   element={
                     <Suspense fallback={<Page title="事实库">{null}</Page>}>
-                      <FactsPage />
+                      <FactsPage
+                        openImport={() => imports.setOpen(true)}
+                        {...(imported.success && { importedIds: imported.data.imported })}
+                      />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="/facts/import/:id"
+                  element={
+                    <Suspense fallback={<Page title="核对导入事实">{null}</Page>}>
+                      <ImportReviewPage onSubmitted={imports.finish} />
                     </Suspense>
                   }
                 />
@@ -164,7 +191,16 @@ function AppShell() {
         onOpenChange={setCommandsOpen}
         selectTheme={selectTheme}
         openAssistant={() => setAssistantOpen(true)}
+        openImport={() => imports.setOpen(true)}
       />
+      <ImportDialog
+        {...imports}
+        onOpenChange={imports.setOpen}
+        onStart={imports.start}
+        onCancel={imports.cancel}
+        onReset={imports.reset}
+      />
+      {imports.isDropping && <ImportOverlay />}
       <ToastViewport />
     </TooltipProvider>
   );

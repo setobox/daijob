@@ -7,14 +7,26 @@ export const SourceSchema = RevisionRefSchema.extend({
     z.strictObject({ kind: z.literal("user-statement") }),
     z.strictObject({ kind: z.literal("paste") }),
     z.strictObject({ kind: z.literal("image-transcription"), asset: RevisionRefSchema }),
+    z.strictObject({ kind: z.literal("image-file"), asset: RevisionRefSchema }),
     z.strictObject({
       kind: z.literal("file"),
       filename: TextSchema,
-      format: z.enum(["txt", "markdown"]),
+      format: z.enum(["txt", "markdown", "pdf", "docx"]),
+      sha256: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
     }),
   ]),
-  text: TextSchema,
-});
+  text: z.string(),
+}).refine(
+  ({ text, origin }) =>
+    text.trim().length > 0 ||
+    (text === "" &&
+      (origin.kind === "image-file" ||
+        (origin.kind === "file" && origin.format === "pdf" && !!origin.sha256))),
+  { message: "来源文本不能为空" },
+);
 export type Source = z.infer<typeof SourceSchema>;
 
 /** Offsets are zero-based UTF-16 code units, [start, end), matching String.slice. */
