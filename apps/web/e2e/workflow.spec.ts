@@ -24,11 +24,11 @@ test("智能体离线识别 → 岗位拆解与证据对照 → 简历工作室�
     .getByRole("navigation", { name: "主导航" })
     .getByRole("link", { name: "岗位" })
     .click();
-  await page.getByRole("button", { name: "添加岗位" }).first().click();
+  await page.getByRole("button", { name: "添加岗位" }).click();
   await page.getByLabel("岗位名称").fill("目标岗位");
   await page.getByLabel("公司（可选）").fill("招聘单位");
   await page
-    .getByLabel("岗位描述 JD（可选，支持直接粘贴文本）")
+    .getByLabel("岗位描述（JD，可选）")
     .fill(
       "任职要求：\n1. 熟悉 React 和 TypeScript\n2. 具备工程化与性能优化经验\n加分项：\n3. 了解 Docker 容器化",
     );
@@ -42,7 +42,7 @@ test("智能体离线识别 → 岗位拆解与证据对照 → 简历工作室�
   });
 
   // 从岗位进入简历工作室，验证标准/紧凑切换、关键节点定制计划与 A4 预览
-  await page.getByRole("button", { name: "定制这份简历" }).click();
+  await page.getByRole("button", { name: "为此岗位新建简历" }).click();
   await expect(page.getByRole("dialog", { name: "新建简历" })).toBeVisible();
   await page.getByRole("button", { name: "创建并进入工作室" }).click();
 

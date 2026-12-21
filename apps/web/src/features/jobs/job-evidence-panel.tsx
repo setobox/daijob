@@ -6,9 +6,10 @@ import {
   type WebJobRequirement,
   type WebJobView,
 } from "@daijob/core/schema";
-import { CheckCircle2, CircleAlert, HelpCircle, Plus, Sparkles, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../../components/ui/button.tsx";
+import { ConfirmPill } from "../../components/ui/confirm-pill.tsx";
 import { Disclosure } from "../../components/ui/disclosure.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { Textarea } from "../../components/ui/textarea.tsx";
@@ -24,22 +25,10 @@ const categories: JobRequirementCategory[] = [
   "constraint",
 ];
 
-const levelMeta = {
-  supported: {
-    label: "有项目实证",
-    icon: CheckCircle2,
-    badge: "bg-success-soft text-success",
-  },
-  "self-rated": {
-    label: "仅有自评",
-    icon: CircleAlert,
-    badge: "bg-warning-soft text-warning",
-  },
-  gap: {
-    label: "缺口待补",
-    icon: HelpCircle,
-    badge: "bg-subtle text-muted",
-  },
+const levelLabels = {
+  supported: "有相关经历",
+  "self-rated": "仅有技能记录",
+  gap: "未找到相关经历",
 } as const;
 
 export function JobEvidencePanel({
@@ -47,7 +36,7 @@ export function JobEvidencePanel({
   evidence,
 }: {
   job: WebJobView;
-  evidence: JobEvidenceReport | undefined;
+  evidence: JobEvidenceReport;
 }) {
   const { parseJd, saveRequirements, followupFact } = useJobMutations();
   const [newReqText, setNewReqText] = useState("");
@@ -62,15 +51,15 @@ export function JobEvidencePanel({
       const res = await parseJd.mutateAsync(job.id);
       showSuccess(
         res.usedAi
-          ? `已用 AI 拆解出 ${res.job.requirements.length} 条岗位要求`
-          : `已按规则拆解出 ${res.job.requirements.length} 条岗位要求`,
+          ? `模型拆解出 ${res.job.requirements.length} 条岗位要求`
+          : `已在本机拆解出 ${res.job.requirements.length} 条岗位要求`,
       );
     } catch (cause: unknown) {
-      showError(cause instanceof ApiRequestError ? cause.message : "拆解 JD 失败");
+      showError(cause instanceof ApiRequestError ? cause.message : "未能拆解岗位描述，请重试。");
     }
   }
 
-  async function handleAddRequirement(event: React.FormEvent) {
+  function handleAddRequirement(event: React.FormEvent) {
     event.preventDefault();
     const text = newReqText.trim();
     if (!text) return;
@@ -78,22 +67,28 @@ export function JobEvidencePanel({
       ...job.requirements,
       { id: crypto.randomUUID(), category: newReqCat, basis: "explicit", text },
     ];
-    await saveRequirements.mutateAsync({ id: job.id, requirements: next });
-    setNewReqText("");
+    saveRequirements.mutate(
+      { id: job.id, requirements: next },
+      { onSuccess: () => setNewReqText(""), onError: () => showError("要求未添加，请重试。") },
+    );
   }
 
-  async function handleRemoveRequirement(reqId: string) {
+  function handleRemoveRequirement(reqId: string) {
     const next = job.requirements.filter((item) => item.id !== reqId);
-    await saveRequirements.mutateAsync({ id: job.id, requirements: next });
+    saveRequirements.mutate(
+      { id: job.id, requirements: next },
+      { onError: () => showError("要求未更新，请重试。") },
+    );
   }
 
-  async function handleCycleCategory(req: WebJobRequirement) {
-    const nextIndex = (categories.indexOf(req.category) + 1) % categories.length;
-    const nextCategory = categories[nextIndex] ?? "required";
+  function changeCategory(req: WebJobRequirement, nextCategory: JobRequirementCategory) {
     const next = job.requirements.map((item) =>
       item.id === req.id ? { ...item, category: nextCategory } : item,
     );
-    await saveRequirements.mutateAsync({ id: job.id, requirements: next });
+    saveRequirements.mutate(
+      { id: job.id, requirements: next },
+      { onError: () => showError("要求未更新，请重试。") },
+    );
   }
 
   async function handleSaveFollowup(event: React.FormEvent) {
@@ -109,97 +104,84 @@ export function JobEvidencePanel({
       setFactTitle("");
       setFactDesc("");
       setFollowupId(null);
-      showSuccess("已确认写入事实库并刷新证据对照");
+      showSuccess("已存入事实库，要求对照已更新");
     } catch (cause: unknown) {
-      showError(cause instanceof ApiRequestError ? cause.message : "保存失败");
+      showError(cause instanceof ApiRequestError ? cause.message : "经历未保存，请重试。");
     }
   }
 
-  const rows =
-    evidence?.rows ??
-    job.requirements.map((requirement) => ({
-      requirement,
-      level: "gap" as const,
-      hits: [],
-    }));
-
+  const { rows, summary } = evidence;
   return (
-    <div className="grid gap-4">
-      {/* 概览条 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-edge bg-panel px-4 py-3">
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <span className="font-medium text-ink">共 {job.requirements.length} 条要求</span>
-          {evidence && (
-            <>
-              <span className="rounded-label bg-success-soft px-2 py-0.5 font-medium text-success">
-                有项目实证 {evidence.summary.supported}
-              </span>
-              <span className="rounded-label bg-warning-soft px-2 py-0.5 font-medium text-warning">
-                仅有自评 {evidence.summary.selfRated}
-              </span>
-              <span className="rounded-label bg-subtle px-2 py-0.5 font-medium text-muted">
-                缺口待补 {evidence.summary.gap}
-              </span>
-            </>
-          )}
+    <div className="grid gap-4" data-followup-open={followupId ? "" : undefined}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+          <span className="font-medium text-ink">共 {rows.length} 条要求</span>
+          {summary.supported > 0 && <span>有相关经历 {summary.supported}</span>}
+          {summary.selfRated > 0 && <span>仅有技能记录 {summary.selfRated}</span>}
+          {summary.gap > 0 && <span>未找到相关经历 {summary.gap}</span>}
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={!job.jdText.trim()}
-          loading={parseJd.isPending}
-          onClick={() => void handleParse()}
-        >
-          <Sparkles className="size-3.5" />
-          {job.requirements.length > 0 ? "重新拆解 JD" : "拆解 JD 要求"}
-        </Button>
+        {job.jdText.trim() && (
+          <ConfirmPill
+            title={rows.length ? "重新拆解岗位描述？" : "拆解岗位描述？"}
+            description={`${rows.length ? "现有要求清单将被替换。" : ""}已连接模型时会发送岗位描述，否则由本机拆解。`}
+            confirmLabel="确认拆解"
+            loading={parseJd.isPending}
+            danger={rows.length > 0}
+            onConfirm={handleParse}
+          >
+            <RefreshCw className="size-3.5" />
+            {rows.length > 0 ? "重新拆解 JD" : "拆解 JD 要求"}
+          </ConfirmPill>
+        )}
       </div>
-
-      {/* 要求 × 我的证据 列表 */}
       {rows.length === 0 ? (
-        <div className="rounded-panel border border-edge bg-subtle/40 px-4 py-8 text-center text-sm text-muted">
+        <div className="border-t border-edge py-6 text-sm text-muted">
           {job.jdText.trim()
             ? "点「拆解 JD 要求」，对照事实库查找相关经历。"
-            : "先在「JD 原文与备注」中粘贴岗位描述，再拆解要求。"}
+            : "可以直接添加要求，也可以在「JD 原文与备注」里粘贴岗位描述。"}
         </div>
       ) : (
-        <div className="grid gap-2.5">
+        <div className="grid min-w-0 divide-y divide-edge border-y border-edge">
           {rows.map(({ requirement, level, hits }) => {
-            const meta = levelMeta[level];
-            const Icon = meta.icon;
             const isOpen = followupId === requirement.id;
             return (
-              <div
-                key={requirement.id}
-                className="rounded-panel border border-edge bg-panel p-3.5 transition-colors"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-1.5">
+              <div key={requirement.id} className="min-w-0 py-4 wrap-anywhere">
+                <div className="flex flex-col items-start justify-between gap-1 sm:flex-row sm:gap-3">
+                  <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        title="点击切换要求分类"
-                        onClick={() => void handleCycleCategory(requirement)}
-                        className="rounded-label bg-subtle px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:text-ink"
+                      <select
+                        aria-label="更改要求分类"
+                        value={requirement.category}
+                        onChange={(event) =>
+                          changeCategory(
+                            requirement,
+                            JobRequirementCategorySchema.parse(event.target.value),
+                          )
+                        }
+                        className="cursor-pointer rounded-label border-edge bg-transparent text-xs font-medium text-brand-text hover:underline"
                       >
-                        {REQUIREMENT_CATEGORY_LABELS[requirement.category]}
-                      </button>
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-label px-2 py-0.5 text-[11px] font-medium",
-                          meta.badge,
-                        )}
-                      >
-                        <Icon className="size-3" />
-                        {meta.label}
-                      </span>
+                        {categories.map((category) => (
+                          <option key={category} value={category}>
+                            {REQUIREMENT_CATEGORY_LABELS[category]}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-xs text-muted">· {levelLabels[level]}</span>
                       {requirement.basis === "inferred" && (
-                        <span className="rounded-label border border-edge px-1.5 py-0.5 text-[11px] text-muted">
-                          模型推断
-                        </span>
+                        <span className="text-xs text-muted">模型推断</span>
                       )}
                     </div>
                     <p className="text-sm leading-relaxed text-ink">{requirement.text}</p>
+                    {hits.length > 0 && (
+                      <div className="grid gap-1">
+                        {hits.map((hit) => (
+                          <p key={hit.factId} title={hit.summary} className="text-sm wrap-anywhere">
+                            <span className="font-medium">{hit.title}</span>
+                            <span className="text-muted"> · {hit.reason}</span>
+                          </p>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
@@ -207,6 +189,7 @@ export function JobEvidencePanel({
                       <Button
                         size="sm"
                         variant="ghost"
+                        aria-expanded={isOpen}
                         onClick={() => setFollowupId(isOpen ? null : requirement.id)}
                       >
                         补充经历
@@ -215,7 +198,7 @@ export function JobEvidencePanel({
                     <button
                       type="button"
                       aria-label="删除要求"
-                      onClick={() => void handleRemoveRequirement(requirement.id)}
+                      onClick={() => handleRemoveRequirement(requirement.id)}
                       className="grid size-7 place-items-center rounded-label text-muted transition-colors hover:bg-subtle hover:text-danger"
                     >
                       <Trash2 className="size-3.5" />
@@ -223,50 +206,35 @@ export function JobEvidencePanel({
                   </div>
                 </div>
 
-                {hits.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-edge/70 pt-2.5">
-                    {hits.map((hit) => (
-                      <span
-                        key={hit.factId}
-                        title={hit.summary}
-                        className="inline-flex items-center gap-1.5 rounded-control bg-subtle px-2.5 py-1 text-xs text-ink"
-                      >
-                        <span className="font-medium">{hit.title}</span>
-                        <span className="text-muted">· {hit.reason}</span>
-                      </span>
-                    ))}
-                  </div>
-                )}
-
                 <Disclosure open={isOpen}>
                   <form
                     onSubmit={(event) => void handleSaveFollowup(event)}
-                    className="mt-3 grid gap-2.5 rounded-control border border-edge bg-subtle/60 p-3"
+                    className="mt-3 grid gap-2.5 border-l-2 border-edge pl-3"
                   >
-                    <p className="text-xs font-medium text-ink">补充经历，确认后写入事实库</p>
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => setFactKind("project")}
                         className={cn(
                           "rounded-label px-2.5 py-1 text-xs font-medium",
-                          factKind === "project" ? "bg-panel text-ink" : "text-muted",
+                          factKind === "project" ? "bg-brand-soft text-brand-text" : "text-muted",
                         )}
                       >
-                        项目实战
+                        项目经历
                       </button>
                       <button
                         type="button"
                         onClick={() => setFactKind("skill")}
                         className={cn(
                           "rounded-label px-2.5 py-1 text-xs font-medium",
-                          factKind === "skill" ? "bg-panel text-ink" : "text-muted",
+                          factKind === "skill" ? "bg-brand-soft text-brand-text" : "text-muted",
                         )}
                       >
-                        技能补充
+                        专业技能
                       </button>
                     </div>
                     <Input
+                      aria-label={factKind === "project" ? "项目名称" : "技能名称"}
                       placeholder={factKind === "project" ? "项目名称" : "技能名称"}
                       value={factTitle}
                       onChange={(event) => setFactTitle(event.target.value)}
@@ -274,7 +242,10 @@ export function JobEvidencePanel({
                     />
                     <Textarea
                       rows={2}
-                      placeholder="你本人具体负责并完成了什么？"
+                      aria-label="经历说明"
+                      placeholder={
+                        factKind === "project" ? "负责的工作和结果" : "在哪些项目中用过这项技能"
+                      }
                       value={factDesc}
                       onChange={(event) => setFactDesc(event.target.value)}
                       required
@@ -284,7 +255,7 @@ export function JobEvidencePanel({
                         取消
                       </Button>
                       <Button size="sm" type="submit" loading={followupFact.isPending}>
-                        确认入库并刷新
+                        存入事实库
                       </Button>
                     </div>
                   </form>
@@ -297,8 +268,8 @@ export function JobEvidencePanel({
 
       {/* 手动补充一条要求 */}
       <form
-        onSubmit={(event) => void handleAddRequirement(event)}
-        className="flex flex-wrap items-center gap-2 rounded-panel border border-edge bg-panel p-2.5"
+        onSubmit={(event) => handleAddRequirement(event)}
+        className="flex flex-wrap items-center gap-2"
       >
         <select
           aria-label="要求分类"
@@ -313,8 +284,9 @@ export function JobEvidencePanel({
           ))}
         </select>
         <Input
-          className="min-w-48 flex-1"
-          placeholder="手动补充一条岗位要求…"
+          aria-label="补充岗位要求"
+          className="min-w-36 flex-1"
+          placeholder="补充岗位要求"
           value={newReqText}
           onChange={(event) => setNewReqText(event.target.value)}
         />

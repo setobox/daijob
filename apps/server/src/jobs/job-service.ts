@@ -233,7 +233,7 @@ export function computeJobEvidence(
           title: factTitle(fact.content),
           type: fact.content.type,
           summary: describeContent(fact.content).slice(0, 140),
-          reason: `命中关键词「${term}」`,
+          reason: `提到「${term}」`,
         });
       }
     }

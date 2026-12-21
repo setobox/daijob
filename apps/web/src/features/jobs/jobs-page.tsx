@@ -24,13 +24,7 @@ import { JobEvidencePanel } from "./job-evidence-panel.tsx";
 import { useJobEvidence, useJobMutations, useJobWorkspaces } from "./jobs-api.ts";
 
 const statuses: JobStatus[] = ["draft", "applied", "interviewing", "offer", "closed"];
-const statusStyles: Record<JobStatus, string> = {
-  draft: "bg-subtle text-muted",
-  applied: "bg-brand-soft text-brand-text",
-  interviewing: "bg-warning-soft text-warning",
-  offer: "bg-success-soft text-success",
-  closed: "bg-subtle text-muted line-through",
-};
+const parseNotice = "拆解时会把岗位描述发给已连接的模型。未连接时，在本机按原文拆解。";
 
 export function JobsPage() {
   const navigate = useNavigate();
@@ -73,17 +67,24 @@ export function JobsPage() {
         company: newCompany.trim(),
         jdText: newJd.trim(),
       });
+      setStatusFilter("all");
+      setTab("evidence");
       setSelectedId(created.id);
       setDialogOpen(false);
       setNewName("");
       setNewCompany("");
       setNewJd("");
       if (created.jdText.trim()) {
-        await parseJd.mutateAsync(created.id);
+        try {
+          await parseJd.mutateAsync(created.id);
+        } catch {
+          showError("岗位已保存，未能拆解要求。请在「要求对照」里重试。");
+          return;
+        }
       }
       showSuccess(`已添加岗位「${created.name}」`);
     } catch (cause: unknown) {
-      showError(cause instanceof ApiRequestError ? cause.message : "创建岗位失败");
+      showError(cause instanceof ApiRequestError ? cause.message : "岗位未保存，请重试。");
     }
   }
 
@@ -91,15 +92,24 @@ export function JobsPage() {
     <Page
       title="岗位"
       action={
-        <Button onClick={() => setDialogOpen(true)}>
-          <Plus aria-hidden="true" className="size-4" />
-          添加岗位
-        </Button>
+        allJobs.length > 0 && (
+          <Button variant="secondary" onClick={() => setDialogOpen(true)}>
+            <Plus aria-hidden="true" className="size-4" />
+            添加岗位
+          </Button>
+        )
       }
     >
       <div className="pt-4">
         {jobsQuery.isPending ? (
           <Skeleton className="h-64 w-full rounded-panel" />
+        ) : jobsQuery.isError ? (
+          <div role="alert" className="flex items-center gap-3 py-4">
+            无法读取岗位列表。
+            <Button variant="secondary" size="sm" onClick={() => void jobsQuery.refetch()}>
+              重试
+            </Button>
+          </div>
         ) : allJobs.length === 0 ? (
           <div className="mt-empty-offset">
             <EmptyState
@@ -115,12 +125,18 @@ export function JobsPage() {
             />
           </div>
         ) : (
-          <div className="grid gap-5 lg:grid-cols-[280px_minmax(0,1fr)]">
+          <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-8">
             {/* 左栏：状态筛选与岗位列表 */}
-            <aside className="grid content-start gap-3">
+            <aside
+              className={cn(
+                "grid min-w-0 content-start gap-3 lg:border-r lg:border-edge lg:pr-5",
+                allJobs.length === 1 && statusFilter === "all" && "max-lg:hidden",
+              )}
+            >
               <div className="flex flex-wrap gap-1">
                 <button
                   type="button"
+                  aria-pressed={statusFilter === "all"}
                   onClick={() => setStatusFilter("all")}
                   className={cn(
                     "rounded-label px-2 py-1 text-xs font-medium transition-colors",
@@ -138,6 +154,7 @@ export function JobsPage() {
                     <button
                       key={st}
                       type="button"
+                      aria-pressed={statusFilter === st}
                       onClick={() => setStatusFilter(st)}
                       className={cn(
                         "rounded-label px-2 py-1 text-xs font-medium transition-colors",
@@ -152,34 +169,45 @@ export function JobsPage() {
                 })}
               </div>
 
-              <div className="grid gap-1.5">
+              {filteredJobs.length > 0 ? (
+                <select
+                  className="ui-control lg:hidden"
+                  aria-label="切换岗位"
+                  value={activeJob?.id}
+                  onChange={(event) => setSelectedId(event.target.value)}
+                >
+                  {filteredJobs.map((job) => (
+                    <option key={job.id} value={job.id}>
+                      {job.name}
+                      {job.company && ` · ${job.company}`}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <p className="py-3 text-sm text-muted">没有这个状态的岗位。</p>
+              )}
+              <div className="hidden min-w-0 gap-1 lg:grid">
                 {filteredJobs.map((job) => {
                   const isActive = job.id === activeJob?.id;
                   return (
                     <button
                       key={job.id}
                       type="button"
+                      aria-pressed={isActive}
                       onClick={() => setSelectedId(job.id)}
                       className={cn(
-                        "grid gap-1 rounded-panel border px-3.5 py-3 text-left transition-colors",
-                        isActive
-                          ? "border-brand bg-panel"
-                          : "border-edge bg-panel/70 hover:bg-panel",
+                        "grid min-w-0 gap-1 rounded-control px-3 py-3 text-left transition-colors",
+                        isActive ? "bg-brand-soft text-brand-text" : "hover:bg-subtle",
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className="truncate text-sm font-semibold text-ink">{job.name}</span>
-                        <span
-                          className={cn(
-                            "shrink-0 rounded-label px-1.5 py-0.5 text-[11px] font-medium",
-                            statusStyles[job.status],
-                          )}
-                        >
+                        <span className="truncate text-sm font-semibold">{job.name}</span>
+                        <span className="shrink-0 text-xs text-muted">
                           {JOB_STATUS_META[job.status].label}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 text-xs text-muted">
-                        <span className="truncate">{job.company || "未填公司"}</span>
+                        <span className="truncate">{job.company}</span>
                         <span className="shrink-0">{job.requirements.length} 条要求</span>
                       </div>
                     </button>
@@ -190,21 +218,27 @@ export function JobsPage() {
 
             {/* 右栏：单岗位详情 */}
             {activeJob && (
-              <section className="grid content-start gap-4">
-                <div className="flex flex-wrap items-start justify-between gap-3 rounded-panel border border-edge bg-panel p-4">
+              <section className="group/job grid min-w-0 content-start gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
-                    <h2 className="text-lg font-semibold text-ink">{activeJob.name}</h2>
+                    <h2 className="text-lg font-semibold wrap-anywhere text-ink">
+                      {activeJob.name}
+                    </h2>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                      <span>{activeJob.company || "未填写公司"}</span>
-                      <span>·</span>
+                      {activeJob.company && (
+                        <span className="wrap-anywhere">{activeJob.company}</span>
+                      )}
                       <select
                         aria-label="投递状态"
                         value={activeJob.status}
                         onChange={(event) =>
-                          void update.mutateAsync({
-                            id: activeJob.id,
-                            status: JobStatusSchema.parse(event.target.value),
-                          })
+                          update.mutate(
+                            {
+                              id: activeJob.id,
+                              status: JobStatusSchema.parse(event.target.value),
+                            },
+                            { onError: () => showError("投递状态未保存，请重试。") },
+                          )
                         }
                         className="rounded-label border border-edge bg-subtle px-2 py-0.5 text-xs font-medium text-ink"
                       >
@@ -218,38 +252,62 @@ export function JobsPage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
+                      variant={tab === "jd" ? "secondary" : "primary"}
+                      className="group-has-[[data-followup-open]]/job:border-edge group-has-[[data-followup-open]]/job:bg-panel group-has-[[data-followup-open]]/job:text-ink"
                       onClick={() =>
                         void navigate(`/resumes?jobId=${encodeURIComponent(activeJob.id)}`)
                       }
                     >
                       <FileText className="size-4" />
-                      定制这份简历
+                      为此岗位新建简历
                     </Button>
                     <ConfirmPill
                       triggerLabel="归档"
                       title={`归档岗位「${activeJob.name}」？`}
-                      description="归档后将从列表隐藏，不影响已创建的事实库与简历。"
+                      description="归档后，岗位会从列表隐藏。事实库和已有简历保持不变。"
                       confirmLabel="确认归档"
-                      onConfirm={async () => {
-                        await archive.mutateAsync(activeJob.id);
-                        showSuccess("已归档该岗位");
-                      }}
+                      onConfirm={() =>
+                        archive.mutate(activeJob.id, {
+                          onSuccess: () => showSuccess("岗位已归档"),
+                          onError: () => showError("岗位未归档，请重试。"),
+                        })
+                      }
                     />
                   </div>
                 </div>
 
                 <SegmentedControl
                   label="岗位视图"
+                  className="justify-self-start"
                   value={tab}
                   onValueChange={setTab}
                   options={[
-                    { value: "evidence", label: "要求与证据" },
+                    { value: "evidence", label: "要求对照" },
                     { value: "jd", label: "JD 原文与备注" },
                   ]}
                 />
 
                 {tab === "evidence" ? (
-                  <JobEvidencePanel job={activeJob} evidence={evidenceQuery.data} />
+                  evidenceQuery.isError ? (
+                    <div role="alert" className="flex items-center gap-3">
+                      无法读取要求对照。
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void evidenceQuery.refetch()}
+                      >
+                        重试
+                      </Button>
+                    </div>
+                  ) : evidenceQuery.data ? (
+                    <JobEvidencePanel
+                      key={activeJob.id}
+                      job={activeJob}
+                      evidence={evidenceQuery.data}
+                    />
+                  ) : (
+                    <Skeleton className="h-32 w-full" />
+                  )
                 ) : (
                   <JobJdEditor key={`${activeJob.id}-${activeJob.revision}`} job={activeJob} />
                 )}
@@ -262,8 +320,8 @@ export function JobsPage() {
       <Dialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
-        title="添加目标岗位"
-        description="填写岗位名称，粘贴岗位描述（JD）。保存后会自动拆解要求，对照事实库查找相关经历。"
+        title="添加岗位"
+        description={parseNotice}
         width="wide"
       >
         <form onSubmit={(event) => void handleCreateJob(event)} className="grid gap-4">
@@ -273,7 +331,6 @@ export function JobsPage() {
                 <Input
                   {...props}
                   required
-                  placeholder="填写招聘信息中的职位名称"
                   value={newName}
                   onChange={(event) => setNewName(event.target.value)}
                 />
@@ -283,14 +340,13 @@ export function JobsPage() {
               {(props) => (
                 <Input
                   {...props}
-                  placeholder="填写公司名称"
                   value={newCompany}
                   onChange={(event) => setNewCompany(event.target.value)}
                 />
               )}
             </Field>
           </div>
-          <Field label="岗位描述 JD（可选，支持直接粘贴文本）">
+          <Field label="岗位描述（JD，可选）">
             {(props) => (
               <Textarea
                 {...props}
@@ -306,7 +362,7 @@ export function JobsPage() {
               取消
             </Button>
             <Button type="submit" disabled={!newName.trim()} loading={create.isPending}>
-              保存并拆解要求
+              {newJd.trim() ? "保存并拆解要求" : "保存岗位"}
             </Button>
           </div>
         </form>
@@ -327,15 +383,12 @@ function JobJdEditor({ job }: { job: WebJobView }) {
       await update.mutateAsync({ id: job.id, company, jdText, notes });
       showSuccess("已保存 JD 与备注");
     } catch (cause: unknown) {
-      showError(cause instanceof ApiRequestError ? cause.message : "保存失败");
+      showError(cause instanceof ApiRequestError ? cause.message : "修改未保存，请重试。");
     }
   }
 
   return (
-    <form
-      onSubmit={(event) => void handleSave(event)}
-      className="grid gap-4 rounded-panel border border-edge bg-panel p-4"
-    >
+    <form onSubmit={(event) => void handleSave(event)} className="grid gap-4">
       <Field label="公司名称">
         {(props) => (
           <Input {...props} value={company} onChange={(event) => setCompany(event.target.value)} />
@@ -356,12 +409,13 @@ function JobJdEditor({ job }: { job: WebJobView }) {
           <Textarea
             {...props}
             rows={3}
-            placeholder="记录内推人、薪资范围、面试官关注点等…"
+            placeholder="内推人、薪资范围、面试反馈"
             value={notes}
             onChange={(event) => setNotes(event.target.value)}
           />
         )}
       </Field>
+      <p className="text-xs text-muted">{parseNotice}重新拆解会替换当前要求清单。</p>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" loading={update.isPending}>
           保存修改
