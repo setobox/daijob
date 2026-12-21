@@ -110,15 +110,18 @@ test("断开时可关闭警告，重试成功后更新侧栏状态", async ({ pa
   await expect(warning).toHaveCount(0);
 });
 
-test("窄屏上可从展开侧栏进入设置并切换主题与动效", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+test("窄屏可从顶部导航进入设置并切换主题与动效", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
   await page.getByRole("button", { name: "展开侧栏" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("button", { name: "收起侧栏" })).toHaveCount(0);
   await page.getByRole("link", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "收起侧栏" }).click();
   await page.getByText("深色", { exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.getByText("减弱", { exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-reduced-motion", "1");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("button", { name: "收起侧栏" }).click();
 });

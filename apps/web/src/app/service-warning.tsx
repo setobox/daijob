@@ -18,7 +18,8 @@ export function ServiceWarning({
         <div className="min-w-0">
           <p className="font-semibold">本地服务未连接</p>
           <p className="mt-0.5 text-xs leading-relaxed wrap-anywhere">
-            在终端运行 <code className="break-words font-semibold">daijob</code> 启动
+            暂时无法读写本机数据。请在终端运行{" "}
+            <code className="break-words font-semibold">daijob</code> 启动服务后重试。
           </p>
         </div>
       </div>

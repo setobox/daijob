@@ -110,10 +110,69 @@
     --page-gutter: calc(6 * var(--space-unit));
   }
 
-  .expanded-rail {
-    position: fixed;
+  .app-rail {
+    position: sticky;
+    top: 0;
     z-index: 20;
-    box-shadow: var(--shadow-high);
+    height: var(--spacing-rail);
+    border-bottom: 1px solid var(--color-edge);
+  }
+
+  .compact-rail,
+  .compact-rail nav,
+  .compact-rail .rail-tools,
+  .compact-rail .rail-options {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0;
+    padding-block: 0;
+    margin: 0;
+    border: 0;
+  }
+
+  .compact-rail {
+    height: 100%;
+  }
+
+  .compact-rail :is(button, a) {
+    width: min(13vw, 3.25rem);
+    min-height: 44px;
+    flex-direction: column;
+    gap: var(--space-unit);
+    font-size: 12px;
+    white-space: nowrap;
+    margin: 0;
+  }
+
+  .compact-rail button > span {
+    flex-direction: column;
+    gap: var(--space-unit);
+  }
+
+  .compact-rail svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .compact-rail .rail-brand,
+  .compact-rail a::before {
+    display: none;
+  }
+
+  .compact-rail .rail-options,
+  .compact-rail nav,
+  .compact-rail .rail-tools {
+    flex: 1;
+    justify-content: space-around;
+  }
+
+  .compact-rail .rail-tools:has(> button) {
+    flex: 1.5;
+  }
+
+  .compact-rail nav {
+    flex: 1.5;
   }
 }
 

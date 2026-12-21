@@ -1,9 +1,6 @@
-import { Layers3, Search } from "lucide-react";
 import { useEffect } from "react";
 import type { Theme } from "../../app/theme.ts";
 import { ThemeControl } from "../settings/theme-control.tsx";
-import { Button } from "../../components/ui/button.tsx";
-import { Kbd } from "../../components/ui/kbd.tsx";
 import { ActionSamples } from "./action-samples.tsx";
 import { FormSamples } from "./form-samples.tsx";
 import { SurfaceSamples } from "./surface-samples.tsx";
@@ -15,12 +12,10 @@ const sections = [
 export default function DesignPage({
   theme,
   onThemeChange,
-  openCommands,
   openAssistant,
 }: {
   theme: Theme;
   onThemeChange: (value: Theme) => void;
-  openCommands: () => void;
   openAssistant: () => void;
 }) {
   useEffect(() => {
@@ -29,12 +24,7 @@ export default function DesignPage({
   return (
     <div className="mx-auto max-w-6xl pb-8">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-edge py-5">
-        <div className="flex items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-control bg-brand-soft text-brand-text">
-            <Layers3 className="size-5" />
-          </span>
-          <h1 className="text-2xl font-semibold tracking-tight">设计系统</h1>
-        </div>
+        <h1 className="text-2xl font-semibold tracking-tight">设计系统</h1>
         <ThemeControl theme={theme} onThemeChange={onThemeChange} />
       </header>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-edge py-2">
@@ -49,10 +39,6 @@ export default function DesignPage({
             </a>
           ))}
         </nav>
-        <Button size="sm" variant="ghost" onClick={openCommands}>
-          <Search className="size-3.5" />
-          搜索 / 命令 <Kbd>Ctrl+K</Kbd>
-        </Button>
       </div>
       <ActionSamples />
       <FormSamples />

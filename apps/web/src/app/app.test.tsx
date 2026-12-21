@@ -202,7 +202,7 @@ it("按拼音过滤命令、执行导航并将使用过的命令置顶", async (
   expect(screen.getByRole("dialog")).toBeTruthy();
   await user.keyboard("{Enter}");
   await screen.findByRole("heading", { name: "事实库" });
-  await user.click(screen.getByRole("button", { name: "搜索 / 命令" }));
+  await user.click(screen.getByRole("button", { name: "命令面板" }));
   expect(screen.getAllByRole("option")[0]?.textContent).toContain("事实库");
   expect(screen.getByText("最近使用")).toBeTruthy();
 });

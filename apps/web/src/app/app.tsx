@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useMatch } from "react-router";
 import { z } from "zod";
 import { Page } from "../components/empty-page.tsx";
+import { Button } from "../components/ui/button.tsx";
 import { Sheet } from "../components/ui/sheet.tsx";
 import { ToastViewport } from "../components/ui/toast.tsx";
 import { TooltipProvider } from "../components/ui/tooltip.tsx";
@@ -102,7 +103,7 @@ function AppShell() {
     <MotionConfig reducedMotion={motionConfigValue}>
       <TooltipProvider>
         <Sheet open={isAssistantOpen} onOpenChange={setAssistantOpen}>
-          <div className="flex min-h-dvh">
+          <div className="flex min-h-dvh flex-col md:flex-row">
             <Sidebar
               openCommands={() => setCommandsOpen(true)}
               isExpanded={isExpanded}
@@ -122,6 +123,19 @@ function AppShell() {
                     onRetry={() => void health.refetch()}
                     onDismiss={() => setDismissedErrorAt(health.errorUpdatedAt)}
                   />
+                )}
+                {health.isError && !showWarning && (
+                  <div className="flex items-center gap-2 border-b border-edge py-2 text-xs text-muted">
+                    本地服务未连接
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={health.isFetching}
+                      onClick={() => void health.refetch()}
+                    >
+                      重新连接
+                    </Button>
+                  </div>
                 )}
                 <Routes>
                   <Route path="/" element={<Navigate to={readLastRoute()} replace />} />
@@ -187,7 +201,6 @@ function AppShell() {
                           <DesignPage
                             theme={theme}
                             onThemeChange={selectTheme}
-                            openCommands={() => setCommandsOpen(true)}
                             openAssistant={() => setAssistantOpen(true)}
                           />
                         </Suspense>

@@ -18,11 +18,11 @@ const sampleStates = [
   { label: "禁用", value: "disabled" },
 ];
 const jobs = [
-  { value: "design", label: "产品设计师" },
+  { value: "design", label: "已收藏的岗位" },
   { value: "target", label: "待投递岗位" },
   {
     value: "platform",
-    label: "高级设计系统工程师（跨产品平台与基础体验团队，负责组件库与无障碍规范）",
+    label: "已投递的岗位（等待下一轮面试，需要补充项目经历和最近的工作成果）",
   },
   { value: "closed", label: "已关闭的岗位", disabled: true },
 ];

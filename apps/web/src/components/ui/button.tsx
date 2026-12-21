@@ -50,7 +50,10 @@ export function Button({
     variants[variant],
     sizes[size],
     !blocked && hover[variant],
-    disabled && "cursor-not-allowed opacity-50 active:scale-100",
+    disabled && "cursor-not-allowed active:scale-100",
+    disabled && (variant === "primary" || variant === "danger")
+      ? "border-edge bg-subtle text-muted"
+      : disabled && "opacity-60",
     loading && !disabled && "cursor-wait active:scale-100",
     className,
   );

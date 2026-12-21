@@ -1,4 +1,4 @@
-import { BookOpen, History, Monitor, Moon, Plus, Sparkles, Sun, Upload } from "lucide-react";
+import { BookOpen, History, Monitor, Moon, Plus, MessageSquare, Sun, Upload } from "lucide-react";
 import { readPreference, writePreference } from "../lib/preferences.ts";
 import { destinations } from "./destinations.ts";
 import type { Theme } from "./theme.ts";
@@ -65,7 +65,7 @@ export function getCommands(
     {
       id: "assistant",
       title: "打开 AI 助手",
-      icon: Sparkles,
+      icon: MessageSquare,
       group: "常用操作",
       keywords: ["dkzs", "aizs", "zhushou"],
       shortcut: "Ctrl+J",

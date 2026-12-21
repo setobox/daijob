@@ -104,9 +104,9 @@ for (const width of [1440, 1280]) {
         const menuBox = await list.boundingBox();
         expect(menuBox?.width ?? 0).toBeGreaterThanOrEqual(triggerBox?.width ?? Infinity);
         expect(menuBox?.width ?? Infinity).toBeLessThanOrEqual(360);
-        const longOption = list.getByRole("option", { name: /^高级设计系统工程师/ });
+        const longOption = list.getByRole("option", { name: /^已投递的岗位/ });
         const longLabel = longOption.locator("span[title]");
-        await expect(longLabel).toHaveAttribute("title", /负责组件库与无障碍规范/);
+        await expect(longLabel).toHaveAttribute("title", /需要补充项目经历和最近的工作成果/);
         await expect(longLabel).toHaveCSS("text-overflow", "ellipsis");
         expect(await longLabel.evaluate((label) => label.scrollWidth > label.clientWidth)).toBe(
           true,
@@ -117,7 +117,7 @@ for (const width of [1440, 1280]) {
         await capture("select-long");
         await page.keyboard.press("Enter");
         await expect(select).toBeFocused();
-        await expect(select).toContainText("负责组件库与无障碍规范");
+        await expect(select).toContainText("需要补充项目经历和最近的工作成果");
         await page.keyboard.press("ArrowDown");
         await expect(list).toBeVisible();
         await page.keyboard.press("Escape");
@@ -165,7 +165,7 @@ for (const width of [1440, 1280]) {
 
 test("命令面板切换主题、打开助手和导入对话框，最近使用优先显示", async ({ page }) => {
   await page.goto("/");
-  const trigger = page.getByRole("button", { name: "搜索 / 命令" });
+  const trigger = page.getByRole("button", { name: "命令面板" });
   await trigger.click();
   await page.getByRole("option", { name: "深色主题" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

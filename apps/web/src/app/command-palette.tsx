@@ -1,6 +1,6 @@
 import * as R from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
-import { ArrowDown, ArrowUp, CornerDownLeft, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, CornerDownLeft, Search, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { Kbd } from "../components/ui/kbd.tsx";
@@ -44,7 +44,7 @@ export function CommandPalette({
         <R.Overlay className="ui-overlay" />
         <R.Content
           aria-describedby={undefined}
-          className="fixed top-[max(4vh,min(15vh,8rem))] left-1/2 z-40 w-[min(36rem,92vw)] -translate-x-1/2 overflow-hidden rounded-panel border border-edge bg-panel shadow-high"
+          className="fixed top-[min(8dvh,5rem)] left-1/2 z-40 w-[min(36rem,92vw)] -translate-x-1/2 overflow-hidden rounded-panel border border-edge bg-panel shadow-high"
           onOpenAutoFocus={() => {
             previous.current = document.activeElement;
           }}
@@ -57,7 +57,7 @@ export function CommandPalette({
             run?.();
           }}
         >
-          <R.Title className="sr-only">搜索 / 命令</R.Title>
+          <R.Title className="sr-only">命令面板</R.Title>
           <Command
             label="搜索命令"
             loop
@@ -72,10 +72,13 @@ export function CommandPalette({
                 className="min-h-8 min-w-0 flex-1 appearance-none border-0 bg-transparent px-1 text-base placeholder:text-muted focus:outline-none"
               />
               <R.Close aria-label="关闭命令面板" className="rounded-label">
-                <Kbd>Esc</Kbd>
+                <span className="hidden md:inline">
+                  <Kbd>Esc</Kbd>
+                </span>
+                <X aria-hidden="true" className="size-5 md:hidden" />
               </R.Close>
             </div>
-            <Command.List className="max-h-[min(64dvh,34rem)] overflow-y-auto p-2 [scrollbar-width:thin]">
+            <Command.List className="max-h-[min(84dvh-6rem,39rem)] overflow-y-auto p-2 [scrollbar-width:thin]">
               <Command.Empty className="p-6 text-center text-muted">
                 没有匹配的命令，试试页面名称或拼音首字母。
               </Command.Empty>
@@ -100,7 +103,7 @@ export function CommandPalette({
                       <Icon className="size-4 shrink-0" strokeWidth={1.7} />
                       {title}
                       {shortcut && (
-                        <span className="ml-auto">
+                        <span className="ml-auto hidden md:inline">
                           <Kbd>{shortcut}</Kbd>
                         </span>
                       )}
@@ -109,7 +112,7 @@ export function CommandPalette({
                 </Command.Group>
               ))}
             </Command.List>
-            <footer className="flex items-center gap-4 border-t border-edge bg-canvas px-4 py-2 text-xs text-muted">
+            <footer className="hidden md:flex items-center gap-4 border-t border-edge bg-canvas px-4 py-2 text-xs text-muted">
               <span className="flex items-center gap-1">
                 <Kbd>
                   <ArrowUp className="size-3" />

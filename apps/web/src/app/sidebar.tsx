@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { SheetTrigger } from "../components/ui/sheet.tsx";
 import type { QueryStatus } from "@tanstack/react-query";
 import {
@@ -5,8 +6,8 @@ import {
   FileWarning,
   PanelLeftClose,
   PanelLeftOpen,
-  Search,
-  Sparkles,
+  Command,
+  MessageSquare,
 } from "lucide-react";
 import type { ImportProgress } from "@daijob/core/schema";
 import { Spinner } from "../components/ui/spinner.tsx";
@@ -24,7 +25,7 @@ const serviceStatuses = {
 };
 
 export function Sidebar({
-  isExpanded,
+  isExpanded: expanded,
   onToggle,
   serviceStatus,
   openCommands,
@@ -40,6 +41,14 @@ export function Sidebar({
   openImport?: () => void;
   agentReady?: boolean;
 }) {
+  const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 767px)").matches);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const refresh = () => setCompact(media.matches);
+    media.addEventListener("change", refresh);
+    return () => media.removeEventListener("change", refresh);
+  }, []);
+  const isExpanded = expanded && !compact;
   const toggleLabel = isExpanded ? "收起侧栏" : "展开侧栏";
   const ToggleIcon = isExpanded ? PanelLeftClose : PanelLeftOpen;
   const { label: statusLabel, dot } = serviceStatuses[serviceStatus];
@@ -79,21 +88,25 @@ export function Sidebar({
       )}
     >
       <SettingsIcon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.75} />
-      {isExpanded && settingsDestination.title}
+      {isExpanded ? settingsDestination.title : <span className="md:hidden">设置</span>}
     </NavLink>
   );
 
   return (
-    <div className={cn("shrink-0 bg-panel", isExpanded ? "w-rail md:w-rail-expanded" : "w-rail")}>
+    <div
+      className={cn("app-rail shrink-0 bg-panel", isExpanded ? "md:w-rail-expanded" : "md:w-rail")}
+    >
       <aside
         className={cn(
-          "sticky top-0 flex h-dvh flex-col overflow-y-auto border-r border-edge bg-panel px-2",
-          isExpanded ? "expanded-rail w-rail-expanded" : "w-rail",
+          "sticky top-0 flex border-edge bg-panel px-2 md:h-dvh md:flex-col md:overflow-y-auto md:border-r",
+          isExpanded
+            ? "expanded-rail h-dvh w-rail-expanded flex-col overflow-y-auto"
+            : "compact-rail md:w-rail",
         )}
       >
         <div
           className={cn(
-            "flex min-h-rail items-center border-b border-edge",
+            "rail-brand flex min-h-rail items-center border-b border-edge",
             isExpanded ? "px-3" : "justify-center",
           )}
         >
@@ -110,13 +123,13 @@ export function Sidebar({
         <Tooltip
           label={
             <>
-              搜索 / 命令 <Kbd>Ctrl+K</Kbd>
+              命令面板 <Kbd>Ctrl+K</Kbd>
             </>
           }
         >
           <Button
             variant="ghost"
-            aria-label="搜索 / 命令"
+            aria-label="命令面板"
             aria-keyshortcuts="Control+K"
             className={cn(
               "mt-3 min-h-10 outline-offset-[-2px]",
@@ -124,10 +137,11 @@ export function Sidebar({
             )}
             onClick={openCommands}
           >
-            <Search className="size-5 shrink-0" />
+            <Command className="size-5 shrink-0" />
+            {!isExpanded && <span className="md:hidden">命令</span>}
             {isExpanded && (
               <>
-                搜索 / 命令{" "}
+                命令面板{" "}
                 <span className="ml-auto">
                   <Kbd>Ctrl+K</Kbd>
                 </span>
@@ -149,7 +163,7 @@ export function Sidebar({
                 )}
               >
                 <Icon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.75} />
-                {isExpanded && title}
+                {isExpanded ? title : <span className="md:hidden">{title}</span>}
               </NavLink>
             );
 
@@ -170,7 +184,7 @@ export function Sidebar({
           })}
         </nav>
 
-        <div className="mt-auto grid gap-1 pt-4 pb-2">
+        <div className="rail-tools mt-auto grid gap-1 pt-4 pb-2">
           {importTask && (
             <Tooltip label={importLabel}>
               <Button
@@ -186,11 +200,11 @@ export function Sidebar({
                 ) : (
                   <FileWarning className="size-5" />
                 )}
-                {isExpanded && importLabel}
+                {isExpanded ? importLabel : <span className="md:hidden">导入</span>}
               </Button>
             </Tooltip>
           )}
-          <div className="grid gap-1 border-t border-edge pt-2">
+          <div className="rail-options grid gap-1 border-t border-edge pt-2">
             <Tooltip
               label={
                 <>
@@ -209,7 +223,7 @@ export function Sidebar({
                   )}
                 >
                   <span className="relative inline-flex shrink-0">
-                    <Sparkles aria-hidden="true" className="size-5 text-brand-text" />
+                    <MessageSquare aria-hidden="true" className="size-5" />
                     {agentReady && (
                       <span
                         aria-hidden="true"
@@ -217,6 +231,7 @@ export function Sidebar({
                       />
                     )}
                   </span>
+                  {!isExpanded && <span className="md:hidden">助手</span>}
                   {isExpanded && (
                     <>
                       AI 助手{" "}
@@ -241,23 +256,33 @@ export function Sidebar({
                 {settingsLink}
               </Tooltip>
             )}
-            <Tooltip label={toggleLabel}>
-              <Button
-                variant="ghost"
-                aria-label={toggleLabel}
-                aria-expanded={isExpanded}
-                onClick={onToggle}
-                className={cn(
-                  "min-h-10 outline-offset-[-2px]",
-                  isExpanded ? "justify-start gap-3 px-3" : "px-0",
-                )}
-              >
-                <ToggleIcon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.75} />
-                {isExpanded && toggleLabel}
-              </Button>
-            </Tooltip>
+            {!compact && (
+              <Tooltip label={toggleLabel}>
+                <Button
+                  variant="ghost"
+                  aria-label={toggleLabel}
+                  aria-expanded={isExpanded}
+                  onClick={onToggle}
+                  className={cn(
+                    "min-h-10 outline-offset-[-2px]",
+                    isExpanded ? "justify-start gap-3 px-3" : "px-0",
+                  )}
+                >
+                  <ToggleIcon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.75} />
+                  {isExpanded && toggleLabel}
+                </Button>
+              </Tooltip>
+            )}
           </div>
-          {isExpanded ? status : <Tooltip label={statusLabel}>{status}</Tooltip>}
+          {compact ? (
+            <span className="sr-only" role="status">
+              {statusLabel}
+            </span>
+          ) : isExpanded ? (
+            status
+          ) : (
+            <Tooltip label={statusLabel}>{status}</Tooltip>
+          )}
         </div>
       </aside>
     </div>

@@ -51,13 +51,13 @@ export function SegmentedControl<T extends string>({
                 layoutId={plateId}
                 aria-hidden="true"
                 transition={TRANSITIONS.segment}
-                className="pointer-events-none absolute inset-0 rounded-label border border-edge bg-panel"
+                className="pointer-events-none absolute inset-0 rounded-label border border-control-edge bg-panel"
               />
             )}
             <span
               className={cn(
                 "relative z-10 flex min-h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-label px-2.5 text-sm font-medium transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-focus peer-disabled:opacity-50",
-                isSelected ? "text-ink" : "text-muted hover:text-ink",
+                isSelected ? "text-brand-text" : "text-muted hover:text-ink",
               )}
             >
               {option.icon}

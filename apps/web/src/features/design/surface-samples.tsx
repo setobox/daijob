@@ -33,7 +33,7 @@ export function SurfaceSamples({ openAssistant }: { openAssistant: () => void })
           <Specimen label="对话框与抽屉">
             <Dialog
               title="编辑标签"
-              description="标签用于整理和筛选职业事实。"
+              description="标签用于整理和筛选事实库条目。"
               open={isEditorOpen}
               onOpenChange={setEditorOpen}
               trigger={<Button variant="secondary">打开对话框</Button>}
@@ -139,7 +139,7 @@ export function SurfaceSamples({ openAssistant }: { openAssistant: () => void })
                 <EmptyState
                   icon={FolderOpen}
                   heading="还没有标签"
-                  description="为职业事实添加标签，方便之后筛选。"
+                  description="为事实库条目添加标签，方便之后筛选。"
                   action={
                     <Button size="sm" variant="secondary" onClick={() => showSuccess("已添加标签")}>
                       添加标签
