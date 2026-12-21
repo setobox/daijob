@@ -306,7 +306,7 @@ it("migrates v5 pending plans without granting consent and rolls back invalid mi
     const db = new DatabaseSync(store.filename);
     const legacy = JSON.parse(JSON.stringify(session)) as Session;
     delete (legacy.profileReview as Partial<NonNullable<Session["profileReview"]>>).submission;
-    legacy.interaction!.plan.target.scope = "只审阅修改；统一确认提交待 P1.19";
+    legacy.interaction!.plan.target.scope = "只核对本轮修改";
     if (corrupt) legacy.profileReview!.proposals[0]!.revision = 9;
     db.prepare("UPDATE sessions SET payload = ? WHERE id = ?").run(
       JSON.stringify(legacy),

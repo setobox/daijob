@@ -1,7 +1,7 @@
+import { reviewPlan } from "../testing/review-plan.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   createInteraction,
-  demoPlan,
   answerQuestion,
   updateProgress,
   visitQuestion,
@@ -14,7 +14,7 @@ import {
 } from "./plan.ts";
 import { editor } from "./editor.ts";
 function answered(): Interaction {
-  let state = createInteraction(demoPlan());
+  let state = createInteraction(reviewPlan());
   state = answerQuestion(state, "purpose", { kind: "choice", ids: ["projects"], supplement: "" });
   state = answerQuestion(state, "scope", {
     kind: "choice",
@@ -33,7 +33,7 @@ function answered(): Interaction {
 }
 describe("interaction plan progress", () => {
   it("validates duplicate identities and unknown plan fields at the boundary", () => {
-    const plan = demoPlan();
+    const plan = reviewPlan();
     expect(
       InteractionPlanSchema.safeParse({
         ...plan,
@@ -142,7 +142,7 @@ describe("interaction plan progress", () => {
     expect(confirmInteraction(abandoned, 1, [])).toBe(abandoned);
   });
   it("rejects invalid option identities and blank required self-written answers", () => {
-    const state = createInteraction(demoPlan());
+    const state = createInteraction(reviewPlan());
     expect(
       answerQuestion(state, "purpose", { kind: "choice", ids: ["unknown"], supplement: "" }).error,
     ).toBeTruthy();

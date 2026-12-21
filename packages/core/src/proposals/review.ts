@@ -303,7 +303,7 @@ export function reviewInteraction(
       scope:
         review.target === "profile"
           ? "统一更新所选个人事实及来源；排除项保持原内容，不修改简历"
-          : "只审阅表达；简历事务待 P2",
+          : "只核对表述，不修改简历",
     },
     questions: [
       ...review.changes.flatMap((item) => {
@@ -491,8 +491,7 @@ export function extractionReview(
   sources: Source[],
   manual = false,
 ): ProfileReview {
-  if (/(?:岗位|招聘|\bJD\b)/i.test(batch.purpose))
-    throw new Error("岗位材料尚未接入 P2；不能当作个人事实");
+  if (/(?:岗位|招聘|\bJD\b)/i.test(batch.purpose)) throw new Error("岗位描述不能作为个人经历入库");
   const target = /简历/.test(batch.purpose) ? "resume" : "profile";
   const groups = new Map<string, ExtractionBatch["candidates"]>();
   for (const candidate of batch.candidates) {

@@ -1,3 +1,4 @@
+import { reviewPlan } from "../testing/review-plan.ts";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ import {
 } from "./document.ts";
 import { contextFacts } from "../providers/settings.ts";
 import { mergeImportContent } from "../proposals/imports.ts";
-import { createInteraction, demoPlan } from "../interaction/plan.ts";
+import { createInteraction } from "../interaction/plan.ts";
 
 let path: string;
 let store: ProfileStore;
@@ -457,7 +458,7 @@ it.each([false, true])(
   (corrupt) => {
     const fact = store.saveManual({ type: "skill", name: "旧技能", selfAssessment: "熟悉" });
     const session = store.openGeneralSession();
-    const pending = store.saveSession({ ...session, interaction: createInteraction(demoPlan()) });
+    const pending = store.saveSession({ ...session, interaction: createInteraction(reviewPlan()) });
     editing.dispose();
     store.close();
     const db = new DatabaseSync(join(path, "profile.sqlite3"));

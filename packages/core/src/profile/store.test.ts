@@ -192,12 +192,12 @@ describe("SQLite profile persistence", () => {
   it("validates input and omits unknown optional facts", () => {
     const store = open();
     expect(() => store.saveManual({ ...skill, contribution: "虚构部署" })).toThrow();
-    expect(() => contentFromFields("project", { name: "测试", contribution: " " })).toThrow(
+    expect(() => contentFromFields("project", { name: "招聘平台", contribution: " " })).toThrow(
       "本人贡献",
     );
     expect(
-      contentFromFields("project", { name: "测试", contribution: "编写代码", role: " " }),
-    ).toEqual({ type: "project", name: "测试", contribution: "编写代码" });
+      contentFromFields("project", { name: "招聘平台", contribution: "编写代码", role: " " }),
+    ).toEqual({ type: "project", name: "招聘平台", contribution: "编写代码" });
     expect(store.listFacts()).toEqual([]);
     expect(() => dataDirectory(" ")).toThrow("不能为空");
   });

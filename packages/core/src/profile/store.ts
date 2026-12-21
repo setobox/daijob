@@ -111,7 +111,16 @@ const RowSchema = z.object({ id: z.string(), revision: z.number(), payload: z.st
 export function dataDirectory(explicit?: string): string {
   const configured = explicit ?? process.env.DAIJOB_HOME ?? process.env.DAIJOB_DATA_DIR;
   if (configured !== undefined && !configured.trim()) throw new Error("数据目录不能为空");
-  return resolve(configured ?? resolve(homedir(), ".daijob", "tui"));
+  if (configured !== undefined) return resolve(configured);
+  const current = resolve(homedir(), ".daijob");
+  const legacy = resolve(current, "tui");
+  if (
+    !existsSync(resolve(current, "profile.sqlite3")) &&
+    existsSync(resolve(legacy, "profile.sqlite3"))
+  ) {
+    return legacy;
+  }
+  return current;
 }
 
 /** Append-only revisions. All reads validate payloads and their stored identity. */

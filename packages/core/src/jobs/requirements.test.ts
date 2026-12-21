@@ -272,7 +272,7 @@ it("supports image transcription citations and expires reviews when that source 
   store.saveSource({ ...source, revision: 2, text: "原文修订" });
   expect(store.getJob(a.id)?.requirements?.status).toBe("stale");
 });
-it("rejects cross-session plans, forged input snapshots and consent, and reads pre-P2.2 payloads", () => {
+it("rejects cross-session plans, forged input snapshots and consent, and reads older payloads", () => {
   const a = job();
   const d = draft(a);
   const b = job();

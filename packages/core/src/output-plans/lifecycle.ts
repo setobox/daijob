@@ -43,7 +43,7 @@ export function confirmOutputPlan(
   });
 }
 
-/** User edit/review only; AI suggestion application and lock conflicts belong to P2.8. */
+/** Manual edits and review share the same revision checks. */
 export function editOutputPlan(
   plan: OutputPlan,
   expectedRevision: number,

@@ -90,7 +90,7 @@ export function purposeInteraction(intent: ExtractionIntent): Interaction {
           {
             id: "job",
             label: "读取岗位材料",
-            description: "识别后核对 JD 原文；岗位分析待后续实现",
+            description: "核对识别结果后，将原文填入岗位描述",
           },
           { id: "resume", label: "读取简历材料", description: "仅提取材料，不更新简历或个人事实" },
         ],

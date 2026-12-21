@@ -1,17 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { TaskSchema, type Task, type TaskEvent } from "./contracts.ts";
-import { cancelTask, receiveTaskEvent, restoreTask } from "./lifecycle.ts";
-import type { ExecutionMetadata } from "./execution.ts";
+import { TaskSchema, type Task, type TaskEvent } from "../tasks/contracts.ts";
+import { cancelTask, receiveTaskEvent, restoreTask } from "../tasks/lifecycle.ts";
+import type { ExecutionMetadata } from "../tasks/execution.ts";
 
-export type Demo = { task: Task; text: string; execution?: ExecutionMetadata | undefined };
-export const demoChunks = [
-  "这是本地模拟流式输出。\n",
+export type StreamTask = { task: Task; text: string; execution?: ExecutionMetadata | undefined };
+export const streamChunks = [
+  "以下是本轮建议。\n",
   ...Array.from(
     { length: 24 },
     (_, i) => `第 ${i + 1} 行：中文与 emoji 👩‍💻，可滚动查看，输入和焦点保持不变。\n`,
   ),
 ];
-export function createDemo(): Demo {
+export function createStreamTask(): StreamTask {
   return {
     text: "",
     task: TaskSchema.parse({
@@ -19,12 +19,12 @@ export function createDemo(): Demo {
       revision: 1,
       kind: "task",
       purpose: "conversation",
-      owner: { sessionId: "local-demo", workspace: { kind: "general" } },
+      owner: { sessionId: "stream-session", workspace: { kind: "general" } },
       inputs: [],
       provider: {
-        config: { id: "local-simulation", revision: 1 },
+        config: { id: "offline", revision: 1 },
         type: "openai-compatible",
-        model: "local-simulation-no-network",
+        model: "offline-stream",
         capabilities: {
           streaming: "supported",
           structuredOutput: "unsupported",
@@ -38,10 +38,10 @@ export function createDemo(): Demo {
     }),
   };
 }
-export function advanceDemo(demo: Demo): Demo {
-  const { task } = demo;
+export function advanceStreamTask(streamTask: StreamTask): StreamTask {
+  const { task } = streamTask;
   const identity = { taskId: task.id, attemptId: task.attemptId, sequence: task.lastSequence + 1 };
-  const chunk = demoChunks[task.lastSequence - 1];
+  const chunk = streamChunks[task.lastSequence - 1];
   const event: TaskEvent =
     task.state.status === "queued"
       ? { ...identity, type: "started" }
@@ -55,16 +55,19 @@ export function advanceDemo(demo: Demo): Demo {
   const decision = receiveTaskEvent(task, event, []);
   return {
     task: decision.task,
-    text: decision.accepted && event.type === "progress" ? demo.text + event.text : demo.text,
+    text:
+      decision.accepted && event.type === "progress"
+        ? streamTask.text + event.text
+        : streamTask.text,
   };
 }
-export function cancelDemo(demo: Demo): Demo {
-  return { ...demo, task: cancelTask(demo.task) };
+export function cancelStreamTask(streamTask: StreamTask): StreamTask {
+  return { ...streamTask, task: cancelTask(streamTask.task) };
 }
-export function failDemo(demo: Demo): Demo {
-  const { task } = demo;
+export function failStreamTask(streamTask: StreamTask): StreamTask {
+  const { task } = streamTask;
   return {
-    ...demo,
+    ...streamTask,
     task: receiveTaskEvent(
       task,
       {
@@ -79,6 +82,6 @@ export function failDemo(demo: Demo): Demo {
   };
 }
 /** Simulate restoring an unfinished execution; no persistence or restart is implied. */
-export function interruptDemo(demo: Demo): Demo {
-  return { ...demo, task: restoreTask(demo.task) };
+export function interruptStreamTask(streamTask: StreamTask): StreamTask {
+  return { ...streamTask, task: restoreTask(streamTask.task) };
 }

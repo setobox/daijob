@@ -1,16 +1,12 @@
+import { reviewPlan } from "../testing/review-plan.ts";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vite-plus/test";
 import { ProfileStore } from "../profile/store.ts";
-import {
-  createInteraction,
-  demoPlan,
-  answerQuestion,
-  updateProgress,
-} from "../interaction/plan.ts";
-import { createDemo } from "../tasks/demo.ts";
+import { createInteraction, answerQuestion, updateProgress } from "../interaction/plan.ts";
+import { createStreamTask } from "../testing/task-stream.ts";
 import { editor } from "../interaction/editor.ts";
 
 const directories: string[] = [];
@@ -34,9 +30,9 @@ it("reopens the same session, messages, input snapshots, plan versions, answers 
   const path = directory();
   const store = new ProfileStore(path);
   const session = store.openGeneralSession();
-  const demo = createDemo();
-  demo.task.owner.sessionId = session.id;
-  let interaction = answerQuestion(createInteraction(demoPlan()), "purpose", {
+  const streamTask = createStreamTask();
+  streamTask.task.owner.sessionId = session.id;
+  let interaction = answerQuestion(createInteraction(reviewPlan()), "purpose", {
     kind: "choice",
     ids: ["projects"],
     supplement: "原文",
@@ -48,7 +44,7 @@ it("reopens the same session, messages, input snapshots, plan versions, answers 
   const saved = store.saveSession({
     ...session,
     interaction,
-    tasks: [{ ...demo, text: "部分输出", viewOwner: "me/list/" }],
+    tasks: [{ ...streamTask, text: "部分输出", viewOwner: "me/list/" }],
     messages: [
       {
         id: "m1",
@@ -78,9 +74,9 @@ it("rejects wrong task ownership and corrupt panel state, and prevents stale pro
   const b = open(path);
   const session = a.openGeneralSession();
   expect(() =>
-    a.saveSession({ ...session, tasks: [{ ...createDemo(), viewOwner: "chat" }] }),
+    a.saveSession({ ...session, tasks: [{ ...createStreamTask(), viewOwner: "chat" }] }),
   ).toThrow();
-  const interaction = createInteraction(demoPlan());
+  const interaction = createInteraction(reviewPlan());
   delete interaction.progress.purpose;
   expect(() => a.saveSession({ ...session, interaction })).toThrow();
   b.saveSession({ ...session, history: ["winning"] });

@@ -55,7 +55,7 @@ it("matches short words, fullwidth/case variants and contiguous Chinese inside m
   const a = store.saveManual({
     type: "project",
     name: "招聘管理系统",
-    contribution: "使用Vue开发AI工具和JS页面，优化候选人筛选；𠀀字符测试",
+    contribution: "使用Vue开发AI工具和JS页面，优化候选人筛选；𠀀字符检索",
   });
   const mail = skill("Mail");
   const json = skill("JSON");

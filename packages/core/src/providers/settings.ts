@@ -93,7 +93,7 @@ export class ConnectionCheck {
     if (!this.probe) {
       this.publish({
         status: "unavailable",
-        message: "尚未接入 Provider 适配器；配置已保留，未发起网络请求",
+        message: "当前连接无法验证，配置已保留，未发起网络请求",
       });
       return;
     }
