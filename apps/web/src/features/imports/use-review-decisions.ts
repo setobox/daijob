@@ -57,7 +57,7 @@ export function useReviewDecisions(view: ImportReviewView, isSaving: boolean) {
   function accept(item: ImportSuggestion) {
     if (decisions.get(item.id)?.action === "accept") return;
     if (item.duplicates.length) {
-      setHint("请为重复事实选择合并、保留两者或跳过。");
+      setHint("这条记录可能重复。请选择合并、保留两条或拒绝。");
       return;
     }
     decide({ id: item.id, action: "accept" });
@@ -65,7 +65,7 @@ export function useReviewDecisions(view: ImportReviewView, isSaving: boolean) {
   function edit(item: ImportSuggestion) {
     const selected = decisions.get(item.id);
     if (selected?.action === "reject") {
-      setHint("请先恢复这条事实，再编辑。");
+      setHint("请先恢复这条记录，再编辑。");
       return;
     }
     const merge =
@@ -149,7 +149,7 @@ export function useReviewDecisions(view: ImportReviewView, isSaving: boolean) {
     });
     setHint(
       rows.some((item) => item.duplicates.length && !decisions.get(item.id))
-        ? "请单独核对重复事实。"
+        ? "请逐条核对可能重复的记录。"
         : "",
     );
   }

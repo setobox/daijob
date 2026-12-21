@@ -5,15 +5,11 @@ import { Button } from "../../components/ui/button.tsx";
 import { reviewPath } from "./import-api.ts";
 
 const stages = {
-  parse: { label: "解析文件", detail: "正在读取原文并保存来源" },
-  recognize: { label: "识别内容", detail: "正在识别原文中的经历与技能" },
-  generate: { label: "生成事实", detail: "正在整理候选事实和来源引用" },
-  deduplicate: { label: "去重合并", detail: "正在对照事实库，找出可能重复的条目" },
+  parse: { label: "解析文件", detail: "正在把原文保存到本机" },
+  recognize: { label: "识别经历", detail: "正在识别原文中的经历与技能" },
+  generate: { label: "关联原文", detail: "正在查找每条经历对应的原文" },
+  deduplicate: { label: "检查重复", detail: "正在对照事实库，找出可能重复的条目" },
 };
-
-function formatDuration(milliseconds: number) {
-  return milliseconds < 100 ? "少于 0.1 秒" : `${(milliseconds / 1000).toFixed(1)} 秒`;
-}
 
 export function ImportProgressSteps({
   value,
@@ -27,13 +23,12 @@ export function ImportProgressSteps({
       {importStages.map((stage, index) => {
         const isCurrent = index === current;
         const isComplete = index < current;
-        const elapsed = value.elapsedMs?.[stage];
         const detail = value.status === "running" ? (value.detail ?? stages[stage].detail) : "";
         return (
           <li
             key={stage}
             aria-current={isCurrent ? "step" : undefined}
-            className="group relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-3 pb-4 last:pb-0"
+            className="group relative grid grid-cols-[1.25rem_minmax(0,1fr)] items-start gap-x-3 pb-4 last:pb-0"
           >
             <span
               aria-hidden
@@ -63,11 +58,6 @@ export function ImportProgressSteps({
               </p>
               {isCurrent && <p className="mt-1 text-xs text-muted">{detail}</p>}
             </div>
-            {isComplete && elapsed !== undefined && (
-              <span className="text-xs leading-5 text-muted tabular-nums">
-                {formatDuration(elapsed)}
-              </span>
-            )}
           </li>
         );
       })}
@@ -103,16 +93,13 @@ export function ImportTaskStatus({ progress }: { progress: ImportProgress }) {
   const modelBlocked = isModelBlocked(progress);
   return (
     <div className="grid gap-4">
-      {progress.status === "running" && (
-        <>
-          <p className="text-muted">可以关闭此窗口，识别会在后台继续。</p>
-          <ImportProgressSteps value={progress} />
-        </>
-      )}
+      {progress.status === "running" && <ImportProgressSteps value={progress} />}
       {progress.status === "ready" && (
         <>
           <p className="font-medium text-success">
-            {progress.count ? `识别出 ${progress.count} 条事实，去核对` : "没有识别到可入库的事实"}
+            {progress.count
+              ? `识别出 ${progress.count} 条记录，等待核对`
+              : "未识别到经历，可手动整理原文"}
           </p>
           <ImportProgressSteps value={progress} />
         </>
@@ -132,7 +119,7 @@ export function ImportTaskStatus({ progress }: { progress: ImportProgress }) {
             <p className="font-semibold">
               {modelBlocked
                 ? progress.error.code === "VISION_REQUIRED"
-                  ? "需要支持图片的模型"
+                  ? "当前模型不支持图片"
                   : "尚未配置模型"
                 : "识别未完成"}
             </p>

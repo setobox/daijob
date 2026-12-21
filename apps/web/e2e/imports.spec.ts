@@ -19,6 +19,7 @@ for (const mode of ["light", "dark"] satisfies ("light" | "dark")[]) {
   for (const size of [
     { width: 1440, height: 900 },
     { width: 1280, height: 800 },
+    { width: 375, height: 812 },
   ]) {
     test(`旧简历导入 · ${size.width} · ${mode}`, async ({ page }) => {
       await page.setViewportSize(size);
@@ -59,23 +60,28 @@ for (const mode of ["light", "dark"] satisfies ("light" | "dark")[]) {
       await expect(dialog.getByText("职业记录.pdf")).toBeVisible();
       await screenshot("import-dialog");
       await dialog.getByRole("button", { name: "开始识别" }).click();
-      await expect(dialog.locator('[aria-current="step"]')).toHaveText(/识别内容|生成事实/);
+      await expect(dialog.locator('[aria-current="step"]')).toHaveText(/识别经历|关联原文/);
       await screenshot("import-progress");
       await dialog.getByRole("button", { name: "转到后台" }).click();
       await expect(page.getByRole("button", { name: /正在导入简历|查看导入结果/ })).toBeVisible();
-      await expect(page.getByText("识别出 3 条事实，去核对")).toBeVisible();
+      await expect(page.getByText("识别出 3 条记录，等待核对")).toBeVisible();
       await page.getByRole("button", { name: "去核对", exact: true }).click();
       await expect(page).toHaveURL(/\/facts\/import\//);
-      await ready(page, "核对导入事实");
-      await expect(page.getByText("与已有「Role · Organization」重复")).toBeVisible();
+      await ready(page, "核对导入内容");
+      await expect(page.getByText("可能与已有「Role · Organization」重复")).toBeVisible();
       await expect(page.getByText("待核对 3 · 已接受 0 · 已拒绝 0")).toBeVisible();
       await expect(page.getByRole("region", { name: "来源原文" }).locator("mark")).toHaveText(
         "Built a reusable component library for two product teams.",
       );
       await screenshot("import-review");
-      await page.getByText("查看已有内容与合并预览").click();
+      await page.getByText("查看差异和合并结果").click();
+      const merged = page.getByRole("heading", { name: "合并后", exact: true });
+      await expect(merged).toBeVisible();
+      await expect(merged.locator("..")).toContainText("维护内部数据看板");
+      await expect(merged.locator("..")).toContainText("为两个产品团队搭建了可复用的组件库");
+      if (size.width === 375) await merged.scrollIntoViewIfNeeded();
       await screenshot("import-review-diff");
-      await page.getByText("查看已有内容与合并预览").click();
+      await page.getByText("收起差异").click();
 
       await page.getByRole("button", { name: "合并", exact: true }).click();
       await page.keyboard.press("j");

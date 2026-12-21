@@ -117,9 +117,10 @@ it("根据 SSE 标记已完成阶段，取消后关闭进度连接", async () =>
   fireEvent.click(dialog.getByRole("button", { name: "开始识别" }));
   await dialog.findByText("解析文件");
   act(() => FakeEvents.emit({ status: "running", stage: "generate" }));
-  expect(dialog.getByText("生成事实").closest("li")?.getAttribute("aria-current")).toBe("step");
+  expect(dialog.getByText("关联原文").closest("li")?.getAttribute("aria-current")).toBe("step");
   expect(dialog.getAllByLabelText("已完成")).toHaveLength(2);
   fireEvent.click(dialog.getByRole("button", { name: "取消导入" }));
+  fireEvent.click(await screen.findByRole("button", { name: "停止导入" }));
   await dialog.findByText("已取消导入");
   expect(fetcher).toHaveBeenCalledWith(
     `/api/imports/${id}/cancel`,

@@ -22,6 +22,7 @@ export function Dialog({
   children,
   footer,
   width = "default",
+  showClose = true,
   ...root
 }: ComponentProps<typeof R.Root> & {
   trigger?: ReactElement;
@@ -30,6 +31,7 @@ export function Dialog({
   children?: ReactNode;
   footer?: ReactNode;
   width?: "default" | "wide";
+  showClose?: boolean;
 }) {
   const content = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLElement | null>(null);
@@ -74,11 +76,13 @@ export function Dialog({
         >
           <header className="flex items-center justify-between gap-4">
             <R.Title className="text-base font-semibold">{title}</R.Title>
-            <R.Close asChild>
-              <IconButton aria-label="关闭对话框" size="icon-sm">
-                <X className="size-4" />
-              </IconButton>
-            </R.Close>
+            {showClose && (
+              <R.Close asChild>
+                <IconButton aria-label="关闭对话框" size="icon-sm">
+                  <X className="size-4" />
+                </IconButton>
+              </R.Close>
+            )}
           </header>
           {description && (
             <R.Description className="mt-1 text-sm text-muted">{description}</R.Description>

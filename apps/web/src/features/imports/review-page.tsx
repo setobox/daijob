@@ -67,7 +67,7 @@ function ImportReview({ id, onSubmitted }: { id: string; onSubmitted: (id: strin
         client.invalidateQueries({ queryKey: searchKey }),
         client.invalidateQueries({ queryKey: key }),
       ]);
-      showSuccess(factIds.length ? `已入库 ${factIds.length} 条事实` : "已完成本批核对");
+      showSuccess(factIds.length ? `已将 ${factIds.length} 条记录存入事实库` : "已完成本批核对");
       onSubmitted(id);
       void navigate("/facts", { state: { imported: factIds } });
     });
@@ -75,7 +75,7 @@ function ImportReview({ id, onSubmitted }: { id: string; onSubmitted: (id: strin
 
   if (query.isError || library.isError)
     return (
-      <Page title="核对导入事实">
+      <Page title="核对导入内容">
         <div
           role="alert"
           className="flex flex-wrap items-center gap-3 rounded-panel bg-danger-soft p-4 text-danger"
@@ -99,23 +99,21 @@ function ImportReview({ id, onSubmitted }: { id: string; onSubmitted: (id: strin
   const catalog = library.data;
   if (!view || !catalog)
     return (
-      <Page title="核对导入事实">
+      <Page title="核对导入内容">
         <Skeleton className="h-48 w-full" />
       </Page>
     );
   if (view.submitted)
     return (
       <Page
-        title="核对导入事实"
+        title="核对导入内容"
         action={
           <Button asChild>
             <Link to="/facts">返回事实库</Link>
           </Button>
         }
       >
-        <p className="rounded-panel border border-edge bg-panel p-4 text-muted">
-          这批事实已完成核对。
-        </p>
+        <p className="rounded-panel border border-edge bg-panel p-4 text-muted">这批记录已核对。</p>
       </Page>
     );
   const showManual = params.get("manual") === "1" || view.manual;
@@ -128,7 +126,7 @@ function ImportReview({ id, onSubmitted }: { id: string; onSubmitted: (id: strin
     ["PROVIDER_REQUIRED", "VISION_REQUIRED"].includes(progress.error.code);
   const onManualAdded = (next: ImportReviewView) => {
     client.setQueryData(key, next);
-    if (view.suggestions.length) showSuccess("已更新核对列表，请核对本批事实");
+    if (view.suggestions.length) showSuccess("核对列表已更新");
   };
   return (
     <ReviewWorkspace
@@ -157,7 +155,7 @@ function ImportReview({ id, onSubmitted }: { id: string; onSubmitted: (id: strin
                 ? "识别未完成"
                 : progress?.status === "cancelled"
                   ? "已取消导入"
-                  : "没有识别到可入库的事实"}
+                  : "未识别到经历，可手动整理原文"}
             </p>
             {progress?.status === "failed" && (
               <p className="text-muted">{progress.error.message}</p>

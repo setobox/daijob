@@ -68,7 +68,7 @@ export function ReviewWorkspace({
         </Button>
       </div>
       <Page
-        title="核对导入事实"
+        title="核对导入内容"
         action={
           <div className="flex flex-wrap items-center gap-3">
             <p role="status" className="text-sm text-muted">
@@ -126,7 +126,7 @@ export function ReviewWorkspace({
             )}
             {rows.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge pb-3">
-                <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                <p className="hidden flex-wrap items-center gap-2 text-xs text-muted md:flex">
                   <Kbd>J</Kbd>
                   <Kbd>K</Kbd> 移动 <Kbd>A</Kbd> 接受 <Kbd>R</Kbd> 拒绝 <Kbd>E</Kbd> 编辑
                 </p>
@@ -153,7 +153,7 @@ export function ReviewWorkspace({
                 <p>{error}</p>
                 {onRefresh && (
                   <Button variant="secondary" size="sm" loading={isSaving} onClick={onRefresh}>
-                    更新重复建议
+                    重新检查重复
                   </Button>
                 )}
               </div>
@@ -182,7 +182,7 @@ export function ReviewWorkspace({
           </div>
         </div>
         <Dialog
-          title="编辑待确认事实"
+          title="编辑待确认条目"
           width="wide"
           open={!!editor}
           onOpenChange={(open) => {
@@ -201,7 +201,7 @@ export function ReviewWorkspace({
         >
           {editor?.choosing ? (
             <div className="grid gap-3">
-              <p className="text-muted">请选择这条重复事实的处理方式，再编辑入库内容。</p>
+              <p className="text-muted">这条记录可能重复。先选保留两条或合并，再编辑内容。</p>
               {rows
                 .find(({ id }) => id === editor.id)
                 ?.duplicates.map((match) => (
@@ -215,7 +215,7 @@ export function ReviewWorkspace({
                   </Button>
                 ))}
               <Button variant="secondary" onClick={() => chooseEditResolution(null)}>
-                保留两者
+                保留两条
               </Button>
             </div>
           ) : (

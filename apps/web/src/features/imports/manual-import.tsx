@@ -89,7 +89,7 @@ export function ManualImportForm({
           )}
         </Field>
       )}
-      <Field label="事实类型">
+      <Field label="条目类型">
         {(props) => (
           <Select
             {...props}

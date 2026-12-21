@@ -42,9 +42,10 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
     height: auto;
+    margin-top: calc(3 * var(--space-unit));
   }
   .import-source {
-    max-height: 55dvh;
+    max-height: 43dvh;
   }
   .import-review-list {
     overflow: visible;

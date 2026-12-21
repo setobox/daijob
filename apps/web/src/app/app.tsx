@@ -153,7 +153,7 @@ function AppShell() {
                   <Route
                     path="/facts/import/:id"
                     element={
-                      <Suspense fallback={<Page title="核对导入事实">{null}</Page>}>
+                      <Suspense fallback={<Page title="核对导入内容">{null}</Page>}>
                         <ImportReviewPage onSubmitted={imports.finish} />
                       </Suspense>
                     }

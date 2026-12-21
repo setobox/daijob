@@ -31,7 +31,7 @@ const failed = (code: string, message: string): ImportProgress => ({
   error: { code, message },
 });
 const providerRequired = () =>
-  failed("PROVIDER_REQUIRED", "原文已保存。配置模型后识别，或根据原文逐条整理。");
+  failed("PROVIDER_REQUIRED", "原文已存到本机。可以直接手动整理，也可以配置模型后返回识别。");
 function scannedPdf(sources: Source[]) {
   for (const { origin, text } of sources)
     if (origin.kind === "file" && origin.format === "pdf" && !text)

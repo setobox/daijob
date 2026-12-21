@@ -1,5 +1,5 @@
 import { importExtensions, importFileCount } from "@daijob/core/schema";
-import { FileImage, FileText, UploadCloud, X } from "lucide-react";
+import { FileImage, FileText, X } from "lucide-react";
 import { useRef } from "react";
 import { Button } from "../../components/ui/button.tsx";
 import { IconButton } from "../../components/ui/icon-button.tsx";
@@ -24,10 +24,7 @@ export function ImportFilePicker({
   return (
     <>
       <div className="grid justify-items-center gap-2 rounded-feature border border-dashed border-control-edge bg-subtle px-4 py-6 text-center">
-        <span className="grid size-10 place-items-center rounded-panel bg-brand-soft text-brand-text">
-          <UploadCloud aria-hidden className="size-5" />
-        </span>
-        <p className="font-medium">将简历拖到这里</p>
+        <p className="font-medium">拖入或选择简历文件</p>
         <p className="text-xs text-muted">
           PDF、Word（.docx）、PNG、JPG、WebP、TXT、MD · 每个文件 ≤ 20 MB
         </p>

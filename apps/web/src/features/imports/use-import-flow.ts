@@ -53,15 +53,18 @@ export function useImportFlow() {
       connection.close();
       void client.invalidateQueries({ queryKey: ["resume-import", id] });
       if (next.status === "ready") {
-        toast(next.count ? `识别出 ${next.count} 条事实，去核对` : "没有识别到可入库的事实", {
-          action: {
-            label: "去核对",
-            onClick: () => {
-              setOpen(false);
-              void navigate(reviewPath(id ?? ""));
+        toast(
+          next.count ? `识别出 ${next.count} 条记录，等待核对` : "未识别到经历，可手动整理原文",
+          {
+            action: {
+              label: "去核对",
+              onClick: () => {
+                setOpen(false);
+                void navigate(reviewPath(id ?? ""));
+              },
             },
           },
-        });
+        );
       }
     }
     connection.onmessage = (event: MessageEvent<string>) => {

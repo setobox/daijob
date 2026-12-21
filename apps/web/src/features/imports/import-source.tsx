@@ -77,11 +77,12 @@ export function ImportSourcePane({
         {source?.attachment && (
           <Button asChild size="sm" variant="ghost">
             <a
-              className="whitespace-nowrap"
+              className="whitespace-nowrap max-sm:px-1"
+              aria-label="下载原件"
               href={sourceFilePath(source.id)}
               download={source.name}
             >
-              <Download className="size-4" /> 下载原件
+              <Download className="size-4" /> <span className="hidden sm:inline">下载原件</span>
             </a>
           </Button>
         )}

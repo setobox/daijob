@@ -111,19 +111,26 @@ export function ReviewCard({
           </Button>
         </div>
       ) : matches.length ? (
-        <div className="grid gap-2 rounded-control bg-warning-soft p-3">
+        <div className="grid gap-2 border-t border-edge pt-3">
           <p className="flex items-start gap-2 text-sm font-medium text-warning">
             <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
             <span className="min-w-0 wrap-anywhere">
-              与已有{matches.map(({ title }) => `「${title}」`).join("、")}重复
+              可能与已有{matches.map(({ title }) => `「${title}」`).join("、")}重复
             </span>
           </p>
           {matches.map((item) => (
-            <details key={item.id} className="rounded-label text-sm">
-              <summary className="cursor-pointer text-warning">
-                查看已有内容与合并预览{matches.length > 1 ? ` · ${item.title}` : ""}
+            <details key={item.id} className="group rounded-label text-sm">
+              <summary className="cursor-pointer text-brand-text">
+                <span className="group-open:hidden">查看差异和合并结果</span>
+                <span className="hidden group-open:inline">收起差异</span>
+                {matches.length > 1 ? ` · ${item.title}` : ""}
               </summary>
-              <ReviewDiff previous={item.draft} incoming={suggestion.draft} library={library} />
+              <ReviewDiff
+                previous={item.draft}
+                incoming={suggestion.draft}
+                merged={item.merged}
+                library={library}
+              />
             </details>
           ))}
           <div className="import-card-actions flex flex-wrap items-center gap-2">
@@ -140,23 +147,23 @@ export function ReviewCard({
                 <Select
                   aria-label="选择合并对象"
                   value=""
-                  placeholder="合并到已有事实"
+                  placeholder="合并到已有条目"
                   options={matches.map(({ id, title }) => ({ value: id, label: title }))}
                   onValueChange={(target) => choose("accept", target)}
                 />
               </div>
             )}
             <Button variant="secondary" size="sm" onClick={() => choose("accept")}>
-              保留两者
+              保留两条
             </Button>
             <Button variant="ghost" size="sm" onClick={() => choose("reject")}>
-              跳过
+              <X aria-hidden className="size-3.5" /> 拒绝
             </Button>
           </div>
         </div>
       ) : (
         <div className="import-card-actions flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={() => choose("accept")}>
+          <Button variant="secondary" size="sm" onClick={() => choose("accept")}>
             <Check aria-hidden className="size-3.5" /> 接受
           </Button>
           <Button size="sm" variant="ghost" onClick={() => choose("reject")}>

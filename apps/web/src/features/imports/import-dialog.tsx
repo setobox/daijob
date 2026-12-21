@@ -1,6 +1,7 @@
 import type { ImportProgress } from "@daijob/core/schema";
 import { ArrowRight } from "lucide-react";
 import { Link } from "react-router";
+import { ConfirmPill } from "../../components/ui/confirm-pill.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Dialog } from "../../components/ui/dialog.tsx";
 import { Tabs } from "../../components/ui/tabs.tsx";
@@ -53,18 +54,24 @@ export function ImportDialog({
       onOpenChange={onOpenChange}
       width="wide"
       title="导入旧简历"
+      showClose={progress?.status !== "running"}
       {...(!progress && {
         description:
-          "开始识别会在本机保存原文。如已配置识别模型，原文或图片将发送到该服务。核对后才写入事实库。",
+          "原文先存到本机。已配置识别模型时，原文或图片会发给所选模型服务。核对后才写入事实库。",
       })}
       footer={
         progress?.status === "running" ? (
           <>
-            <Button variant="ghost" onClick={close}>
+            <ConfirmPill
+              triggerLabel="取消导入"
+              title="停止这次导入？"
+              confirmLabel="停止导入"
+              className="border-transparent bg-transparent text-muted"
+              loading={cancelling}
+              onConfirm={onCancel}
+            />
+            <Button variant="secondary" onClick={close}>
               转到后台
-            </Button>
-            <Button variant="secondary" loading={cancelling} onClick={onCancel}>
-              取消导入
             </Button>
           </>
         ) : task && modelBlocked ? (
