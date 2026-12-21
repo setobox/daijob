@@ -27,15 +27,14 @@ jobs:
       - run: vp test
       - run: vp run docs:build
       - run: vp run release:check
-      - run: pnpm --filter @daijob/web test:e2e
+      - run: vp -C apps/web run --no-cache test:e2e
       - uses: actions/upload-artifact@v4
         with:
           name: daijob-docs
           path: docs/dist/
           if-no-files-found: error
       - if: startsWith(github.ref, 'refs/tags/v')
-        working-directory: apps/cli
-        run: pnpm pack --pack-destination ../../dist
+        run: vp -C apps/cli pm pack --pack-destination ../../dist
       - if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:

@@ -17,7 +17,7 @@ vp run release:prepare patch
 按[贡献指南](../CONTRIBUTING.md)完成全部验证。执行 `vp run release:check` 前需重新构建应用和独立手册。以下命令在本机制作命令行安装包。
 
 ```sh
-pnpm --dir apps/cli pack --pack-destination ../../dist
+vp -C apps/cli pm pack --pack-destination ../../dist
 ```
 
 安装包保存在仓库根目录的 `dist/` 中。首次安装与升级方法见[命令行与升级](cli.md)。

@@ -38,7 +38,7 @@ vp run -r build
 vp test
 vp run docs:build
 vp run release:check
-pnpm --filter @daijob/web test:e2e
+vp -C apps/web run --no-cache test:e2e
 ```
 
 先构建再验证，命令行的 PDF 和手册检查需要完整安装包内容。版本与分发规则见[版本维护](docs/releases.md)。
