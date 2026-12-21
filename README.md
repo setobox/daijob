@@ -1,49 +1,48 @@
 # Daijob
 
-本地优先的个人求职副驾——职业事实放在本机，每个岗位几分钟内拿到一份有依据、能直接投的简历。
+Daijob 用来在本机整理工作经历、项目和技能。平时把经历记在「事实库」里，投不同岗位时，再根据各自的岗位描述（JD）挑项目。你可以自己选，也可以让 AI 推荐项目并说明理由。
 
-## 它能做什么
+比如，同一个项目写进了三份简历，后来你补上了项目上线后的数据。在事实库改一次，到「简历」页点「同步经历」就能对照修改前后的内容。如果其中一份已经投出，只勾选另外两份就行。单独改写或锁定过的段落会保留原样。
 
-- 在本机整理和维护职业资料，并保留资料来源。
-- 为每个岗位保存 JD（文字或截图），拆解出必需项、加分项和职责。
-- 根据已确认的职业事实，为岗位定制有依据的简历。（开发中）
-- 预览并导出可投递的 PDF 与 Markdown 简历。（开发中）
-- 通过可配置的 AI 服务协助分析岗位和调整表达；由你核对后再应用。（开发中）
+[在线文档](https://setobox.github.io/daijob/) · [开始使用](https://setobox.github.io/daijob/start.html) · [更新记录](https://setobox.github.io/daijob/changelog.html)
 
-## 隐私
+![在事实库补充项目内容后，从三份简历中勾选两份同步](docs/images/career.svg)
 
-职业资料和岗位数据保存在本机。API Key 不出本机，不发送遥测。
+## 运行
 
-## 开始使用
+需要 [Node.js](https://nodejs.org/) 22.18 或更高版本。从源码运行还需要 [Vite+](https://viteplus.dev/guide/)。
 
-环境要求：Node.js ≥ 22.18、pnpm。
+在仓库根目录执行以下命令。下次启动只需最后一行。
 
 ```sh
 vp install
-pnpm build
-pnpm start
+vp run -r build
+node apps/cli/dist/index.mjs
 ```
 
-`pnpm start` 启动本地 Web 并自动打开浏览器。安装 CLI 后，直接运行 `daijob` 即可。
-默认地址为 `http://127.0.0.1:4318`，按 Ctrl+C 关闭本次启动的服务。
-可用 `--port <端口>` 指定端口，或用 `--no-open` 手动打开终端显示的地址。
-运行 `daijob tui` 进入原来的交互终端。用 `daijob --help` 查看命令选项，用 `daijob tui --help` 查看终端快捷键。
-Web、TUI 和重建索引的数据目录按 `--data-dir`、`DAIJOB_HOME`、`DAIJOB_DATA_DIR`（旧名）、`~/.daijob/tui` 的顺序选取。
-
-## 开发
-
-在仓库根目录构建本地服务，然后分别在两个终端启动 API 和 Web：
+如果已有[安装包](docs/releases.md)，在安装包所在目录运行以下命令。首次安装需要联网下载依赖，之后直接运行 `daijob`。
 
 ```sh
-pnpm --filter @daijob/server... build
-pnpm --filter @daijob/web dev:api
-pnpm --filter @daijob/web dev
+npm install --global ./daijob-0.1.0.tgz
+daijob
 ```
 
-打开终端显示的 Web 地址。开发服务器默认将 `/api` 转发到 `http://127.0.0.1:4318`，也可在 Web 开发服务器的启动环境中用 `DAIJOB_API_URL` 指定地址。
+工作台会在浏览器里打开，默认地址为 `http://127.0.0.1:4318`。按 `Ctrl+C` 停止服务。端口和数据目录可通过[启动参数](docs/cli.md)修改。
 
-构建本地服务后，可运行 `pnpm --filter @daijob/web test:e2e`。测试使用系统 Edge 和临时 `DAIJOB_HOME`，截图写入 `test-results/screens/w0.3/`。
+## 从已有资料开始
 
-- [开发规范](docs/dev-standards.md)
-- [Web 路线图](docs/web-roadmap.md)
-- [TUI 阶段交付记录（已冻结）](docs/history.md)
+- **手头有旧简历**　[导入文件或粘贴文字](docs/facts.md)，核对后保存。也可以直接新建一条项目经历。
+- **已经有目标岗位**　[粘贴 JD](docs/jobs.md)，逐项查看哪些经历符合要求。各份简历可以选不同的项目，调整顺序和措辞。
+- **项目有了新进展**　修改记录后，[选择要同步的简历](docs/resumes.md)。已经归档的经历会保留在原有简历里。下载过的 PDF 和 Markdown 需要重新导出。
+
+## 数据存在哪儿
+
+默认数据目录为 `~/.daijob`。换电脑或升级前，请先[备份数据和附件](docs/privacy.md)。资料录入、岗位拆解、同步和导出都能离线完成。导出 PDF 需要本机安装 Edge 或 Chrome。
+
+连接模型后，拆解岗位会发送 JD。「AI 定制」会发送岗位名称和要求，以及未锁定的工作经历、项目和技能，**包括未勾选的条目**。旧简历识别单独配置，启用后会发送原文或图片。详见[模型设置和发送范围](docs/models.md)。
+
+## 参与开发
+
+[贡献指南](CONTRIBUTING.md) · [系统架构](docs/architecture.md) · [编码规范](docs/dev-standards.md) · [界面规范](docs/design-system.md) · [版本维护](docs/releases.md) · [产品计划](docs/roadmap.md)
+
+遇到问题可以查阅[常见问题](docs/faq.md)，或在 [GitHub Issues](https://github.com/setobox/daijob/issues) 反馈。
