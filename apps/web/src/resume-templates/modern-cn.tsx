@@ -1,7 +1,7 @@
 import type { WebResume } from "@daijob/core/schema";
 import { cn } from "../lib/class-name.ts";
 
-const sectionOrder: { type: WebResume["items"][number]["type"]; title: string }[] = [
+export const sectionOrder: { type: WebResume["items"][number]["type"]; title: string }[] = [
   { type: "skill", title: "专业技能" },
   { type: "employment", title: "工作经历" },
   { type: "project", title: "项目经历" },
@@ -24,7 +24,7 @@ export function ModernCnResume({ resume }: { resume: WebResume }) {
   return (
     <div
       className={cn(
-        "relative mx-auto w-full max-w-[794px] min-h-[1123px] rounded-control border border-edge bg-white text-[#1c2026] tabular-nums shadow-high",
+        "relative mx-auto w-full max-w-[794px] min-h-[1123px] rounded-control border border-edge bg-white text-[#1c2026] tabular-nums wrap-anywhere",
         isCompact
           ? "px-9 py-7 text-[12.5px] leading-[1.48]"
           : "px-11 py-10 text-[13.5px] leading-[1.6]",
@@ -36,7 +36,7 @@ export function ModernCnResume({ resume }: { resume: WebResume }) {
         className="pointer-events-none absolute inset-x-0 top-[1123px] flex items-center gap-2 px-4"
       >
         <div className="h-px flex-1 border-t border-dashed border-[#176fbd]/45" />
-        <span className="rounded bg-[#e9f2fc] px-1.5 py-0.5 text-[10px] font-medium text-[#176fbd]">
+        <span className="rounded bg-[#e9f2fc] px-1.5 py-0.5 text-[length:calc(12px/var(--paper-scale,1))] font-medium text-[#176fbd]">
           A4 第 1 页参考线
         </span>
         <div className="h-px flex-1 border-t border-dashed border-[#176fbd]/45" />
@@ -72,7 +72,9 @@ export function ModernCnResume({ resume }: { resume: WebResume }) {
 
       {selected.length === 0 ? (
         <p className="py-16 text-center text-sm text-[#6b7280]">
-          在左侧勾选你想展示的经历，这里会实时呈现 A4 排版效果。
+          {resume.items.length
+            ? "勾选经历后，这里会显示简历正文。"
+            : "添加并同步经历后，这里会显示简历正文。"}
         </p>
       ) : (
         sectionOrder.map(({ type, title }) => {

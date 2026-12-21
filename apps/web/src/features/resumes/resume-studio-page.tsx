@@ -1,22 +1,13 @@
 import type { ResumeItem } from "@daijob/core/schema";
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowUp,
-  Download,
-  FileDown,
-  Lock,
-  RotateCcw,
-  Sparkles,
-  Unlock,
-} from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Download, FileDown } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "../../components/ui/button.tsx";
-import { Checkbox } from "../../components/ui/checkbox.tsx";
+import { SyncDialog } from "./sync-dialog.tsx";
+import { ConfirmPill } from "../../components/ui/confirm-pill.tsx";
+import { ResumeItems } from "./resume-items.tsx";
 import { SegmentedControl } from "../../components/ui/segmented-control.tsx";
 import { Skeleton } from "../../components/ui/skeleton.tsx";
-import { Textarea } from "../../components/ui/textarea.tsx";
 import { showError, showSuccess } from "../../components/ui/toast.tsx";
 import { useAgentConnection } from "../agent/agent-api.ts";
 import { cn } from "../../lib/class-name.ts";
@@ -28,20 +19,12 @@ import {
   useResumeMutations,
 } from "./resumes-api.ts";
 
-const typeLabels: Record<ResumeItem["type"], string> = {
-  personal: "基本信息",
-  skill: "专业技能",
-  employment: "工作经历",
-  project: "项目经历",
-  education: "教育经历",
-  certificate: "资格证书",
-};
-
 export function ResumeStudioPage() {
   const { id } = useParams();
   const resumeQuery = useResume(id);
   const connection = useAgentConnection();
   const { update, tailor, approvePlan, rejectPlan, rollback } = useResumeMutations();
+  const [view, setView] = useState<"edit" | "preview">("edit");
   const [exportingPdf, setExportingPdf] = useState(false);
 
   if (resumeQuery.isPending) {
@@ -56,7 +39,14 @@ export function ResumeStudioPage() {
   if (!resume) {
     return (
       <div className="grid gap-3 pt-12 text-center">
-        <p className="text-sm text-muted">找不到这份简历。</p>
+        <p role="alert" className="text-sm text-muted">
+          无法读取这份简历。
+        </p>
+        <div>
+          <Button variant="secondary" size="sm" onClick={() => void resumeQuery.refetch()}>
+            重试
+          </Button>
+        </div>
         <div>
           <Button asChild variant="secondary">
             <Link to="/resumes">返回简历列表</Link>
@@ -67,31 +57,20 @@ export function ResumeStudioPage() {
   }
 
   const patchItems = (items: ResumeItem[]) => {
-    void update.mutateAsync({ id: resume.id, items });
+    update.mutate({ id: resume.id, items }, { onError: () => showError("修改未保存，请重试。") });
   };
-
-  function moveItem(index: number, direction: -1 | 1) {
-    const target = index + direction;
-    if (!resume || target < 0 || target >= resume.items.length) return;
-    if (resume.items[index]?.locked) return;
-    const next = [...resume.items];
-    const [moved] = next.splice(index, 1);
-    if (!moved) return;
-    next.splice(target, 0, moved);
-    patchItems(next);
-  }
 
   async function handleTailor() {
     if (!resume) return;
     try {
       const res = await tailor.mutateAsync(resume.id);
       if (res.mode === "applied") {
-        showSuccess("已应用定制计划，可撤回本次修改");
+        showSuccess("已更新这份简历，可撤回本次定制");
       } else {
-        showSuccess("已生成定制计划，请在左侧审阅后批准");
+        setView("edit");
       }
     } catch (cause: unknown) {
-      showError(cause instanceof Error ? cause.message : "定制失败");
+      showError(cause instanceof Error ? cause.message : "未能生成建议，请重试。");
     }
   }
 
@@ -118,8 +97,15 @@ export function ResumeStudioPage() {
     }
   }
 
+  const canExport = resume.items.some((item) => item.selected);
+  const canTailor =
+    connection.data?.connected === false
+      ? resume.items.some((item) => item.type === "project" && !item.locked)
+      : resume.items.some(
+          (item) => !item.locked && ["project", "employment", "skill"].includes(item.type),
+        );
   return (
-    <div className="grid gap-4 pt-4">
+    <div className="grid min-w-0 grid-cols-1 gap-4 pt-4">
       {/* 顶部工具条 */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-edge pb-3">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -129,18 +115,29 @@ export function ResumeStudioPage() {
             </Link>
           </Button>
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-semibold text-ink">{resume.title}</h1>
-            {resume.jobName && (
-              <p className="truncate text-xs text-muted">目标岗位：{resume.jobName}</p>
-            )}
+            <h1 className="text-2xl font-semibold wrap-anywhere text-ink">{resume.title}</h1>
+            {resume.jobName && <p className="truncate text-xs text-muted">{resume.jobName}</p>}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          className={cn(
+            "grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap",
+            view === "preview"
+              ? "max-sm:[&>fieldset]:col-span-2"
+              : "max-sm:grid-cols-3 max-sm:[&>button]:px-1 max-sm:[&>button_svg]:hidden",
+          )}
+        >
           <SegmentedControl
             label="排版密度"
+            className={cn(view === "edit" && "max-xl:hidden")}
             value={resume.density}
-            onValueChange={(density) => void update.mutateAsync({ id: resume.id, density })}
+            onValueChange={(density) =>
+              update.mutate(
+                { id: resume.id, density },
+                { onError: () => showError("排版密度未保存，请重试。") },
+              )
+            }
             options={[
               { value: "standard", label: "标准" },
               { value: "compact", label: "紧凑" },
@@ -148,260 +145,236 @@ export function ResumeStudioPage() {
           />
           <Button
             variant="secondary"
+            disabled={
+              !canTailor || !!resume.pendingPlan || connection.isPending || connection.isError
+            }
+            className={view === "preview" ? "max-xl:hidden" : undefined}
             loading={tailor.isPending}
             onClick={() => void handleTailor()}
           >
-            <Sparkles className="size-4" />
             AI 定制
           </Button>
-          <Button variant="secondary" onClick={() => void handleExportMarkdown()}>
+          <Button
+            variant="secondary"
+            disabled={!canExport}
+            onClick={() => void handleExportMarkdown()}
+          >
             <FileDown className="size-4" />
             导出 MD
           </Button>
-          <Button loading={exportingPdf} onClick={() => void handleExportPdf()}>
+          <Button
+            disabled={!canExport}
+            variant={resume.pendingPlan || !canExport ? "secondary" : "primary"}
+            loading={exportingPdf}
+            onClick={() => void handleExportPdf()}
+          >
             <Download className="size-4" />
             导出 PDF
           </Button>
         </div>
       </header>
 
-      {/* 双栏工作室：左选材精修 + 右实时 A4 预览 */}
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(380px,460px)_minmax(0,1fr)]">
-        {/* 左栏 */}
-        <section className="grid gap-3">
+      <SegmentedControl
+        label="简历视图"
+        className="xl:hidden"
+        value={view}
+        onValueChange={setView}
+        options={[
+          { value: "edit", label: "编辑" },
+          { value: "preview", label: "A4 预览" },
+        ]}
+      />
+      <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(380px,460px)_minmax(0,1fr)]">
+        <section
+          className={cn("grid min-w-0 grid-cols-1 gap-3", view === "preview" && "max-xl:hidden")}
+        >
           {resume.jobId &&
             resume.items.some((item) => item.type === "project") &&
             !resume.items.some((item) => item.type === "project" && item.selected) && (
-              <p className="text-sm text-muted">
-                项目仍在候选中。勾选要写入的项目，或点「AI 定制」按岗位选材。
-              </p>
+              <p className="text-sm text-muted">项目默认不勾选。选中后才会出现在这份简历里。</p>
             )}
-          {connection.data?.connected && (
+          {!canTailor && resume.items.length > 0 && !resume.pendingPlan && (
+            <p className="text-xs text-muted">
+              {connection.data?.connected
+                ? "只有未锁定的工作经历、项目和技能可以参与定制。"
+                : "未连接模型。要在本机选项目，至少需要一个未锁定的项目。"}
+            </p>
+          )}
+          {connection.isError && (
+            <p role="alert" className="text-sm text-danger">
+              无法读取模型设置。
+              <Button size="sm" variant="secondary" onClick={() => void connection.refetch()}>
+                重试
+              </Button>
+            </p>
+          )}
+          {!resume.pendingPlan && canTailor && connection.data?.connected === false && (
+            <p className="text-xs text-muted">
+              {resume.jobId
+                ? "未连接模型，定制时在本机按岗位关键词选项目。"
+                : "未关联岗位且未连接模型，定制时会选用第一个未锁定的项目。"}
+            </p>
+          )}
+          {!resume.pendingPlan && canTailor && connection.data?.connected && (
             <p className="text-xs leading-relaxed text-muted">
-              定制时会发送岗位名称和要求，以及工作经历、项目和技能。未勾选的条目也会发送，锁定的条目不会发送。
+              定制时会发送{resume.jobId && "岗位名称和要求，以及"}
+              未锁定的工作经历、项目和技能，包括未勾选的条目。
+              {connection.data.oversight === "autopilot" && "当前为自动模式，建议会直接应用。"}
               <a
                 href="/docs/models.html"
                 target="_blank"
                 rel="noreferrer"
                 className="text-brand-text hover:underline"
               >
-                发送范围
+                查看发送范围
               </a>
             </p>
           )}
           {resume.pendingPlan && (
-            <div className="grid gap-3 rounded-panel border border-brand bg-brand-soft/60 p-4">
+            <div className="grid gap-3 border-b border-edge pb-4 wrap-anywhere">
               <div>
-                <p className="text-sm font-semibold text-ink">定制计划等待批准</p>
+                <p className="text-sm font-semibold text-ink">定制建议</p>
                 <p className="mt-1 text-xs leading-relaxed text-muted">
                   {resume.pendingPlan.summary}
                 </p>
               </div>
               {resume.pendingPlan.steps.length > 0 && (
-                <ul className="grid gap-1.5 text-xs">
+                <ul className="divide-y divide-edge text-sm">
                   {resume.pendingPlan.steps.map((step) => (
-                    <li
-                      key={`${step.itemId}-${step.action}`}
-                      className="rounded-control border border-edge bg-panel px-2.5 py-2"
-                    >
+                    <li key={`${step.itemId}-${step.action}`} className="py-2">
                       <span className="font-medium text-ink">
-                        {{ include: "加入", promote: "前置", rewrite: "改写" }[step.action]} ·{" "}
-                        {step.heading}
+                        {{ include: "加入", promote: "移到同类首位", rewrite: "改写" }[step.action]}{" "}
+                        · {step.heading}
                       </span>
-                      <span className="ml-1.5 text-muted">· {step.reason}</span>
+                      <p className="mt-1 text-muted">{step.reason}</p>
+                      {step.action === "rewrite" && (
+                        <div className="mt-2 border-l-2 border-edge pl-3 whitespace-pre-wrap">
+                          <p className="text-muted">原文 · {step.before}</p>
+                          <p>改写 · {step.after}</p>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
               )}
               <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  loading={approvePlan.isPending}
-                  onClick={() =>
-                    void approvePlan
-                      .mutateAsync(resume.id)
-                      .then(() => showSuccess("已应用定制计划，可撤回本次修改"))
-                  }
-                >
-                  批准并应用
-                </Button>
+                {resume.pendingPlan.steps.length > 0 && (
+                  <Button
+                    size="sm"
+                    disabled={rejectPlan.isPending}
+                    loading={approvePlan.isPending}
+                    onClick={() =>
+                      approvePlan.mutate(resume.id, {
+                        onSuccess: () => showSuccess("已更新这份简历，可撤回本次定制"),
+                        onError: () => showError("无法应用建议，请重试。"),
+                      })
+                    }
+                  >
+                    应用到简历
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => void rejectPlan.mutateAsync(resume.id)}
+                  disabled={approvePlan.isPending}
+                  loading={rejectPlan.isPending}
+                  onClick={() =>
+                    rejectPlan.mutate(resume.id, {
+                      onError: () => showError("无法关闭建议，请重试。"),
+                    })
+                  }
                 >
-                  放弃此计划
+                  {resume.pendingPlan.steps.length ? "放弃建议" : "关闭"}
                 </Button>
               </div>
             </div>
           )}
 
-          {/* 任务检查点：一键撤回到任务开始前 */}
           {resume.lastCheckpoint && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-edge bg-subtle px-3.5 py-2.5 text-xs">
-              <span className="min-w-0 truncate text-ink">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge pb-3 text-xs">
+              <span className="min-w-0 wrap-anywhere text-muted">
                 最近定制：{resume.lastCheckpoint.summary}
               </span>
-              <Button
-                size="sm"
-                variant="secondary"
+              <ConfirmPill
+                triggerLabel="撤回本次定制"
+                title="恢复到上次定制前？"
+                description="定制后手动改过的内容也会被覆盖。"
+                confirmLabel="确认撤回"
                 loading={rollback.isPending}
-                onClick={() =>
-                  void rollback
-                    .mutateAsync(resume.id)
-                    .then(() => showSuccess("已撤回到本次定制开始前"))
+                onConfirm={() =>
+                  rollback.mutate(resume.id, {
+                    onSuccess: () => showSuccess("已恢复定制前的简历"),
+                    onError: () => showError("撤回失败，请重试。"),
+                  })
                 }
-              >
-                <RotateCcw className="size-3.5" />
-                撤回到任务开始前
-              </Button>
+              />
             </div>
           )}
 
-          {/* 素材条目编辑列表 */}
+          {/* 经历列表 */}
           {resume.items.length === 0 ? (
-            <div className="grid gap-3 rounded-panel border border-edge bg-panel p-5 text-center">
-              <p className="text-sm font-medium text-ink">当前事实库里还没有可选素材</p>
+            <div className="grid gap-3 py-8 text-center">
+              <p className="text-sm font-medium text-ink">这份简历还没有经历</p>
               <p className="text-xs leading-relaxed text-muted">
-                在事实库录入经历后，回到简历列表点「同步经历」。
+                在事实库添加经历后，点「同步经历」选择这份简历。
               </p>
-              <div className="pt-1">
-                <Button asChild size="sm" variant="secondary">
+              <div className="flex flex-wrap justify-center gap-2 pt-1">
+                <SyncDialog />
+                <Button asChild>
                   <Link to="/facts">前往事实库</Link>
                 </Button>
               </div>
             </div>
           ) : (
-            <div className="grid gap-2.5">
-              {resume.items.map((item, index) => {
-                const isModified = item.text !== item.originalText;
-                return (
-                  <div
-                    key={item.id}
-                    className={cn(
-                      "grid gap-2 rounded-panel border p-3 transition-colors",
-                      item.selected
-                        ? "border-edge bg-panel"
-                        : "border-edge/60 bg-subtle/40 opacity-65",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink">
-                        <Checkbox
-                          checked={item.selected}
-                          disabled={item.locked}
-                          onCheckedChange={(checked) => {
-                            const next = resume.items.map((entry) =>
-                              entry.id === item.id
-                                ? { ...entry, selected: checked === true }
-                                : entry,
-                            );
-                            patchItems(next);
-                          }}
-                        />
-                        <span className="shrink-0 rounded-label bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-muted">
-                          {typeLabels[item.type]}
-                        </span>
-                        <span className="truncate">{item.heading}</span>
-                      </label>
-
-                      <div className="flex shrink-0 items-center gap-0.5">
-                        <button
-                          type="button"
-                          aria-label="上移"
-                          disabled={index === 0 || item.locked}
-                          onClick={() => moveItem(index, -1)}
-                          className="grid size-7 place-items-center rounded-label text-muted transition-colors hover:bg-subtle hover:text-ink disabled:opacity-35"
-                        >
-                          <ArrowUp className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="下移"
-                          disabled={index === resume.items.length - 1 || item.locked}
-                          onClick={() => moveItem(index, 1)}
-                          className="grid size-7 place-items-center rounded-label text-muted transition-colors hover:bg-subtle hover:text-ink disabled:opacity-35"
-                        >
-                          <ArrowDown className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={item.locked ? "解锁条目" : "锁定条目"}
-                          title={
-                            item.locked
-                              ? "已锁定，AI 定制时不发送，同步时不覆盖"
-                              : "锁定后，AI 定制时不发送，同步时不覆盖"
-                          }
-                          onClick={() => {
-                            const next = resume.items.map((entry) =>
-                              entry.id === item.id ? { ...entry, locked: !entry.locked } : entry,
-                            );
-                            patchItems(next);
-                          }}
-                          className={cn(
-                            "grid size-7 place-items-center rounded-label transition-colors hover:bg-subtle",
-                            item.locked ? "text-brand-text" : "text-muted hover:text-ink",
-                          )}
-                        >
-                          {item.locked ? (
-                            <Lock className="size-3.5" />
-                          ) : (
-                            <Unlock className="size-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {item.selected && (
-                      <Textarea
-                        rows={item.type === "personal" || item.type === "skill" ? 1 : 3}
-                        disabled={item.locked}
-                        value={item.text}
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          const next = resume.items.map((entry) =>
-                            entry.id === item.id ? { ...entry, text: value } : entry,
-                          );
-                          patchItems(next);
-                        }}
-                      />
-                    )}
-
-                    {(isModified || item.diffReason) && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-accent-soft/70 px-2.5 py-1.5 text-xs">
-                        <span className="text-success">
-                          {item.diffReason ?? "已针对当前简历微调表述（不影响事实库原件）"}
-                        </span>
-                        {isModified && !item.locked && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next = resume.items.map((entry) =>
-                                entry.id === item.id
-                                  ? { ...entry, text: entry.originalText, diffReason: undefined }
-                                  : entry,
-                              );
-                              patchItems(next);
-                            }}
-                            className="font-medium text-brand-text hover:underline"
-                          >
-                            恢复事实原句
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <ResumeItems items={resume.items} patchItems={patchItems} />
           )}
         </section>
 
         {/* 右栏：实时 A4 纸面预览 */}
-        <section aria-label="A4 实时预览" className="overflow-x-auto pb-8">
+        <PaperPreview visible={view === "preview"}>
           <ModernCnResume resume={resume} />
-        </section>
+        </PaperPreview>
       </div>
     </div>
+  );
+}
+
+function PaperPreview({ visible, children }: { visible: boolean; children: React.ReactNode }) {
+  const [zoomed, setZoomed] = useState(false);
+  const frame = useRef<HTMLElement>(null);
+  const measure = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = frame.current;
+    const widthProbe = measure.current;
+    if (!el || !widthProbe) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0)
+        el.style.setProperty("--paper-scale", String(Math.min(1, entry.contentRect.width / 794)));
+    });
+    // 只监听可用宽度，避免纸面缩放改变容器高度后再次触发观察器。
+    observer.observe(widthProbe);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <section
+      ref={frame}
+      aria-label="A4 实时预览"
+      className={cn("min-w-0 pb-8", !visible && "max-xl:hidden")}
+    >
+      <div aria-hidden="true" ref={measure} className="h-0 w-full" />
+      <div className="mb-2 flex justify-end xl:hidden">
+        <Button
+          size="sm"
+          variant="secondary"
+          aria-pressed={zoomed}
+          onClick={() => setZoomed((value) => !value)}
+        >
+          {zoomed ? "适合窗口" : "原始大小"}
+        </Button>
+      </div>
+      <div className={cn("overflow-x-auto pb-7", zoomed && "max-xl:[--paper-scale:1]")}>
+        <div className="mx-auto w-[794px] [zoom:var(--paper-scale,1)]">{children}</div>
+      </div>
+    </section>
   );
 }

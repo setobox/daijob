@@ -389,8 +389,8 @@ export async function buildTailorPlan(params: {
             after: top.item.text,
             reason:
               params.job && top.score > 0
-                ? `该项目与「${params.job.name}」要求中的关键词匹配度最高，建议置于项目经历首位。`
-                : "建议将该核心项目置于项目经历首位，提升首屏重点。",
+                ? `这个项目与「${params.job.name}」的要求有最多相同的关键词。`
+                : "未关联岗位，按现有顺序选择第一个未锁定的项目。",
           },
         ]
       : [];
@@ -398,8 +398,8 @@ export async function buildTailorPlan(params: {
   return {
     id: randomUUID(),
     summary: steps[0]
-      ? `拟将「${steps[0].heading}」置顶至项目经历首位（保留原事实，不改写未验证内容）`
-      : "当前未发现可自动调整的未锁定条目，你可以直接在左侧微调内容。",
+      ? `把「${steps[0].heading}」放在项目经历最前面，保留原文。`
+      : "没有找到可推荐的项目。你仍可手动勾选经历。",
     steps,
   };
 }

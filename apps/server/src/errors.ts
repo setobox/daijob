@@ -15,7 +15,7 @@ const errors = {
   INVALID_PROVIDER_ID: [400, "服务商标识无效"],
   INVALID_CHAT_REQUEST: [400, "消息内容无效"],
   INVALID_RESUME_REQUEST: [400, "简历参数无效"],
-  RESUME_NOT_FOUND: [404, "找不到该简历方案"],
+  RESUME_NOT_FOUND: [404, "找不到这份简历"],
   PDF_UNAVAILABLE: [503, "未检测到本机 Edge 或 Chrome，暂时无法生成 PDF"],
   FACT_NOT_FOUND: [404, "找不到该事实或修订"],
   SOURCE_NOT_FOUND: [404, "找不到该来源或引用"],

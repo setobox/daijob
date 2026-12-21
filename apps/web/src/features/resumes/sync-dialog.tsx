@@ -59,7 +59,7 @@ export function SyncDialog() {
         </Button>
       }
       title="从事实库同步经历"
-      description="查看差异，勾选要更新的简历并确认。新增经历默认不勾选，原有顺序和勾选状态不变。"
+      description="只更新选中的简历。新同步的经历默认不选入正文，原有顺序和选择不变。"
       footer={
         <>
           <Button variant="ghost" disabled={apply.isPending} onClick={() => setOpen(false)}>
@@ -83,7 +83,7 @@ export function SyncDialog() {
         </p>
       ) : preview.isError ? (
         <p role="alert" className="text-sm text-danger">
-          暂时无法读取经历。
+          无法读取事实库经历。
           <Button variant="ghost" onClick={refresh}>
             重试
           </Button>
@@ -111,9 +111,16 @@ export function SyncDialog() {
                     />
                     <span className="min-w-0 flex-1 font-medium wrap-anywhere">{title}</span>
                   </label>
-                  <details className="mt-1 pl-7 text-xs">
+                  <details className="group mt-1 pl-7 text-xs">
                     <summary className="cursor-pointer py-1 text-brand-text">
-                      更新 {changes.length - additions} 条，新增 {additions} 条 · 查看明细
+                      {[
+                        changes.length > additions && `更新 ${changes.length - additions} 条`,
+                        additions > 0 && `新增 ${additions} 条`,
+                      ]
+                        .filter(Boolean)
+                        .join("，")}{" "}
+                      · <span className="group-open:hidden">查看明细</span>
+                      <span className="hidden group-open:inline">收起明细</span>
                     </summary>
                     {changes.map(({ before, after }, index) => (
                       <div
@@ -133,19 +140,20 @@ export function SyncDialog() {
           </div>
           <p className="text-xs leading-relaxed text-muted">
             已锁定、单独改写或已归档的条目保持原样。
-            {protectedCount > 0 && `各版本中共有 ${protectedCount} 条经历因锁定或改写而跳过。`}
-            已下载的文件需重新导出。
+            {protectedCount > 0 && `共跳过 ${protectedCount} 条已锁定或改写的经历。`}
+            已导出的文件需重新生成。
           </p>
           {blocked.length > 0 && (
             <p className="text-xs text-muted wrap-anywhere">
-              请先处理以下版本的定制计划，再同步经历。{blocked.map((v) => v.title).join("、")}
+              请先应用或放弃「{blocked.map((v) => v.title).join("」「")}
+              」的定制建议，再同步这些简历。
             </p>
           )}
           {apply.isError && (
             <p role="alert" className="text-danger">
               {apply.error instanceof ApiRequestError
                 ? apply.error.message
-                : "同步失败，请刷新后重试。"}
+                : "未能确认同步结果，请重新查看差异。"}
               <Button variant="ghost" onClick={refresh}>
                 重新查看
               </Button>
