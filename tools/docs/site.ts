@@ -109,7 +109,7 @@ ${id === "index" ? "" : `<div class="crumb">${group} <span>/</span> ${title}</di
 <aside><strong>本页内容</strong>${toc}</aside>
 </div>
 <dialog aria-label="搜索文档">
-<div class="search-bar"><input type="search" aria-label="搜索关键词" placeholder="搜索文档" autofocus autocomplete="off"><button id="close">关闭</button></div>
+<div class="search-bar"><input type="search" aria-label="搜索关键词" placeholder="搜索文档" autocomplete="off"><button id="close">关闭</button></div>
 <div id="results" aria-live="polite"></div>
 </dialog>
 </body>
