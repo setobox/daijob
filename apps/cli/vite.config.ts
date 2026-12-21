@@ -1,11 +1,14 @@
 import { defineConfig } from "vite-plus";
 export default defineConfig({
   pack: {
-    entry: ["src/index.tsx"],
+    entry: ["src/index.ts"],
     format: "esm",
     platform: "node",
     target: "node22",
-    deps: { alwaysBundle: [/^@daijob\//, /^@hono\//, /^hono(?:\/|$)/] },
+    deps: {
+      alwaysBundle: [/^@daijob\//, /^@hono\//, /^hono(?:\/|$)/],
+      neverBundle: ["playwright-core"],
+    },
     copy: { from: "../web/dist", to: "dist", rename: "web" },
     outExtensions: () => ({ js: ".mjs" }),
   },

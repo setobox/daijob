@@ -15,10 +15,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "catalog:",
+    "@ai-sdk/google": "catalog:",
+    "@ai-sdk/openai": "catalog:",
+    "@ai-sdk/openai-compatible": "catalog:",
     "@daijob/core": "workspace:*",
     "@hono/node-server": "catalog:",
+    "ai": "catalog:",
     "hono": "catalog:",
     "mammoth": "catalog:",
+    "playwright-core": "catalog:",
     "unpdf": "catalog:",
     "zod": "catalog:"
   },

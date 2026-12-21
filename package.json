@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter daijob dev",
+    "dev": "node tools/dev.mjs",
     "start": "pnpm --filter daijob start",
     "build": "vp run -r build",
     "test": "vp test",
@@ -14,6 +14,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "marked": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:"

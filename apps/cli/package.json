@@ -1,7 +1,12 @@
 {
   "name": "daijob",
   "version": "0.1.0",
-  "description": "对话式个人职业资料与 Markdown 简历定制工具",
+  "description": "本地优先的个人生涯信息管理工具，按不同岗位要求选用经历",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/setobox/daijob.git",
+    "directory": "apps/cli"
+  },
   "bin": {
     "daijob": "./dist/index.mjs"
   },
@@ -11,22 +16,18 @@
   ],
   "type": "module",
   "scripts": {
-    "dev": "vp run build && node dist/index.mjs tui",
+    "dev": "vp run build && node dist/index.mjs",
     "start": "node dist/index.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vp test"
   },
   "dependencies": {
-    "ink": "catalog:",
-    "react": "catalog:",
-    "string-width": "catalog:",
+    "playwright-core": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@daijob/core": "workspace:*",
     "@daijob/server": "workspace:*",
-    "@types/react": "catalog:",
-    "ink-testing-library": "catalog:",
     "typescript": "catalog:"
   },
   "engines": {

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -10,11 +11,8 @@ describe("daijob 参数", () => {
     expect(parseArguments([])).toMatchObject({ command: "web", port: 4318, shouldOpen: true });
   });
 
-  it("通过 tui 进入终端并识别数据目录", () => {
-    expect(parseArguments(["tui", "--data-dir", "tui-data"])).toEqual({
-      command: "tui",
-      dataDir: resolve("tui-data"),
-    });
+  it("为旧版启动命令提供当前用法", () => {
+    expect(() => parseArguments(["tui"])).toThrow("请直接运行 daijob");
   });
 
   it("可禁用浏览器并指定 Web 数据目录", () => {
@@ -32,7 +30,6 @@ describe("daijob 参数", () => {
 
   it("显示帮助和版本", () => {
     expect(parseArguments(["--help"])).toEqual({ command: "help" });
-    expect(parseArguments(["tui", "--help"])).toEqual({ command: "tui-help" });
     expect(parseArguments(["--version"])).toEqual({ command: "version" });
   });
 
@@ -44,7 +41,7 @@ describe("daijob 参数", () => {
     },
   );
 
-  it("重建索引支持原来的两种参数顺序", () => {
+  it("重建索引支持两种参数顺序", () => {
     for (const args of [
       ["--rebuild-index", "--data-dir", "index-data"],
       ["--data-dir", "index-data", "--rebuild-index"],
@@ -58,7 +55,6 @@ describe("daijob 参数", () => {
 
   it.each([
     { command: "web", args: [] },
-    { command: "tui", args: ["tui"] },
     { command: "rebuild-index", args: ["--rebuild-index"] },
   ])("$command 按显式目录、新环境变量、旧环境变量、默认目录排序", ({ command, args }) => {
     vi.stubEnv("DAIJOB_HOME", "current-data");
@@ -73,9 +69,16 @@ describe("daijob 参数", () => {
     expect(parseArguments(args)).toMatchObject({ command, dataDir: resolve("legacy-data") });
 
     vi.stubEnv("DAIJOB_DATA_DIR", undefined);
+    const currentDefault = resolve(homedir(), ".daijob");
+    const legacyDefault = resolve(currentDefault, "tui");
+    const expectedDefault =
+      !existsSync(resolve(currentDefault, "profile.sqlite3")) &&
+      existsSync(resolve(legacyDefault, "profile.sqlite3"))
+        ? legacyDefault
+        : currentDefault;
     expect(parseArguments(args)).toMatchObject({
       command,
-      dataDir: resolve(homedir(), ".daijob", "tui"),
+      dataDir: expectedDefault,
     });
   });
 });
