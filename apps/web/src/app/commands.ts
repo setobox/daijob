@@ -1,15 +1,15 @@
-import { Monitor, Moon, Plus, Sparkles, Sun, Upload } from "lucide-react";
+import { BookOpen, History, Monitor, Moon, Plus, Sparkles, Sun, Upload } from "lucide-react";
+import { readPreference, writePreference } from "../lib/preferences.ts";
 import { destinations } from "./destinations.ts";
 import type { Theme } from "./theme.ts";
-import { showComingSoon } from "../components/ui/toast.tsx";
-import { readPreference, writePreference } from "../lib/preferences.ts";
+
 const aliases: Record<string, string[]> = {
-  "/": ["gzt", "gongzuotai"],
-  "/facts": ["ssk", "sjk", "shishiku"],
+  "/facts": ["ssk", "sjk", "shishiku", "dangan"],
   "/jobs": ["gw", "gangwei"],
   "/resumes": ["jl", "jianli"],
   "/settings": ["sz", "shezhi"],
 };
+
 export function getCommands(
   navigate: (path: string) => void,
   selectTheme: (theme: Theme) => void,
@@ -33,7 +33,7 @@ export function getCommands(
       group: "常用操作",
       keywords: ["tjgw", "tianjiagangwei"],
       shortcut: "",
-      run: showComingSoon,
+      run: () => navigate("/jobs?new=1"),
     },
     {
       id: "import",
@@ -43,6 +43,24 @@ export function getCommands(
       keywords: ["drjjl", "daorujiujianli"],
       shortcut: "",
       run: openImport,
+    },
+    {
+      id: "docs",
+      title: "使用手册",
+      icon: BookOpen,
+      group: "帮助",
+      keywords: ["帮助", "文档", "docs", "help"],
+      shortcut: "",
+      run: () => window.location.assign("/docs/index.html"),
+    },
+    {
+      id: "changelog",
+      title: "更新记录",
+      icon: History,
+      group: "帮助",
+      keywords: ["更新日志", "版本", "changelog"],
+      shortcut: "",
+      run: () => window.location.assign("/docs/changelog.html"),
     },
     {
       id: "assistant",
@@ -67,6 +85,7 @@ export function getCommands(
     })),
   ];
 }
+
 const historyKey = "daijob.recent-commands";
 export function readRecent(): string[] {
   try {
@@ -78,6 +97,7 @@ export function readRecent(): string[] {
     return [];
   }
 }
+
 export function remember(id: string, recent: string[]) {
   const next = [id, ...recent.filter((other) => other !== id)].slice(0, 5);
   writePreference(historyKey, JSON.stringify(next));

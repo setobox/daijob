@@ -58,7 +58,7 @@ const fetcher = vi.fn(async (url: string, _init?: RequestInit) =>
     ? Response.json({ status: "cancelled" })
     : Response.json({ importId: id }, { status: 202 }),
 );
-const file = (name: string) => new File(["简历测试"], name, { type: "text/plain" });
+const file = (name: string) => new File(["应用开发经历"], name, { type: "text/plain" });
 
 beforeEach(() => {
   sessionStorage.clear();

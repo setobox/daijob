@@ -15,7 +15,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { Tooltip } from "../components/ui/tooltip.tsx";
 import { cn } from "../lib/class-name.ts";
-import { destinations } from "./destinations.ts";
+import { primaryDestinations, settingsDestination } from "./destinations.ts";
 
 const serviceStatuses = {
   pending: { label: "正在检测本地服务", dot: "bg-muted" },
@@ -30,6 +30,7 @@ export function Sidebar({
   openCommands,
   importTask,
   openImport,
+  agentReady = false,
 }: {
   isExpanded: boolean;
   onToggle: () => void;
@@ -37,16 +38,19 @@ export function Sidebar({
   openCommands: () => void;
   importTask?: ImportProgress;
   openImport?: () => void;
+  agentReady?: boolean;
 }) {
   const toggleLabel = isExpanded ? "收起侧栏" : "展开侧栏";
   const ToggleIcon = isExpanded ? PanelLeftClose : PanelLeftOpen;
   const { label: statusLabel, dot } = serviceStatuses[serviceStatus];
+  const SettingsIcon = settingsDestination.icon;
   const importLabel =
     importTask?.status === "running"
       ? "正在导入简历"
       : importTask?.status === "ready"
         ? "查看导入结果"
         : "查看导入任务";
+
   const status = (
     <div
       role="status"
@@ -61,6 +65,22 @@ export function Sidebar({
       </span>
       <span className={isExpanded ? undefined : "sr-only"}>{statusLabel}</span>
     </div>
+  );
+
+  const settingsLink = (
+    <NavLink
+      to={settingsDestination.to}
+      end
+      aria-label={settingsDestination.title}
+      className={cn(
+        "relative flex min-h-10 items-center gap-3 rounded-control text-sm font-medium text-muted outline-offset-[-2px] transition-colors hover:bg-subtle hover:text-ink",
+        "aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand-text",
+        isExpanded ? "px-3" : "justify-center",
+      )}
+    >
+      <SettingsIcon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.75} />
+      {isExpanded && settingsDestination.title}
+    </NavLink>
   );
 
   return (
@@ -80,21 +100,10 @@ export function Sidebar({
           <span
             role="img"
             aria-label="Daijob"
-            className={cn(
-              "select-none font-extrabold leading-none",
-              isExpanded
-                ? "inline-flex gap-1.5 text-lg tracking-wide"
-                : "grid size-7 place-items-center rounded-control bg-brand-mark text-base text-on-brand-mark",
-            )}
+            className="inline-flex items-center gap-2 leading-none select-none"
           >
-            {isExpanded ? (
-              <>
-                <span className="text-brand">DAI</span>
-                <span className="text-brand-accent">JOB</span>
-              </>
-            ) : (
-              "D"
-            )}
+            <img src="/daijob.svg" alt="" className="size-7" />
+            {isExpanded && <span className="text-xl font-bold tracking-tight">Daijob</span>}
           </span>
         </div>
 
@@ -126,15 +135,15 @@ export function Sidebar({
             )}
           </Button>
         </Tooltip>
-        <nav aria-label="主导航" className="grid gap-2 pt-4">
-          {destinations.map(({ to, title, icon: Icon, key }) => {
+
+        <nav aria-label="主导航" className="grid gap-1.5 pt-4">
+          {primaryDestinations.map(({ to, title, icon: Icon, key }) => {
             const link = (
               <NavLink
                 to={to}
-                end
                 aria-label={title}
                 className={cn(
-                  "relative flex min-h-10 items-center gap-3 rounded-control text-sm font-medium text-muted outline-offset-[-2px] hover:bg-subtle hover:text-ink motion-safe:transition-colors",
+                  "relative flex min-h-10 items-center gap-3 rounded-control text-sm font-medium text-muted outline-offset-[-2px] transition-colors hover:bg-subtle hover:text-ink",
                   "aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand-text aria-[current=page]:before:absolute aria-[current=page]:before:inset-y-2 aria-[current=page]:before:left-0 aria-[current=page]:before:w-0.5 aria-[current=page]:before:rounded-label aria-[current=page]:before:bg-brand",
                   isExpanded ? "px-3" : "justify-center",
                 )}
@@ -151,8 +160,7 @@ export function Sidebar({
                 key={to}
                 label={
                   <>
-                    {title}
-                    <Kbd>G {key.toUpperCase()}</Kbd>
+                    {title} <Kbd>G {key.toUpperCase()}</Kbd>
                   </>
                 }
               >
@@ -200,7 +208,15 @@ export function Sidebar({
                     isExpanded ? "w-full justify-start gap-3 px-3" : "w-full px-0",
                   )}
                 >
-                  <Sparkles aria-hidden="true" className="size-5 shrink-0 text-brand-text" />
+                  <span className="relative inline-flex shrink-0">
+                    <Sparkles aria-hidden="true" className="size-5 text-brand-text" />
+                    {agentReady && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-brand-accent ring-2 ring-panel"
+                      />
+                    )}
+                  </span>
                   {isExpanded && (
                     <>
                       AI 助手{" "}
@@ -212,6 +228,19 @@ export function Sidebar({
                 </Button>
               </SheetTrigger>
             </Tooltip>
+            {isExpanded ? (
+              settingsLink
+            ) : (
+              <Tooltip
+                label={
+                  <>
+                    设置 <Kbd>G S</Kbd>
+                  </>
+                }
+              >
+                {settingsLink}
+              </Tooltip>
+            )}
             <Tooltip label={toggleLabel}>
               <Button
                 variant="ghost"

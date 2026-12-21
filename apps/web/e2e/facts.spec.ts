@@ -2,14 +2,14 @@ import { fileURLToPath } from "node:url";
 import { FactEntrySchema } from "@daijob/core/schema";
 import { expect, test, type Page } from "@playwright/test";
 
-const screens = new URL("../../../test-results/screens/w1.2/", import.meta.url);
-const searchName = "搜索事实";
+const screens = new URL("../../../test-results/screens/facts/", import.meta.url);
+const searchName = "搜索工作、项目或技能";
 const firstTitle = "当前岗位 · 任职单位";
 const evidence = "负责工作台的日常维护，跟进使用反馈。";
 
 function url(variable: "DAIJOB_E2E_URL" | "DAIJOB_E2E_FACTS_URL") {
   const base = process.env[variable];
-  if (!base) throw new Error("找不到测试服务");
+  if (!base) throw new Error("找不到本地服务");
   return new URL("/facts", base).href;
 }
 
@@ -114,15 +114,15 @@ for (const mode of ["light", "dark"] satisfies ("light" | "dark")[]) {
         const search = page.getByRole("searchbox", { name: searchName });
         await expect(search).toBeFocused();
         await search.fill("工作台");
-        await expect(page.getByText("找到 2 条事实")).toBeVisible();
+        await expect(page.getByText("找到 2 条记录")).toBeVisible();
         await expect(page.locator("mark").first()).toHaveText("工作台");
         await page.evaluate(() => window.scrollTo(0, 0));
         await capture("search");
         await search.fill("这里找不到匹配");
-        await expect(page.getByRole("heading", { name: "没有匹配的事实" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "没有匹配的记录" })).toBeVisible();
         await page.goto(url("DAIJOB_E2E_URL"));
         await ready(page);
-        await expect(page.getByRole("heading", { name: "还没有职业事实" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "还没有录入经历" })).toBeVisible();
         await expect(page.getByRole("button", { name: "手动新建" })).toBeEnabled();
         await capture("empty");
       }
@@ -169,8 +169,8 @@ test("新建、保存、撤销重做及归档恢复走真实资料库", async ({
 
 test("在无结果页仍可新建技能，技能名称里的标点会随输入一起保存", async ({ page }) => {
   await page.goto(url("DAIJOB_E2E_FACTS_URL"));
-  await page.getByRole("searchbox", { name: searchName }).fill("没有匹配项测试");
-  await expect(page.getByRole("heading", { name: "没有匹配的事实" })).toBeVisible();
+  await page.getByRole("searchbox", { name: searchName }).fill("无匹配记录的关键词");
+  await expect(page.getByRole("heading", { name: "没有匹配的记录" })).toBeVisible();
   await page.getByRole("button", { name: "新建", exact: true }).click();
   await page.getByRole("menuitem", { name: "专业技能" }).click();
   const skill = page.getByRole("textbox", { name: "技能名称" });
@@ -232,7 +232,7 @@ test("组内添加直接打开编辑，年月统一为点分格式并支持至�
   await expect(page.getByRole("option", { name: "团队成果" })).toBeVisible();
   await page.getByRole("option", { name: "本人贡献" }).click();
   await expect(attribution).toHaveText("本人贡献");
-  await work.getByRole("textbox", { name: "工作内容第 1 条" }).fill("维护端到端测试。");
+  await work.getByRole("textbox", { name: "工作内容第 1 条" }).fill("维护发布流水线。");
   const saved = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/profile/facts") && response.request().method() === "POST",
@@ -243,6 +243,6 @@ test("组内添加直接打开编辑，年月统一为点分格式并支持至�
     employer: "所属单位",
     internship: true,
     period: { start: "2021-03", current: true },
-    responsibilities: [{ text: "维护端到端测试。", attribution: "personal" }],
+    responsibilities: [{ text: "维护发布流水线。", attribution: "personal" }],
   });
 });

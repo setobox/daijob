@@ -179,7 +179,7 @@ it("归档立即移出列表，并可通过提示中的撤销恢复", async () =
   editRole();
   fireEvent.click(screen.getByRole("button", { name: "归档事实" }));
   await tick(50);
-  expect(screen.getByRole("heading", { name: "还没有职业事实" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "还没有录入经历" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "撤销" }));
   await tick(50);
   expect(screen.getByRole("button", { name: "编辑 岗位名称 · 任职单位" })).toBeTruthy();
@@ -192,7 +192,7 @@ it("归档立即移出列表，并可通过提示中的撤销恢复", async () =
 it("斜杠聚焦页内搜索，输入法组合中的快捷键和保存延后", async () => {
   await mount();
   keyboard(document.body, "/", { isComposing: true });
-  const search = screen.getByRole("searchbox", { name: "搜索事实" });
+  const search = screen.getByRole("searchbox", { name: "搜索工作、项目或技能" });
   expect(document.activeElement).not.toBe(search);
   keyboard(document.body, "/");
   expect(document.activeElement).toBe(search);

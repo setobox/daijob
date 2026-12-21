@@ -2,10 +2,10 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { resumePdf, sampleLines } from "./import-fixture.ts";
 
-const screens = new URL("../../../test-results/screens/w1.3/", import.meta.url);
+const screens = new URL("../../../test-results/screens/imports/", import.meta.url);
 function site(name: "DAIJOB_E2E_URL" | "DAIJOB_E2E_IMPORTS_URL", path: string) {
   const base = process.env[name];
-  if (!base) throw new Error("缺少导入测试服务地址");
+  if (!base) throw new Error("缺少导入服务地址");
   return new URL(path, base).href;
 }
 
@@ -35,7 +35,7 @@ for (const mode of ["light", "dark"] satisfies ("light" | "dark")[]) {
       const bytes = resumePdf(sampleLines.map((line) => line.replace("Field Notes:", `${label}:`)));
       await page.evaluate(() => {
         const transfer = new DataTransfer();
-        transfer.items.add(new File(["简历测试"], "临时资料.txt", { type: "text/plain" }));
+        transfer.items.add(new File(["应用开发经历"], "临时资料.txt", { type: "text/plain" }));
         document
           .querySelector("main")
           ?.dispatchEvent(
@@ -67,9 +67,7 @@ for (const mode of ["light", "dark"] satisfies ("light" | "dark")[]) {
       await page.getByRole("button", { name: "去核对", exact: true }).click();
       await expect(page).toHaveURL(/\/facts\/import\//);
       await ready(page, "核对导入事实");
-      await expect(
-        page.getByText("与已有「Role · Organization」重复"),
-      ).toBeVisible();
+      await expect(page.getByText("与已有「Role · Organization」重复")).toBeVisible();
       await expect(page.getByText("待核对 3 · 已接受 0 · 已拒绝 0")).toBeVisible();
       await expect(page.getByRole("region", { name: "来源原文" }).locator("mark")).toHaveText(
         "Built a reusable component library for two product teams.",

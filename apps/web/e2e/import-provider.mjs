@@ -21,13 +21,13 @@ export async function* importProvider(request, signal) {
   const raw = request.instruction?.split("\n本次文本来源：").at(-1);
   const [source] = JSON.parse(raw);
   const project = source.text.match(/Field Notes [\w-]+/)?.[0];
-  if (!project) throw new Error("测试 PDF 未包含项目名称");
+  if (!project) throw new Error("简历 PDF 未包含项目名称");
   const projectLine = `${project}: built an offline-first documentation portal.`;
   const workLine = "Built a reusable component library for two product teams.";
   const skillLine = "Vue: maintained shared UI components and accessibility tests.";
   function candidate(id, content, quote) {
     const start = source.text.indexOf(quote);
-    if (start < 0) throw new Error("测试原文与候选不匹配");
+    if (start < 0) throw new Error("简历原文与候选不匹配");
     return {
       id,
       content,
@@ -74,7 +74,7 @@ export async function* importProvider(request, signal) {
         ),
         candidate(
           "vue",
-          { type: "skill", name: "Vue", selfAssessment: "维护共享组件和无障碍测试。" },
+          { type: "skill", name: "Vue", selfAssessment: "维护共享组件和键盘导航。" },
           skillLine,
         ),
       ],

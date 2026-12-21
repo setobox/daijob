@@ -53,7 +53,10 @@ export function ImportDialog({
       onOpenChange={onOpenChange}
       width="wide"
       title="导入旧简历"
-      {...(!progress && { description: "从旧简历提取经历与技能。逐项核对后才会写入事实库。" })}
+      {...(!progress && {
+        description:
+          "开始识别会在本机保存原文。如已配置识别模型，原文或图片将发送到该服务。核对后才写入事实库。",
+      })}
       footer={
         progress?.status === "running" ? (
           <>

@@ -60,7 +60,7 @@ export function seedFacts(home) {
         responsibilities: [
           { id: "iterations", text: "迭代面向商户的后台管理页面，参与从需求评审到上线的交付。" },
         ],
-        achievements: [{ id: "testing", text: "为高频业务补充端到端测试，降低发版回归成本。" }],
+        achievements: [{ id: "testing", text: "为高频业务补充自动化校验，降低发版回归成本。" }],
       },
       {
         type: "project",

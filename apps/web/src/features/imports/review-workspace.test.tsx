@@ -87,7 +87,7 @@ it("J/K 切换事实和来源高亮，A/R 更新计数，输入法组合态不�
 
 it("全部接受保留重复项待核对，明确合并才计入已接受", () => {
   const first = view.suggestions[0];
-  if (!first) throw new Error("缺少重复项测试资料");
+  if (!first) throw new Error("缺少重复资料");
   mount({
     ...view,
     suggestions: [

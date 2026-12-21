@@ -28,7 +28,6 @@ export function resumePdf(lines: string[] = []) {
 }
 
 export const sampleLines = [
-  "PROFILE | ROLE",
   "PROFILE",
   "Contributor building accessible internal tools and design systems.",
   "WORK EXPERIENCE",

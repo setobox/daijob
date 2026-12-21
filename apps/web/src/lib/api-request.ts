@@ -26,7 +26,7 @@ export async function apiRequest<T>(
 }
 
 export function jsonRequest(
-  method: "POST" | "PUT",
+  method: "POST" | "PUT" | "PATCH",
   body: object,
   signal?: AbortSignal,
 ): RequestInit {

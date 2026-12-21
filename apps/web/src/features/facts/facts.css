@@ -94,6 +94,9 @@
 }
 
 @media (max-width: 767px) {
+  .facts-page > header {
+    padding-top: calc(3 * var(--space-unit));
+  }
   .facts-toolbar {
     justify-content: flex-start;
   }

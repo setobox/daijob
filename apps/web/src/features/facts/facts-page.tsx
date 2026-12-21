@@ -1,6 +1,6 @@
 import type { FactDraft } from "@daijob/core/schema";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ChevronDown, LibraryBig, Plus, Search, Upload } from "lucide-react";
+import { ChevronDown, Plus, Search, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Page } from "../../components/empty-page.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -8,6 +8,7 @@ import { DropdownMenu } from "../../components/ui/dropdown-menu.tsx";
 import { EmptyState } from "../../components/ui/empty-state.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { Kbd } from "../../components/ui/kbd.tsx";
+import { FirstVisit } from "../guide/getting-started.tsx";
 import { FactCard } from "./fact-card.tsx";
 import {
   FactGroup,
@@ -240,8 +241,8 @@ export function FactsPage({
               <Input
                 ref={searchBox}
                 type="search"
-                aria-label="搜索事实"
-                placeholder="搜索事实"
+                aria-label="搜索工作、项目或技能"
+                placeholder="搜索工作、项目或技能"
                 maxLength={500}
                 className="pl-9 pr-10"
                 value={text}
@@ -280,7 +281,7 @@ export function FactsPage({
             role="alert"
             className="flex items-center gap-2 rounded-panel border border-edge bg-panel p-4 text-danger"
           >
-            {library.isError ? "事实库暂时无法读取" : "暂时无法搜索事实"}
+            {library.isError ? "事实库暂时无法读取" : "暂时无法搜索，请重试。"}
             <Button
               variant="ghost"
               onClick={() => void (library.isError ? library.refetch() : search.refetch())}
@@ -290,36 +291,28 @@ export function FactsPage({
           </div>
         ) : library.isPending || (query && search.isPending && !active) ? (
           <FactLibrarySkeleton />
-        ) : empty || (query && !entries.length) ? (
+        ) : empty ? (
+          <FirstVisit>
+            {importButton}
+            {addMenu("手动新建")}
+          </FirstVisit>
+        ) : query && !entries.length ? (
           <div className="mt-empty-offset">
             <EmptyState
-              icon={query ? Search : LibraryBig}
-              heading={query ? "没有匹配的事实" : "还没有职业事实"}
-              description={
-                <p>
-                  {query
-                    ? "换个关键词，或清除搜索查看全部事实。"
-                    : "在这里整理经历、技能和基本信息，供简历引用。"}
-                </p>
-              }
+              icon={Search}
+              heading="没有匹配的记录"
+              description="换个关键词，或清除搜索查看全部记录。"
               action={
-                query ? (
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setText("");
-                      setQuery("");
-                      searchBox.current?.focus();
-                    }}
-                  >
-                    清除搜索
-                  </Button>
-                ) : (
-                  <div className="flex flex-wrap justify-center gap-2">
-                    {importButton}
-                    {addMenu("手动新建")}
-                  </div>
-                )
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setText("");
+                    setQuery("");
+                    searchBox.current?.focus();
+                  }}
+                >
+                  清除搜索
+                </Button>
               }
             />
           </div>
@@ -330,7 +323,7 @@ export function FactsPage({
               <div className="grid min-w-0 gap-4">
                 {query && search.data && (
                   <p role="status" className="text-xs text-muted">
-                    找到 {search.data.pages[0]?.total ?? 0} 条事实
+                    找到 {search.data.pages[0]?.total ?? 0} 条记录
                   </p>
                 )}
                 {groups.map(({ group, items, count }) => {

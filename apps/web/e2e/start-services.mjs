@@ -42,7 +42,7 @@ async function startPair(seed, providerStream) {
     });
     await web.listen();
     const url = web.resolvedUrls?.local.at(0);
-    if (!url) throw new Error("无法获取 Web 测试地址");
+    if (!url) throw new Error("无法获取 Web 服务地址");
     return { url, stopServices };
   } catch (error) {
     await stopServices();
