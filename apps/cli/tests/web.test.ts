@@ -1,11 +1,15 @@
+import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ProfileStore } from "@daijob/core";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { ProfileStore, WebResumeSchema } from "@daijob/core";
 import { startServer } from "@daijob/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import packageInfo from "../package.json" with { type: "json" };
 import { parseArguments } from "../src/arguments.ts";
 import { runWeb, startWeb } from "../src/web.ts";
 
@@ -27,6 +31,52 @@ afterEach(async () => {
 });
 
 describe("daijob Web 启动", () => {
+  it("打包后的 CLI 能用本机浏览器导出 PDF", async () => {
+    const entry = fileURLToPath(new URL("../dist/index.mjs", import.meta.url));
+    const cli = spawn(process.execPath, [
+      entry,
+      "--data-dir",
+      directory,
+      "--port",
+      "0",
+      "--no-open",
+    ]);
+    const closed = once(cli, "close");
+    const lines = createInterface({ input: cli.stdout });
+    try {
+      const first = await lines[Symbol.asyncIterator]().next();
+      if (first.done) throw new Error("CLI 未输出启动地址");
+      const origin = first.value.replace("Daijob 已启动：", "");
+      expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      const health = await fetch(`${origin}/api/health`);
+      await expect(health.json()).resolves.toMatchObject({ version: packageInfo.version });
+      const docs = await fetch(`${origin}/docs`);
+      expect(docs.url).toBe(`${origin}/docs/`);
+      expect(await docs.text()).toContain("使用手册");
+      const history = await fetch(`${origin}/docs/changelog.html`);
+      expect(await history.text()).toContain(`content="${packageInfo.version}"`);
+      expect((await fetch(`${origin}/docs/missing.html`)).status).toBe(404);
+      const headers = { origin, "content-type": "application/json" };
+      const created = await fetch(`${origin}/api/resumes`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ title: "投递版本", jobId: null }),
+      });
+      expect(created.status).toBe(201);
+      const resume = WebResumeSchema.parse(await created.json());
+      const pdf = await fetch(`${origin}/api/resumes/${resume.id}/export/pdf`, {
+        method: "POST",
+        headers,
+      });
+      expect(pdf.status).toBe(200);
+      expect(Buffer.from(await pdf.arrayBuffer()).toString("ascii", 0, 5)).toBe("%PDF-");
+    } finally {
+      lines.close();
+      cli.kill();
+      await closed;
+    }
+  }, 30_000);
+
   it("通过随机端口提供 API 和首页，Ctrl+C 后停止服务", async () => {
     const signals = new EventEmitter();
     const started = once(signals, "started");
@@ -136,7 +186,7 @@ describe("daijob Web 启动", () => {
       });
       try {
         const address = other.address();
-        if (!address || typeof address === "string") throw new Error("找不到测试端口");
+        if (!address || typeof address === "string") throw new Error("找不到可用端口");
         const session = await startWeb({ ...options, port: address.port });
         try {
           expect(session.url).not.toBe(`http://127.0.0.1:${address.port}`);

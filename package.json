@@ -10,6 +10,9 @@
     "test": "vp test",
     "typecheck": "vp run -r typecheck",
     "check": "vp check",
+    "typecheck:tools": "tsc --noEmit -p tools/tsconfig.json",
+    "docs:build": "node tools/docs/build.ts",
+    "docs:dev": "pnpm --filter @daijob/web dev --open /docs/index.html",
     "prepare": "vp config"
   },
   "devDependencies": {

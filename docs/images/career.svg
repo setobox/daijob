@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 308" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">从事实库同步经历</title>
+  <desc id="desc">左侧的项目补充了一行内容，右侧三份简历中勾选了两份。确认后，另一份仍用原文。</desc>
+  <style>
+    svg { --paper: #fff; --rail: #f8f7f4; --edge: #dfdfdc; --ink: #24292f; --muted: #58636e; --line: #d5d9de; --title: #8b969f; --blue: #176fbd; --wash: #e8f2fc; --update: #6ea9df; --on-blue: white }
+    @media (prefers-color-scheme: dark) {
+      svg { --paper: #191c20; --rail: #14171a; --edge: #383d42; --ink: #f3f4f5; --muted: #b2bac2; --line: #414951; --title: #89939c; --blue: #73b8ff; --wash: #1b3044; --update: #4e87b8; --on-blue: #111820 }
+    }
+    text { font: 600 21px system-ui, "Microsoft YaHei", sans-serif; fill: var(--ink) }
+    .body { stroke: var(--line); stroke-width: 6; stroke-linecap: round }
+    .title { stroke: var(--title); stroke-width: 9; stroke-linecap: round }
+    .label { font-size: 18px; font-weight: 500; fill: var(--muted) }
+  </style>
+  <defs>
+    <g id="check">
+      <rect width="22" height="22" rx="4" fill="var(--blue)"/>
+      <path d="m5 11 4 4 8-9" stroke="var(--on-blue)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="sheet" stroke="var(--muted)" stroke-width="1.6" stroke-linejoin="round">
+      <path d="M2 1h13l7 7v20H2zM15 1v8h7M7 15h10M7 20h7"/>
+    </g>
+    <clipPath id="frame"><rect x="1" y="1" width="798" height="306" rx="9"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="800" height="308" fill="var(--paper)"/>
+    <rect width="314" height="308" fill="var(--rail)"/>
+  </g>
+  <g stroke="var(--edge)" stroke-width="1.5">
+    <rect x="1" y="1" width="798" height="306" rx="9"/>
+    <path d="M314 1v306M1 60h798M343 121h424M343 182h424M314 243h485"/>
+  </g>
+
+  <g transform="translate(26 19)" stroke="var(--ink)" stroke-width="2" stroke-linecap="round">
+    <path d="M1 2v18M6 2v18M12 4v16M17 2l5 18"/>
+  </g>
+  <text x="60" y="38">事实库</text>
+  <text x="288" y="37" text-anchor="end" class="label">项目经历</text>
+  <path class="title" d="M31 90h105M31 218h79M31 270h117"/>
+  <path class="body" d="M30 108h194M30 236h243M30 288h182"/>
+  <rect x="15" y="127" width="284" height="69" rx="5" fill="var(--wash)"/>
+  <path d="M16 131v61" stroke="var(--blue)" stroke-width="3"/>
+  <text class="label" x="29" y="155">原有</text>
+  <text x="29" y="182" style="font-size:18px;fill:var(--blue)">更新</text>
+  <path d="M84 149h110M84 176h110" stroke="var(--title)" stroke-linecap="round" stroke-width="8"/>
+  <path d="M208 176h64" stroke="var(--blue)" stroke-linecap="round" stroke-width="8"/>
+
+  <text x="344" y="38">同步经历</text>
+  <use xlink:href="#check" x="345" y="80"/>
+  <rect x="345.75" y="141.75" width="20.5" height="20.5" rx="3.5" stroke="var(--title)" stroke-width="1.5"/>
+  <use xlink:href="#check" x="345" y="202"/>
+  <use xlink:href="#sheet" x="386" y="76"/>
+  <use xlink:href="#sheet" x="386" y="137"/>
+  <use xlink:href="#sheet" x="386" y="198"/>
+  <path class="title" d="M430 83h112M430 144h163M430 205h136"/>
+  <path class="body" d="M429 101h84M429 162h134M429 223h90"/>
+  <path d="M526 101h64M532 223h64" stroke="var(--update)" stroke-linecap="round" stroke-width="6"/>
+  <g text-anchor="end">
+    <text x="766" y="96" class="label">更新 1 条</text>
+    <text x="766" y="157" class="label">保留原文</text>
+    <text x="766" y="218" class="label">更新 1 条</text>
+  </g>
+  <rect x="659" y="256" width="109" height="38" rx="6" fill="var(--blue)"/>
+  <text x="713.5" y="281" text-anchor="middle" style="font-size:19px;fill:var(--on-blue)">同步 2 份</text>
+</svg>

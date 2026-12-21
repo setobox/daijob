@@ -1,0 +1,150 @@
+dialog {
+  padding: 0;
+  border-radius: var(--radius-panel);
+  width: min(560px, 94%);
+  color: var(--foreground);
+  background: var(--surface);
+  box-shadow: var(--shadow-high);
+  border: 1px solid var(--edge);
+  margin: 12dvh auto;
+}
+dialog::backdrop {
+  background: var(--scrim);
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+.search-bar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--edge);
+}
+.search-bar button {
+  font-size: 14px;
+  color: var(--brand-text);
+}
+.search-bar input {
+  flex: 1;
+  min-width: 0;
+  outline-offset: 4px;
+}
+#results {
+  padding: 14px;
+  max-height: 58dvh;
+  overflow: auto;
+  color: var(--muted);
+  font-size: 15px;
+}
+#results a {
+  display: block;
+  border-radius: var(--radius-label);
+  padding: 7px 12px;
+  color: var(--foreground);
+}
+#results a:is(:hover, :focus-visible) {
+  background: var(--brand-soft);
+  text-decoration: none;
+}
+#results small {
+  display: block;
+  color: var(--muted);
+}
+@media (max-width: 1100px) {
+  .shell {
+    grid-template-columns: 190px minmax(0, 1fr);
+    gap: 32px;
+  }
+  aside {
+    display: none;
+  }
+}
+@media (max-width: 820px) {
+  .shell,
+  .bar {
+    width: calc(100% - 40px);
+  }
+  .shell {
+    display: block;
+  }
+  .bar {
+    height: 58px;
+    gap: 14px;
+  }
+  .logo {
+    font-size: 20px;
+    gap: 6px;
+  }
+  .logo span {
+    font-size: 13px;
+    margin-left: 4px;
+    padding-left: 10px;
+  }
+  .logo img {
+    width: 26px;
+    height: 26px;
+  }
+  .repo,
+  #search span,
+  kbd {
+    display: none;
+  }
+  #search {
+    background: none;
+    border: 0;
+    padding: 6px;
+    width: auto;
+  }
+  #menu {
+    display: block;
+    color: var(--brand-text);
+    font-weight: 600;
+  }
+  nav {
+    display: none;
+    position: fixed;
+    z-index: 1;
+    inset: 58px 0 auto 0;
+    max-height: calc(100dvh - 58px);
+    min-height: 0;
+    padding: 18px 20px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--edge);
+    box-shadow: var(--shadow-high);
+  }
+  nav.open {
+    display: block;
+  }
+  main {
+    padding-top: 24px;
+  }
+
+  h2 {
+    font-size: 21px;
+  }
+}
+@media (max-width: 600px) {
+  .version {
+    display: none;
+  }
+  th,
+  td {
+    font-size: 14px;
+    padding: 8px 6px;
+  }
+  pre {
+    padding: 40px 14px 16px;
+  }
+  pre button {
+    top: 8px;
+  }
+  .bar {
+    gap: 10px;
+  }
+}
+@media (max-width: 365px) {
+  .logo span {
+    display: none;
+  }
+}
