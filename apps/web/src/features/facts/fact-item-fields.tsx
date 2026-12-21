@@ -7,7 +7,7 @@ import { Select } from "../../components/ui/select.tsx";
 import { Textarea } from "../../components/ui/textarea.tsx";
 
 const attributionOptions = [
-  { value: "clear", label: "清除类型" },
+  { value: "clear", label: "不标注" },
   { value: "personal", label: "本人贡献" },
   { value: "team", label: "团队成果" },
 ];
@@ -47,8 +47,8 @@ export function ItemFields({
           />
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1">
             <Select
-              aria-label={`${label}第 ${index + 1} 条类型`}
-              placeholder="类型"
+              aria-label={`${label}第 ${index + 1} 条贡献归属`}
+              placeholder="贡献归属"
               value={item.attribution ?? ""}
               options={attributionOptions}
               onValueChange={(value) =>

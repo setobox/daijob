@@ -9,7 +9,6 @@ import {
   UserRound,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Badge } from "../../components/ui/badge.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Skeleton } from "../../components/ui/skeleton.tsx";
 
@@ -90,11 +89,23 @@ export function GroupNavigation({
   onSelect: (id: string) => void;
 }) {
   return (
-    <nav
-      aria-label="事实分组"
-      className="facts-directory rounded-panel border border-edge bg-panel p-2"
-    >
-      <ul className="grid gap-1">
+    <nav aria-label="事实分组" className="facts-directory">
+      <select
+        aria-label="跳转到分组"
+        value=""
+        className="ui-control md:hidden"
+        onChange={(event) => onSelect(event.target.value)}
+      >
+        <option disabled value="">
+          跳转到分组
+        </option>
+        {groups.map(({ group, count }) => (
+          <option value={group.id} key={group.id}>
+            {group.title}（{count}）
+          </option>
+        ))}
+      </select>
+      <ul className="hidden gap-1 md:grid">
         {groups.map(({ group, count }) => (
           <li key={group.id}>
             <button
@@ -128,7 +139,7 @@ export function FactGroup({
   return (
     <section
       id={`facts-${group.id}`}
-      className="scroll-mt-6"
+      className="scroll-mt-20 md:scroll-mt-6"
       aria-labelledby={`facts-label-${group.id}`}
     >
       <div className="mb-1 flex items-center justify-between gap-2">
@@ -137,7 +148,7 @@ export function FactGroup({
           className="flex items-center gap-2 text-base font-semibold"
         >
           {group.title}
-          <Badge>{count}</Badge>
+          <span className="text-xs font-normal tabular-nums text-muted">{count}</span>
         </h2>
         <Button
           variant="ghost"

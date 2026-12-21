@@ -75,7 +75,7 @@ export function FactCard({
             </span>
           )}
         </h3>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 max-md:w-full max-md:[&>.fact-actions]:ml-auto">
           <FactPeriod draft={draft} terms={terms} />
           {active && (
             <FactSaveStatus
@@ -85,7 +85,7 @@ export function FactCard({
           )}
           {entry && <FactActions entry={entry} editor={editor} finish={finish} />}
           {active && (
-            <Button variant="secondary" size="sm" onClick={close}>
+            <Button size="sm" onClick={close}>
               完成编辑
             </Button>
           )}

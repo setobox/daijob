@@ -25,7 +25,7 @@ export const findFacts = (q: string, offset: number, signal: AbortSignal) =>
   );
 export function readSource(entry: FactEntry, index: number, signal: AbortSignal) {
   const citation = entry.fact.sources[index];
-  if (!citation) throw new Error("找不到来源引用");
+  if (!citation) throw new Error("找不到对应原文");
   const params = new URLSearchParams({
     revision: String(citation.source.revision),
     factId: entry.fact.id,

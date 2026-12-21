@@ -228,7 +228,7 @@ export function useFactEditor(library: FactLibrary | undefined) {
         redrawArchive({ ...edit.failure, retry: () => void undoArchive(archived) });
       redraw();
     }
-    showUndo("已归档事实", () => void undoArchive(saved));
+    showUndo("已归档条目", () => void undoArchive(saved));
   }
 
   const cleanup = useRef(() => {});

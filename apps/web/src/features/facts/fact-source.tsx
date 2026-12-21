@@ -19,7 +19,7 @@ import { readSource } from "./facts-api.ts";
 const originLabels = {
   "user-statement": "手动录入",
   paste: "粘贴文本",
-  "image-transcription": "图片转录",
+  "image-transcription": "图片识别文字",
   "image-file": "原始截图",
   file: "文件导入",
 };
@@ -57,6 +57,12 @@ export function FactSource({ entry }: { entry: FactEntry }) {
       setPreview(true);
     }
   };
+  const openSource = () => {
+    clearTimeout(timer.current);
+    setPreview(false);
+    setKeepTrigger(true);
+    setOpen(true);
+  };
   const hidePreview = () => {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setPreview(false), 140);
@@ -68,7 +74,7 @@ export function FactSource({ entry }: { entry: FactEntry }) {
   const metadata = data && (
     <dl className="grid gap-1 text-xs text-muted">
       <div>
-        <dt className="inline">来源类型：</dt>
+        <dt className="inline">方式：</dt>
         <dd className="inline">{originLabels[data.source.origin.kind]}</dd>
       </div>
       <div>
@@ -113,11 +119,7 @@ export function FactSource({ entry }: { entry: FactEntry }) {
             onPointerLeave={hidePreview}
             onFocus={showPreview}
             onBlur={hidePreview}
-            onClick={() => {
-              setPreview(false);
-              setKeepTrigger(true);
-              setOpen(true);
-            }}
+            onClick={openSource}
           >
             <FileText aria-hidden className="size-4" />
           </IconButton>
@@ -125,11 +127,23 @@ export function FactSource({ entry }: { entry: FactEntry }) {
       >
         <p className="mb-2 text-sm font-semibold">来源片段</p>
         {source.isPending && <Skeleton className="mb-2 w-32" />}
+        {data?.source.origin.kind === "file" && (
+          <p className="mb-1 text-sm break-all">{data.source.origin.filename}</p>
+        )}
         {metadata}
         {retry}
         <blockquote className="mt-2 line-clamp-4 rounded-control border-l-2 border-brand bg-subtle p-2 text-sm break-words whitespace-pre-wrap">
           {citation?.quote}
         </blockquote>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="mt-2 px-0 text-brand-text"
+          onFocus={() => clearTimeout(timer.current)}
+          onClick={openSource}
+        >
+          查看原文
+        </Button>
       </Popover>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent
@@ -151,7 +165,7 @@ export function FactSource({ entry }: { entry: FactEntry }) {
               </SheetClose>
             </div>
             <SheetDescription className="text-xs text-muted">
-              高亮处是这条事实引用的片段。
+              高亮处是这条记录引用的原文。
             </SheetDescription>
           </div>
           <div className="grid gap-4 p-6">

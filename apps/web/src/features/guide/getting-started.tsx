@@ -11,23 +11,23 @@ const steps = [
     icon: LibraryBig,
     name: "录入经历",
     title: "添加第一条经历",
-    text: "有旧简历的话，可以导入后逐条核对。也可以点「手动新建」，先记下最近做的一个项目。",
+    text: "导入旧简历后，只有你确认的条目才会存入事实库。",
     path: "/facts",
     action: "前往事实库",
   },
   {
     icon: BriefcaseBusiness,
     name: "对照 JD",
-    title: "看看岗位要求和哪些经历有关",
-    text: "粘贴岗位描述后，每条要求下会列出相关的项目和技能。再添加一个岗位，就能用同一批经历对照另一份 JD。",
+    title: "对照岗位要求查找经历",
+    text: "粘贴岗位描述，查看每条要求对应的项目和技能。换个岗位也能用这些经历。",
     path: "/jobs?new=1",
     action: "添加目标岗位",
   },
   {
     icon: Files,
     name: "选项目与同步",
-    title: "这份简历里放哪些项目？",
-    text: "关联岗位后，可以自己勾选项目，也可以让 AI 推荐。以后在事实库里改了内容，点「同步经历」就能选要更新的简历。",
+    title: "为不同岗位选项目",
+    text: "可以自己勾选项目，或让 AI 按岗位推荐。经历有变化时，在「同步经历」里核对差异，选择要更新的简历。",
     path: "/resumes",
     action: "前往简历",
   },
@@ -68,14 +68,11 @@ export function GettingStarted({
             </button>
           ))}
         </div>
-        <span className="hidden text-xs tabular-nums text-muted @sm/guide:block">
-          {index + 1} / {steps.length}
-        </span>
       </div>
       <div className="py-6 @xl/guide:py-10">
         <div aria-live="polite">
           <h3 className="text-xl font-semibold tracking-tight @lg/guide:text-2xl">{step.title}</h3>
-          <p className="mt-2 min-h-24 max-w-140 leading-6 text-muted @lg/guide:min-h-18">
+          <p className="mt-2 min-h-12 max-w-140 leading-6 text-muted @lg/guide:min-h-12">
             {step.text}
           </p>
         </div>
@@ -106,13 +103,11 @@ export function GettingStarted({
           <Button variant="ghost" size="sm" onClick={finish}>
             {index === steps.length - 1 ? "完成引导" : "跳过引导"}
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setIndex((index + 1) % steps.length)}
-          >
-            {index === steps.length - 1 ? "回到开头" : "下一步"}
-          </Button>
+          {index < steps.length - 1 && (
+            <Button variant="secondary" size="sm" onClick={() => setIndex(index + 1)}>
+              下一步
+            </Button>
+          )}
         </div>
       </div>
     </section>
@@ -128,7 +123,7 @@ export function FirstVisit({ children }: { children: ReactNode }) {
         <EmptyState
           icon={LibraryBig}
           heading={heading}
-          description="导入旧简历，或手动添加一条工作或项目经历。"
+          description="工作、项目和技能都保存在本机。"
           action={
             <div className="grid justify-items-center gap-3">
               <div className="flex flex-wrap justify-center gap-2">{children}</div>

@@ -55,7 +55,9 @@ export function FactFields({
                     <Input
                       {...props}
                       value={formatMonth(value)}
-                      placeholder="YYYY.MM"
+                      placeholder={
+                        key === "end" && draft.fields.current === "yes" ? "" : "如 2024.06"
+                      }
                       disabled={key === "end" && draft.fields.current === "yes"}
                       onChange={(event) => setField(key, formatMonth(event.target.value))}
                     />

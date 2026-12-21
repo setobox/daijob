@@ -185,7 +185,7 @@ export function FactsPage({
   const canAdd = !!library.data;
   const empty = canAdd && !all.length && !fresh && !query;
   const importButton = (
-    <Button onClick={openImport}>
+    <Button variant={empty ? "primary" : "secondary"} onClick={openImport}>
       <Upload aria-hidden className="size-4" />
       导入旧简历
     </Button>
@@ -193,7 +193,7 @@ export function FactsPage({
   function addMenu(label: string) {
     return (
       <DropdownMenu
-        label="选择事实类型"
+        label="选择条目类型"
         onCloseAutoFocus={(event) => {
           const group = newSelection.current;
           if (!group) return;
@@ -202,7 +202,7 @@ export function FactsPage({
           add(group);
         }}
         trigger={
-          <Button variant="secondary" disabled={!canAdd}>
+          <Button variant={empty ? "secondary" : "primary"} disabled={!canAdd}>
             <Plus aria-hidden className="size-4" />
             {label}
             <ChevronDown aria-hidden className="size-3.5" />
@@ -232,37 +232,36 @@ export function FactsPage({
       <Page
         title="事实库"
         action={
-          <div className="facts-toolbar flex min-w-0 flex-auto flex-wrap items-center justify-end gap-2">
-            <div className="relative w-70 max-w-full">
-              <Search
-                aria-hidden
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
-              />
-              <Input
-                ref={searchBox}
-                type="search"
-                aria-label="搜索工作、项目或技能"
-                placeholder="搜索工作、项目或技能"
-                maxLength={500}
-                className="pl-9 pr-10"
-                value={text}
-                onChange={(event) => {
-                  setText(event.target.value);
-                  if (!composing.current) setQuery(event.target.value.trim());
-                }}
-                onCompositionEnd={(event) => setQuery(event.currentTarget.value.trim())}
-              />
-              <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2">
-                <Kbd>/</Kbd>
-              </span>
+          canAdd &&
+          !empty && (
+            <div className="facts-toolbar flex min-w-0 flex-auto flex-wrap items-center justify-end gap-2">
+              <div className="relative w-full max-w-full md:w-70">
+                <Search
+                  aria-hidden
+                  className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
+                />
+                <Input
+                  ref={searchBox}
+                  type="search"
+                  aria-label="搜索工作、项目或技能"
+                  placeholder="搜索工作、项目或技能"
+                  maxLength={500}
+                  className="pl-9 pr-10"
+                  value={text}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    if (!composing.current) setQuery(event.target.value.trim());
+                  }}
+                  onCompositionEnd={(event) => setQuery(event.currentTarget.value.trim())}
+                />
+                <span className="pointer-events-none absolute top-1/2 right-3 hidden md:block  -translate-y-1/2">
+                  <Kbd>/</Kbd>
+                </span>
+              </div>
+              {addMenu("新建")}
+              {importButton}
             </div>
-            {!empty && (
-              <>
-                {addMenu("新建")}
-                {importButton}
-              </>
-            )}
-          </div>
+          )
         }
       >
         {editor.archiveFailure && (
@@ -281,7 +280,7 @@ export function FactsPage({
             role="alert"
             className="flex items-center gap-2 rounded-panel border border-edge bg-panel p-4 text-danger"
           >
-            {library.isError ? "事实库暂时无法读取" : "暂时无法搜索，请重试。"}
+            {library.isError ? "无法读取事实库，请检查本地服务。" : "暂时无法搜索，请重试。"}
             <Button
               variant="ghost"
               onClick={() => void (library.isError ? library.refetch() : search.refetch())}

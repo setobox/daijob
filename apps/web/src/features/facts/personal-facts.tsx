@@ -166,7 +166,7 @@ export function PersonalFacts({
               states.some((state) => state?.saved)
             }
           />
-          <Button variant="secondary" size="sm" onClick={close}>
+          <Button size="sm" onClick={close}>
             完成编辑
           </Button>
         </div>

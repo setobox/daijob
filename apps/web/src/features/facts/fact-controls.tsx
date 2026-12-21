@@ -37,7 +37,7 @@ export function FactActions({
       <div className="fact-actions relative z-10 flex shrink-0 items-center gap-1">
         {entry.fact.sources.length > 0 && <FactSource entry={entry} />}
         <IconButton
-          aria-label="归档事实"
+          aria-label="归档条目"
           size="icon-sm"
           className="size-7"
           disabled={edit?.busy || !!edit?.timer || edit?.grouping || edit?.failure?.conflict}

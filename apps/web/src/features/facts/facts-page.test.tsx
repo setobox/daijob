@@ -177,7 +177,7 @@ it("键盘撤销无需等待下一轮防抖，重做恢复同一张卡片并使�
 it("归档立即移出列表，并可通过提示中的撤销恢复", async () => {
   await mount();
   editRole();
-  fireEvent.click(screen.getByRole("button", { name: "归档事实" }));
+  fireEvent.click(screen.getByRole("button", { name: "归档条目" }));
   await tick(50);
   expect(screen.getByRole("heading", { name: "还没有录入经历" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "撤销" }));
