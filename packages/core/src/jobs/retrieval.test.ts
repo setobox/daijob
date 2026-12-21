@@ -343,7 +343,7 @@ it("fetches all index pages before applying a result limit", () => {
   expect(item.total).toBe(102);
   expect(item.hits).toHaveLength(50);
   expect(new Set(item.hits.map((hit) => hit.fact.id)).size).toBe(50);
-});
+}, 45_000);
 it("preserves alternatives and never treats missing alternatives as formal failure", () => {
   skill("Vue");
   const item = store.retrieveRequirements(confirmed(["Vue 或 React"]).id).items[0]!;

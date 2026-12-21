@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ProfileEditing, ProfileStore } from "@daijob/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -289,6 +289,15 @@ describe("数据目录", () => {
     vi.stubEnv("DAIJOB_HOME", undefined);
     expect(resolveDataDir()).toBe(resolve("cli-data"));
     vi.stubEnv("DAIJOB_DATA_DIR", undefined);
-    expect(resolveDataDir()).toBe(resolve(homedir(), ".daijob", "tui"));
+    vi.stubEnv(process.platform === "win32" ? "USERPROFILE" : "HOME", dataDir);
+    const current = join(dataDir, ".daijob");
+    const legacy = join(current, "tui");
+    expect(resolveDataDir()).toBe(current);
+
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, "profile.sqlite3"), "");
+    expect(resolveDataDir()).toBe(legacy);
+    writeFileSync(join(current, "profile.sqlite3"), "");
+    expect(resolveDataDir()).toBe(current);
   });
 });

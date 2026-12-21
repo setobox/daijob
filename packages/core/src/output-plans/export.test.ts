@@ -1,4 +1,12 @@
-import { mkdtempSync, rmSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -28,7 +36,7 @@ vi.mock("node:fs/promises", async (original) => {
 });
 let path: string, output: string, store: ProfileStore;
 beforeEach(() => {
-  path = mkdtempSync(join(tmpdir(), "daijob-export-"));
+  path = mkdtempSync(join(realpathSync.native(tmpdir()), "daijob-export-"));
   output = join(path, "输出目录");
   mkdirSync(output);
   store = new ProfileStore(join(path, "data"));
