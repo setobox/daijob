@@ -117,11 +117,11 @@ describe("GET /api/profile", () => {
   it("原样返回当前已确认且未归档的资料记录", async () => {
     const previous = store.saveManual({ type: "personal", field: "name", value: "旧姓名" });
     const current = store.saveManual(
-      { type: "personal", field: "name", value: "测试姓名" },
+      { type: "personal", field: "name", value: "档案 A" },
       previous,
     );
     const experience = store.saveManual({ type: "employment", employer: "甲公司", role: "开发" });
-    const project = store.saveManual({ type: "project", name: "测试项目", contribution: "编码" });
+    const project = store.saveManual({ type: "project", name: "运营工作台", contribution: "编码" });
     const skill = store.saveManual({ type: "skill", name: "TypeScript", selfAssessment: "熟悉" });
     const archived = store.saveManual({ type: "skill", name: "旧技能", selfAssessment: "熟悉" });
     const editing = new ProfileEditing(store);
@@ -178,8 +178,8 @@ describe("GET /api/jobs", () => {
     expect(await response.json()).toEqual([]);
   });
 
-  it("拒绝写入方法", async () => {
-    const response = await createApp({ dataDir }).request("/api/jobs", { method: "POST", headers });
+  it("拒绝不支持的写入方法", async () => {
+    const response = await createApp({ dataDir }).request("/api/jobs", { method: "PUT", headers });
     expect(response.status).toBe(405);
     expect(await response.json()).toEqual({
       error: { code: "METHOD_NOT_ALLOWED", message: "此接口仅支持读取" },

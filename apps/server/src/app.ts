@@ -5,19 +5,24 @@ import { Hono } from "hono";
 import { dataDirectoryId } from "./data-dir.ts";
 import { errorResponse } from "./errors.ts";
 import { healthRoutes } from "./routes/health.ts";
+import { agentRoutes, type ModelDiscoverer } from "./routes/agent.ts";
 import { jobRoutes } from "./routes/jobs.ts";
 import { profileRoutes } from "./routes/profile.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { providerRoutes } from "./routes/provider.ts";
+import { resumeRoutes } from "./routes/resumes.ts";
+import { AgentSettingsStore } from "./ai/agent-store.ts";
 
 export function createApp(options: {
   dataDir: string;
   staticDir?: string;
   createStore?: (dataDir: string) => ProfileStore;
   providerStream?: ProviderStream;
+  discoverModels?: ModelDiscoverer;
 }) {
   const app = new Hono<{ Bindings: { port: number | undefined } }>();
   const createStore = options.createStore ?? ((dataDir) => new ProfileStore(dataDir));
+  const agentStore = new AgentSettingsStore(options.dataDir);
   let store: ProfileStore | undefined;
   let isClosed = false;
 
@@ -48,13 +53,22 @@ export function createApp(options: {
 
   app.route("/api", healthRoutes(dataDirectoryId(options.dataDir)));
   app.route("/api", profileRoutes(getStore));
-  app.route("/api", jobRoutes(getStore));
+  app.route("/api", jobRoutes(getStore, options.dataDir, agentStore));
   const imports = importRoutes(getStore, options.providerStream);
   app.route("/api", imports);
   app.route("/api", providerRoutes(getStore));
+  app.route("/api", agentRoutes(getStore, agentStore, options.discoverModels));
+  app.route("/api", resumeRoutes(getStore, options.dataDir, agentStore));
 
   if (options.staticDir !== undefined) {
     const root = resolve(options.staticDir);
+    app.get("/docs", (context) => context.redirect("/docs/"));
+    app.get("/docs/*", serveStatic({ root }), (context) =>
+      context.html(
+        '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>未找到文档 · Daijob</title><p>未找到这篇文档。<a href="/docs/index.html">返回使用手册</a></p></html>',
+        404,
+      ),
+    );
     app.get(
       "*",
       (context, next) => {

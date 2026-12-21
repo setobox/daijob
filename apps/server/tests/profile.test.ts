@@ -201,10 +201,7 @@ it("编辑追加修订并保留导入证据，拒绝无效字段、陈旧和不�
     fact: {
       revision: 2,
       content: { role: "岗位名称" },
-      sources: [
-        citation,
-        expect.objectContaining({ quote: expect.stringContaining("岗位名称") }),
-      ],
+      sources: [citation, expect.objectContaining({ quote: expect.stringContaining("岗位名称") })],
     },
   });
   expect(conflict?.status).toBe(409);

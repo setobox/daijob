@@ -211,7 +211,11 @@ it("无模型仍保存原文，可手动录入、编辑后确认并追溯到原�
   const manual = await request(`${path}/manual`, "POST", {
     sourceId: pending.documents[0]?.id,
     revision: null,
-    draft: { type: "employment", fields: { employer: "Organization", role: "Developer" }, items: {} },
+    draft: {
+      type: "employment",
+      fields: { employer: "Organization", role: "Developer" },
+      items: {},
+    },
   });
   expect(manual.status).toBe(200);
   const review = ImportReviewViewSchema.parse(await manual.json());
