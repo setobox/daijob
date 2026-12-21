@@ -22,10 +22,20 @@ vp -C apps/cli pm pack --pack-destination ../../dist
 
 安装包保存在仓库根目录的 `dist/` 中。首次安装与升级方法见[命令行与升级](cli.md)。
 
-合并请求和主分支执行工作区检查并保存静态手册。推送格式为 `v主版本.次版本.修订号` 的标签时，CI 额外核对标签版本、检查待发布内容，并保存命令行压缩包。可从对应运行记录下载产物。
+## 发布到 GitHub
+
+将版本改动合入 `main`，确认本地 HEAD 指向已通过检查的版本提交。在仓库根目录运行以下命令，从根目录的 `package.json` 读取版本号。
+
+```sh
+tag="v$(node -p "require('./package.json').version")"
+git tag -a "$tag" -m "Daijob $tag"
+git push origin "refs/tags/$tag"
+```
+
+推送标签后，「Verify」核对标签、包版本、更新记录和内置手册。全部检查通过后，工作流会打包命令行程序，提取本版更新记录并计算 SHA-256。只有发布任务能写入仓库。它校验安装包，创建 [GitHub Release](https://github.com/setobox/daijob/releases)，再下载附件与原文件逐字节比对。
+
+已发布的版本不会被覆盖。若上传失败，先检查对应版本的附件和运行日志，再重跑失败的任务。修正已发布的内容时，请递增版本号，保留原标签。此流程不向 npm 发布。
 
 ## 发布手册
 
 [在线文档](https://setobox.github.io/daijob/)由 GitHub Pages 托管。仓库的 Pages 发布源为 GitHub Actions。推送手册正文、更新记录、站点资源或构建配置到 `main` 时，「Publish handbook」会自动构建并发布 `docs/dist/`。如需重新部署，在 Actions 里选择该工作流，使用 `main` 手动运行。静态页面不包含工作台、数据库和用户配置。
-
-版本命令只修改本地文件。创建标签、发布 GitHub Release 和 npm 分发由维护者单独执行。
