@@ -34,7 +34,9 @@ dist-ssr
 *.sln
 *.sw?
 
-# Local AI assistant instructions and planning documents
+# Local workspace notes
+.codex-tasks/
+.playwright-cli/
 [Aa][Gg][Ee][Nn][Tt][Ss].md
 [Aa][Gg][Ee][Nn][Tt][Ss].local.md
 [Gg][Ee][Mm][Ii][Nn][Ii].md
@@ -42,9 +44,5 @@ dist-ssr
 .github/copilot-instructions.md
 .cursorrules
 .windsurfrules
-/IMPLEMENTATION_ROADMAP.md
-/MVP_ACCEPTANCE_CHECKLIST.md
-/docs/agent-flow-screens.md
-!.vscode/
-!.vscode/settings.json
-!.vscode/extensions.json
+/评审.md
+*.review.md

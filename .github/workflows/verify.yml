@@ -1,0 +1,44 @@
+name: Verify
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version: "24"
+          cache: true
+      - run: vp install --frozen-lockfile
+      - run: vp check
+      - run: vp run -r typecheck
+      - run: vp run typecheck:tools
+      - run: vp run -r build
+      - run: vp test
+      - run: vp run docs:build
+      - run: vp run release:check
+      - run: pnpm --filter @daijob/web test:e2e
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daijob-docs
+          path: docs/dist/
+          if-no-files-found: error
+      - if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: apps/cli
+        run: pnpm pack --pack-destination ../../dist
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: daijob-cli
+          path: dist/*.tgz
+          if-no-files-found: error
