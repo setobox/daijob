@@ -12,19 +12,19 @@ Daijob 用来在本机整理工作经历、项目和技能。平时把经历记�
 
 需要 [Node.js](https://nodejs.org/) 22.18 或更高版本。从源码运行还需要 [Vite+](https://viteplus.dev/guide/)。
 
-在仓库根目录执行以下命令。下次启动只需最后一行。
+从 [GitHub Releases](https://github.com/setobox/daijob/releases) 下载 `daijob-0.2.0.tgz`，在下载目录执行以下命令。首次安装需要联网下载依赖，之后直接运行 `daijob`。
+
+```sh
+npm install --global ./daijob-0.2.0.tgz
+daijob
+```
+
+从源码运行时，在仓库根目录执行以下命令。下次启动只需最后一行。
 
 ```sh
 vp install
 vp run -r build
 node apps/cli/dist/index.mjs
-```
-
-如果已有[安装包](docs/releases.md)，在安装包所在目录运行以下命令。首次安装需要联网下载依赖，之后直接运行 `daijob`。
-
-```sh
-npm install --global ./daijob-0.1.0.tgz
-daijob
 ```
 
 工作台会在浏览器里打开，默认地址为 `http://127.0.0.1:4318`。按 `Ctrl+C` 停止服务。端口和数据目录可通过[启动参数](docs/cli.md)修改。

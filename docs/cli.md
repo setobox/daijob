@@ -2,10 +2,10 @@
 
 ## 使用安装包
 
-需要 Node.js 22.18 或更高版本。打开安装包所在的目录，首次安装时需要联网获取依赖。安装后可以在任意目录运行 `daijob`。
+需要 Node.js 22.18 或更高版本。从 [GitHub Releases](https://github.com/setobox/daijob/releases) 下载 `daijob-0.2.0.tgz`，在下载目录执行以下命令。首次安装需要联网获取依赖。安装后可以在任意目录运行 `daijob`。
 
 ```sh
-npm install --global ./daijob-0.1.0.tgz
+npm install --global ./daijob-0.2.0.tgz
 daijob --version
 daijob
 ```
