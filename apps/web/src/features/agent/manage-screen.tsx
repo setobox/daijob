@@ -51,7 +51,7 @@ export function ManageScreen({
   const [modelSearch, setModelSearch] = useState("");
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [endpointDraft, setEndpointDraft] = useState(connection.customEndpoint);
-  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(true);
 
   const activeId = connection.activeProvider;
   if (!activeId) return null;
@@ -115,7 +115,7 @@ export function ManageScreen({
           <span className="flex min-w-0 items-center gap-2.5">
             <ProviderBadge providerId={activeId} />
             <span className="truncate font-medium text-ink">{meta.name}</span>
-            <span className="inline-flex items-center gap-1 rounded-label bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-success">
+            <span className="inline-flex items-center gap-1 rounded-label bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-success">
               <Check className="size-3" />
               已连接
             </span>
@@ -221,9 +221,7 @@ export function ManageScreen({
             </p>
           </Disclosure>
           <Disclosure open={endpointProblem === null && isLoopbackOrLocalHttp(endpointDraft)}>
-            <p className="text-xs text-muted">
-              本机或局域网 HTTP 网关，密钥与对话仅在本地网络传输。
-            </p>
+            <p className="text-xs text-muted">这个地址使用 HTTP，密钥和消息会以明文发给该服务。</p>
           </Disclosure>
         </div>
       </Disclosure>
@@ -262,7 +260,7 @@ export function ManageScreen({
             {connection.activeModelVision && (
               <span
                 title="支持识别 JD 截图与简历图片"
-                className="inline-flex shrink-0 items-center gap-1 rounded-label bg-brand-soft px-1.5 py-0.5 text-[11px] font-medium text-brand-text"
+                className="inline-flex shrink-0 items-center gap-1 rounded-label bg-brand-soft px-1.5 py-0.5 text-xs font-medium text-brand-text"
               >
                 <Eye className="size-3" />
                 看图
@@ -354,11 +352,11 @@ export function ManageScreen({
         </div>
       </Disclosure>
 
-      {/* 5. 监督方式 */}
+      {/* 5. 定制确认方式 */}
       <div className="grid gap-2">
-        <span className="text-xs font-medium text-muted">监督方式</span>
+        <span className="text-xs font-medium text-muted">定制确认方式</span>
         <SegmentedControl
-          label="监督方式"
+          label="定制确认方式"
           options={oversightOptions}
           value={connection.oversight}
           onValueChange={(oversight) => void update.mutateAsync({ oversight })}
@@ -370,13 +368,15 @@ export function ManageScreen({
       </div>
 
       {/* 6. 本机保留项 */}
-      <div className="grid divide-y divide-edge rounded-panel border border-edge bg-subtle/60 px-3">
+      <div className="grid divide-y divide-edge border-y border-edge">
         <div className="flex items-center justify-between gap-3 py-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <KeyRound className="size-4 shrink-0 text-muted" />
             <div className="min-w-0">
-              <p className="text-xs font-medium text-ink">本机密钥</p>
-              <p className="text-[11px] text-muted">
+              <p className="text-xs font-medium text-ink">
+                {connection.credential.kind === "none" ? "当前连接" : "本机密钥"}
+              </p>
+              <p className="text-xs text-muted">
                 {connection.credential.kind === "sealed"
                   ? "已加密保存在本机"
                   : connection.credential.kind === "env"
@@ -392,62 +392,63 @@ export function ManageScreen({
                 ? `断开 ${meta.name} 连接？`
                 : `清除本机保存的 ${meta.name} 密钥？`
             }
-            description="清除后可随时重新粘贴密钥，不会影响你的事实库与简历。"
+            description="断开后，助手将无法使用这个连接。事实库和简历保持不变。"
             confirmLabel={connection.credential.kind === "none" ? "确认断开" : "确认清除"}
             onConfirm={async () => {
               await removeKey.mutateAsync(activeId);
-              showSuccess("已清除该服务商连接");
+              showSuccess("已断开连接");
             }}
           />
         </div>
 
-        <div className="flex items-center justify-between gap-3 py-2.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <MessageSquare className="size-4 shrink-0 text-muted" />
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-ink">助手对话统计</p>
-              <p className="text-[11px] text-muted">
-                {connection.chatCount === 0
-                  ? "暂无对话记录"
-                  : `已进行 ${connection.chatCount} 轮对话`}
-              </p>
+        {connection.chatCount > 0 && (
+          <div className="flex items-center justify-between gap-3 py-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <MessageSquare className="size-4 shrink-0 text-muted" />
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-ink">助手对话统计</p>
+                <p className="text-xs text-muted">已进行 {connection.chatCount} 轮对话</p>
+              </div>
             </div>
+            <ConfirmPill
+              triggerLabel="清空"
+              title="清空对话次数统计？"
+              description="不会影响已保存的事实库、岗位与简历。"
+              confirmLabel="确认清空"
+              onConfirm={async () => {
+                await clearChats.mutateAsync();
+                showSuccess("已清空对话统计");
+              }}
+            />
           </div>
-          <ConfirmPill
-            triggerLabel="清空"
-            disabled={connection.chatCount === 0}
-            title="清空助手对话统计记录？"
-            description="不会影响已保存的事实库、岗位与简历。"
-            confirmLabel="确认清空"
-            onConfirm={async () => {
-              await clearChats.mutateAsync();
-              showSuccess("已清空对话统计");
-            }}
-          />
-        </div>
+        )}
       </div>
 
       {/* 7. 隐私发送范围（折叠次级项） */}
       <div className="grid gap-2">
         <button
           type="button"
+          aria-expanded={privacyOpen}
           onClick={() => setPrivacyOpen((open) => !open)}
           className="inline-flex items-center gap-1.5 text-xs text-muted transition-colors hover:text-ink"
         >
           <Shield className="size-3.5" />
-          对话上下文（排除电话和邮箱字段）
+          对话发送范围
           <ChevronDown
             className={cn("size-3.5 transition-transform", privacyOpen && "rotate-180")}
           />
         </button>
         <Disclosure open={privacyOpen}>
-          <div className="rounded-control border border-edge bg-panel p-3">
+          <div className="py-1">
+            <p className="mb-2 text-xs text-muted">
+              附带的条目不含电话和邮箱字段。消息正文会原样发送。
+            </p>
             <SegmentedControl
-              label="上下文发送范围"
+              label="发送范围"
               value={connection.sendingScope}
               onValueChange={(sendingScope) => void update.mutateAsync({ sendingScope })}
               options={[
-                { value: "profile-without-contacts", label: "附带职业事实" },
+                { value: "profile-without-contacts", label: "附带事实库条目" },
                 { value: "conversation", label: "仅对话" },
               ]}
             />

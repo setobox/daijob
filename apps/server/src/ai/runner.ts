@@ -160,7 +160,7 @@ export async function* streamAssistantReply(params: {
 }): AsyncGenerator<{ type: "delta"; text: string } | { type: "error"; message: string }> {
   const view = params.agentStore.getView();
   if (!view.connected || !view.activeProvider || !view.model) {
-    yield { type: "error", message: "尚未配置可用的智能体模型，请先完成连接。" };
+    yield { type: "error", message: "请先在「设置 → AI 助手」里连接模型。" };
     return;
   }
 

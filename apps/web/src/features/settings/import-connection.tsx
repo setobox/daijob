@@ -26,6 +26,8 @@ const provider = z
 
 function ConnectionForm({ current }: { current: z.infer<typeof provider> }) {
   const client = useQueryClient();
+  const [endpoint, setEndpoint] = useState(current?.endpoint ?? "");
+  const [model, setModel] = useState(current?.model ?? "");
   const [images, setImages] = useState(current?.supportsImages ?? false);
   const save = useMutation({
     mutationFn: (data: FormData) => {
@@ -83,14 +85,23 @@ function ConnectionForm({ current }: { current: z.infer<typeof provider> }) {
             type="url"
             name="endpoint"
             required
-            defaultValue={current?.endpoint}
+            value={endpoint}
+            onChange={(event) => setEndpoint(event.target.value)}
             placeholder="服务根地址，通常以 /v1 结尾"
           />
         )}
       </Field>
       <div className="grid gap-3 @xl:grid-cols-2">
         <Field label="识别模型">
-          {(props) => <Input {...props} name="model" required defaultValue={current?.model} />}
+          {(props) => (
+            <Input
+              {...props}
+              name="model"
+              required
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+            />
+          )}
         </Field>
         <Field label="密钥环境变量名" description="只填变量名，无需密钥时留空。">
           {(props) => (
@@ -109,7 +120,7 @@ function ConnectionForm({ current }: { current: z.infer<typeof provider> }) {
           <Checkbox checked={images} onCheckedChange={(checked) => setImages(checked === true)} />
           模型支持图片
         </label>
-        <Button type="submit" loading={save.isPending}>
+        <Button type="submit" disabled={!endpoint.trim() || !model.trim()} loading={save.isPending}>
           保存识别配置
         </Button>
       </div>
@@ -150,12 +161,13 @@ export function ImportConnection({ initiallyOpen }: { initiallyOpen: boolean }) 
         <div className="pb-4">
           {settings.isPending ? (
             <div role="status" aria-label="正在读取识别配置">
-              <Skeleton className="h-28 w-full" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="mt-3 h-9 w-full" />
             </div>
           ) : settings.isError ? (
-            <div role="alert" className="text-danger">
-              无法读取识别配置。
-              <Button variant="ghost" onClick={() => void settings.refetch()}>
+            <div role="alert" className="flex flex-wrap items-center gap-3 text-danger">
+              无法读取识别配置，请检查本地服务。
+              <Button variant="secondary" size="sm" onClick={() => void settings.refetch()}>
                 重试
               </Button>
             </div>

@@ -24,7 +24,7 @@ export function AgentConnection({ onConnected }: { onConnected?: () => void }) {
         role="alert"
         className="flex items-center justify-between gap-3 rounded-panel border border-edge bg-danger-soft px-3.5 py-3 text-xs text-danger"
       >
-        <span>无法读取智能体配置，请确认本地服务正在运行。</span>
+        <span>无法读取助手设置，请确认本地服务正在运行。</span>
         <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>
           重试
         </Button>

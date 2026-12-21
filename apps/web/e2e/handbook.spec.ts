@@ -136,13 +136,18 @@ test("读取识别配置失败后可重试并保存", async ({ page }) => {
   await page.getByRole("button", { name: /^简历识别/ }).click();
   const loading = page.getByRole("status", { name: "正在读取识别配置" });
   await expect(loading).toBeVisible();
-  await loading.scrollIntoViewIfNeeded();
+  await expect(loading.locator("span").first()).toBeVisible();
+  await expect(loading.locator("..").locator("..")).toHaveCSS("opacity", "1");
+  await loading.evaluate((element) => element.scrollIntoView({ block: "center" }));
   await page.screenshot({
     path: fileURLToPath(new URL("loading.png", screens)),
     animations: "disabled",
   });
   resumeRequest();
-  await expect(page.getByText("无法读取识别配置。")).toBeVisible();
+  await expect(page.getByText("无法读取识别配置，请检查本地服务。")).toBeVisible();
+  await page
+    .getByRole("button", { name: "重试" })
+    .evaluate((element) => element.scrollIntoView({ block: "center" }));
   await page.screenshot({
     path: fileURLToPath(new URL("retry.png", screens)),
     animations: "disabled",

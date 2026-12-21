@@ -213,15 +213,15 @@ export const OVERSIGHT_META: Record<
 > = {
   strict: {
     label: "严格",
-    caption: "逐项核对计划中的改动，确认后整份应用。事实库需另行确认。",
+    caption: "核对各项改动，确认后一起应用到简历。事实库里的原文不变。",
   },
   checkpoint: {
     label: "关键节点",
-    caption: "先看完整计划，批准后应用到当前简历。可以恢复原句或撤回整次修改。",
+    caption: "先查看定制建议，确认后再修改这份简历。",
   },
   autopilot: {
     label: "自动",
-    caption: "直接应用到当前简历并标出改动。可以撤回到任务开始前。",
+    caption: "直接修改这份简历并标出改动。撤回时会覆盖之后的手动修改。",
   },
 };
 

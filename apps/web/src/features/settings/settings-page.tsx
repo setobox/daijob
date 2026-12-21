@@ -89,7 +89,7 @@ export function SettingsPage({
           <div className="flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-edge py-3">
             <div>
               <span className="font-medium">界面动效</span>
-              <p className="text-xs text-muted">减弱模式下保留加载指示器，关闭位移与展开过渡</p>
+              <p className="text-xs text-muted">减弱动效会关闭移动和展开动画，保留加载提示。</p>
             </div>
             <MotionControl value={motionPreference} onChange={onMotionChange} />
           </div>
@@ -98,11 +98,11 @@ export function SettingsPage({
         <section aria-labelledby="agent-section" className="grid gap-3">
           <div>
             <h2 id="agent-section" className="text-base font-semibold">
-              智能体
+              AI 助手
             </h2>
-            <p className="mt-0.5 text-xs text-muted">用于助手对话、拆解岗位和定制简历。</p>
+            <p className="mt-0.5 text-xs text-muted">对话、拆解岗位要求和 AI 定制共用这个模型。</p>
           </div>
-          <div className="rounded-panel border border-edge bg-panel p-4">
+          <div className="min-w-0 pt-1">
             <AgentConnection />
           </div>
         </section>
@@ -112,7 +112,7 @@ export function SettingsPage({
           <h2 id="local-data" className="text-base font-semibold">
             本机数据与隐私
           </h2>
-          <div className="rounded-panel border border-edge bg-subtle/60 p-4 text-xs leading-relaxed text-muted">
+          <div className="text-sm leading-relaxed text-muted">
             <p>
               经历、岗位和简历保存在本机（默认
               ~/.daijob）。备份时请保留数据库、附件、岗位与简历文件。

@@ -96,9 +96,8 @@ export function SetupScreen({
   return (
     <form onSubmit={(event) => void handleSubmit(event)} className="grid gap-4">
       <div className="grid gap-1">
-        <p className="text-sm font-medium text-ink">粘贴 API 密钥即可连接</p>
         <p className="text-xs leading-relaxed text-muted">
-          在本机识别密钥格式。请核对服务商，连接时会向所选地址发送密钥。
+          密钥格式在本机识别。连接时会把密钥发到所选地址，请先核对服务商。
         </p>
       </div>
 
@@ -120,9 +119,7 @@ export function SetupScreen({
             type={showKey ? "text" : "password"}
             autoComplete="off"
             spellCheck={false}
-            placeholder={
-              isCustom ? "API 密钥（本机 Ollama 可留空）" : "粘贴 sk-... / AIza... 等密钥"
-            }
+            placeholder={isCustom ? "API 密钥（本机 Ollama 可留空）" : "粘贴 API 密钥"}
             value={apiKey}
             onChange={(event) => {
               setApiKey(event.target.value);
@@ -173,9 +170,7 @@ export function SetupScreen({
               </>
             ) : (
               <span className="text-muted">
-                {isAmbiguous
-                  ? "请选择这个密钥对应的服务商"
-                  : "选择服务商（或直接粘贴密钥自动识别）"}
+                {isAmbiguous ? "请选择这个密钥对应的服务商" : "选择服务商"}
               </span>
             )}
           </span>

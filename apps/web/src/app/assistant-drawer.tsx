@@ -1,5 +1,5 @@
-import { AGENT_PROVIDERS, OVERSIGHT_META, type AgentChatMessage } from "@daijob/core/schema";
-import { ArrowUp, Settings2, Sparkles, Square, Trash2, X } from "lucide-react";
+import { AGENT_PROVIDERS, type AgentChatMessage } from "@daijob/core/schema";
+import { ArrowUp, Settings2, MessageSquare, Square, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { useLocation } from "react-router";
@@ -70,7 +70,7 @@ export function AssistantDrawer() {
       });
 
       if (!response.ok || !response.body) {
-        throw new Error("请求智能体失败，请检查配置或网络。");
+        throw new Error("无法连接模型，请检查密钥、服务地址和网络。");
       }
 
       const reader = response.body.getReader();
@@ -122,7 +122,7 @@ export function AssistantDrawer() {
     >
       <div className="flex min-h-rail items-center justify-between gap-2 border-b border-edge px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <Sparkles aria-hidden="true" className="size-4 shrink-0 text-brand-text" />
+          <MessageSquare aria-hidden="true" className="size-4 shrink-0" />
           <SheetTitle className="truncate text-sm font-semibold">AI 助手</SheetTitle>
           {isConnected && connection?.activeProvider && !showConfig && (
             <span className="inline-flex min-w-0 items-center gap-1.5 rounded-label bg-subtle px-2 py-0.5 text-[11px] text-muted">
@@ -154,11 +154,11 @@ export function AssistantDrawer() {
             </Tooltip>
           )}
           {isConnected && (
-            <Tooltip label={showConfig ? "返回对话" : "智能体设置"}>
+            <Tooltip label={showConfig ? "返回对话" : "助手设置"}>
               <Button
                 variant={showConfig ? "secondary" : "ghost"}
                 size="icon-sm"
-                aria-label={showConfig ? "返回对话" : "智能体设置"}
+                aria-label={showConfig ? "返回对话" : "助手设置"}
                 onClick={() => setShowConfig((prev) => !prev)}
               >
                 <Settings2 className="size-4" />
@@ -182,24 +182,29 @@ export function AssistantDrawer() {
           <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto p-4">
             {messages.length === 0 ? (
               <div className="grid gap-3 pt-4">
-                <p className="text-sm font-medium text-ink">基于你本机的职业事实协助分析</p>
+                <p className="text-sm font-medium text-ink">
+                  {connection?.sendingScope === "conversation"
+                    ? "对话不附带事实库条目"
+                    : "对话最多附带 30 条事实库记录"}
+                </p>
                 <p className="text-xs leading-relaxed text-muted">
-                  当前监督方式：
-                  <span className="font-medium text-ink">
-                    {OVERSIGHT_META[connection?.oversight ?? "checkpoint"].label}
-                  </span>
-                  。对话中附带的职业事实会排除电话和邮箱字段。请留意消息正文中的个人信息。
+                  {connection?.sendingScope !== "conversation" &&
+                    "附带的记录不含独立的电话和邮箱字段。"}
+                  消息正文会原样发给模型，请检查个人信息。
                 </p>
                 <div className="grid gap-1.5 pt-1">
-                  {[
-                    "帮我梳理当前事实库里最亮眼的 3 段项目成果",
-                    "看看我的技能列表还有哪些缺少项目实战支撑",
-                  ].map((prompt) => (
+                  {(connection?.sendingScope === "conversation"
+                    ? [
+                        "我会贴一份岗位描述，帮我列出需要哪些项目经验。",
+                        "我会贴两段项目经历，帮我找出重复的内容。",
+                      ]
+                    : ["哪些项目提到了我负责的工作，但没写结果？", "哪些技能还没有对应的项目经历？"]
+                  ).map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
                       onClick={() => setDraft(prompt)}
-                      className="rounded-control border border-edge bg-subtle/60 px-3 py-2 text-left text-xs text-ink transition-colors hover:bg-subtle"
+                      className="border-t border-edge py-2 text-left text-sm text-brand-text hover:underline"
                     >
                       {prompt}
                     </button>
@@ -212,12 +217,11 @@ export function AssistantDrawer() {
                   key={idx}
                   className={cn(
                     "rounded-panel px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap",
-                    item.role === "user"
-                      ? "ml-6 bg-brand-soft text-ink"
-                      : "mr-2 border border-edge bg-subtle/50 text-ink",
+                    item.role === "user" ? "ml-6 bg-brand-soft text-ink" : "mr-2 px-0 text-ink",
                   )}
                 >
-                  {item.content || (isStreaming && idx === messages.length - 1 ? "正在思考…" : "")}
+                  {item.content ||
+                    (isStreaming && idx === messages.length - 1 ? "正在等待回复…" : "")}
                 </div>
               ))
             )}
@@ -242,7 +246,8 @@ export function AssistantDrawer() {
               <Textarea
                 rows={2}
                 aria-label="消息"
-                placeholder="输入问题，Enter 发送，Shift+Enter 换行…"
+                placeholder="输入问题…"
+                aria-keyshortcuts="Enter Shift+Enter"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
