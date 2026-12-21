@@ -37,7 +37,7 @@ export function ActionSamples() {
             {["默认", "悬停", "聚焦"].map((state, i) => (
               <Specimen key={state} label={state}>
                 <Input
-                  aria-label={state + "状态示例"}
+                  aria-label={state + "状态"}
                   readOnly
                   value="输入框"
                   className={

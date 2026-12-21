@@ -20,7 +20,7 @@ const hoverClasses = {
 };
 export function ButtonSamples() {
   const [variant, setVariant] = useState<NonNullable<ButtonProps["variant"]>>("primary");
-  const demo = () => showSuccess("操作已完成");
+  const reportSuccess = () => showSuccess("操作已完成");
   return (
     <Card heading="按钮" divided>
       <div className="grid gap-4">
@@ -38,16 +38,16 @@ export function ButtonSamples() {
           ))}
         </Specimen>
         <Specimen label={`${variants.find((item) => item.value === variant)?.label} · 交互状态`}>
-          <Button variant={variant} onClick={demo}>
+          <Button variant={variant} onClick={reportSuccess}>
             默认
           </Button>
-          <Button variant={variant} className={hoverClasses[variant]} onClick={demo}>
+          <Button variant={variant} className={hoverClasses[variant]} onClick={reportSuccess}>
             悬停
           </Button>
           <Button
             variant={variant}
             className="outline-2 outline-offset-2 outline-focus"
-            onClick={demo}
+            onClick={reportSuccess}
           >
             聚焦
           </Button>
@@ -60,18 +60,18 @@ export function ButtonSamples() {
         </Specimen>
         <Specimen label="尺寸与图标">
           {(["sm", "md", "lg"] as const).map((size, index) => (
-            <Button key={size} variant="secondary" size={size} onClick={demo}>
+            <Button key={size} variant="secondary" size={size} onClick={reportSuccess}>
               {["小", "标准", "大"][index]}
             </Button>
           ))}
           <Separator vertical />
-          <IconButton size="icon-sm" aria-label="复制" onClick={demo}>
+          <IconButton size="icon-sm" aria-label="复制" onClick={reportSuccess}>
             <Copy className="size-3.5" />
           </IconButton>
-          <IconButton aria-label="收藏" onClick={demo}>
+          <IconButton aria-label="收藏" onClick={reportSuccess}>
             <Bookmark className="size-4" />
           </IconButton>
-          <IconButton size="icon-lg" aria-label="筛选" onClick={demo}>
+          <IconButton size="icon-lg" aria-label="筛选" onClick={reportSuccess}>
             <SlidersHorizontal className="size-5" />
           </IconButton>
           <Button asChild size="sm" variant="ghost">

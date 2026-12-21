@@ -21,9 +21,9 @@ export function SurfaceSamples({ openAssistant }: { openAssistant: () => void })
   const formId = useId();
   function undoSample() {
     setIncluded(false);
-    showUndo("已移除示例标签", () => {
+    showUndo("已移除标签", () => {
       setIncluded(true);
-      showSuccess("已恢复示例标签");
+      showSuccess("已恢复标签");
     });
   }
   return (
@@ -67,8 +67,8 @@ export function SurfaceSamples({ openAssistant }: { openAssistant: () => void })
               </form>
             </Dialog>
             <AlertDialog
-              title="移除示例标签？"
-              description="标签将从这组示例中移除。你可以在通知中撤销。"
+              title="移除标签？"
+              description="移除后可以在通知中撤销。"
               trigger={
                 <Button variant="secondary" disabled={!included}>
                   <Trash2 className="size-4" />
@@ -122,7 +122,7 @@ export function SurfaceSamples({ openAssistant }: { openAssistant: () => void })
               variant="secondary"
               onClick={included ? undoSample : () => setIncluded(true)}
             >
-              {included ? "可撤销通知" : "恢复示例标签"}
+              {included ? "可撤销通知" : "恢复标签"}
             </Button>
           </Specimen>
         </div>
@@ -141,11 +141,7 @@ export function SurfaceSamples({ openAssistant }: { openAssistant: () => void })
                   heading="还没有标签"
                   description="为职业事实添加标签，方便之后筛选。"
                   action={
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => showSuccess("已添加示例标签")}
-                    >
+                    <Button size="sm" variant="secondary" onClick={() => showSuccess("已添加标签")}>
                       添加标签
                     </Button>
                   }

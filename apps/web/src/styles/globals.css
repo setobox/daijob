@@ -21,15 +21,46 @@
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
+
+  /* 仅键盘导航时绘制焦点环，鼠标点击与程序聚焦不闪现杂框 */
+  [data-focus-source="pointer"] :focus-visible,
+  [data-focus-source="program"] :focus-visible {
+    outline: none;
+  }
+
+  input::-ms-reveal,
+  input::-ms-clear {
+    display: none;
+  }
+
+  /* 克制细圆角滚动条 */
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--muted) 28%, transparent);
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--muted) 48%, transparent);
+    border: 3px solid transparent;
+    background-clip: padding-box;
+  }
 }
 
 @layer components {
   .assistant-drawer[data-state="open"] {
-    animation: slide-in var(--duration-ui) ease-out;
+    animation: slide-in var(--duration-base) var(--ease-punchy);
   }
 
   .assistant-drawer[data-state="closed"] {
-    animation: slide-out var(--duration-ui) ease-out;
+    animation: slide-out var(--duration-quick) var(--ease-punchy);
   }
 
   @keyframes slide-in {
@@ -49,6 +80,29 @@
       transform: translateX(100%);
     }
   }
+
+  @keyframes dot-pulse {
+    0%,
+    80%,
+    100% {
+      opacity: 0.25;
+      transform: scale(0.8);
+    }
+    40% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  .loading-dot {
+    animation: dot-pulse 1.05s var(--ease-settle) infinite both;
+  }
+  .loading-dot:nth-child(2) {
+    animation-delay: 140ms;
+  }
+  .loading-dot:nth-child(3) {
+    animation-delay: 280ms;
+  }
 }
 
 @media (max-width: 767px) {
@@ -63,8 +117,19 @@
   }
 }
 
+/* 三态动效偏好兜底：减弱模式下关闭装饰与位移动效，保留 .busy-indicator 防止界面假死 */
+[data-reduced-motion="1"] *:not(.busy-indicator):not(.busy-indicator *),
+[data-reduced-motion="1"] *:not(.busy-indicator):not(.busy-indicator *)::before,
+[data-reduced-motion="1"] *:not(.busy-indicator):not(.busy-indicator *)::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .assistant-drawer[data-state] {
+  :root:not([data-reduced-motion="0"]) .assistant-drawer[data-state] {
     animation: none;
   }
 }

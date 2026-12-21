@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-const dir = new URL("../../../test-results/screens/w1.1/", import.meta.url);
+const dir = new URL("../../../test-results/screens/design/", import.meta.url);
 test.use({ baseURL: process.env.DAIJOB_E2E_URL });
 
 function contrast(foreground: string, background: string) {

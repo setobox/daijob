@@ -1,8 +1,5 @@
 import { CircleCheck, CircleAlert, Undo2 } from "lucide-react";
 import { toast, Toaster } from "sonner";
-export function showComingSoon() {
-  toast("即将推出");
-}
 export function showSuccess(message: string) {
   return toast.success(message);
 }

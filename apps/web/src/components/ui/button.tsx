@@ -1,22 +1,22 @@
 import { Slot, Slottable } from "@radix-ui/react-slot";
 import type { ComponentPropsWithRef } from "react";
 import { cn } from "../../lib/class-name.ts";
-import { Spinner } from "./spinner.tsx";
+import { LoadingDots } from "./loading-dots.tsx";
 
 const variants = {
   primary: "border-transparent bg-action text-on-action",
-  secondary: "border-control-edge bg-panel text-ink",
+  secondary: "border-edge bg-panel text-ink",
   ghost: "border-transparent text-muted",
   danger: "border-transparent bg-danger-action text-on-danger",
 };
 const hover = {
   primary: "hover:bg-action-hover",
-  secondary: "hover:bg-subtle",
+  secondary: "hover:bg-subtle hover:border-control-edge",
   ghost: "hover:bg-subtle hover:text-ink",
   danger: "hover:bg-danger-action-hover",
 };
 const sizes = {
-  sm: "min-h-8 gap-1.5 px-2 text-xs",
+  sm: "min-h-8 gap-1.5 px-2.5 text-xs",
   md: "min-h-9 gap-2 px-3 text-sm",
   lg: "min-h-11 gap-2 px-4 text-sm",
   "icon-sm": "size-8",
@@ -29,6 +29,10 @@ export type ButtonProps = ComponentPropsWithRef<"button"> & {
   loading?: boolean;
   asChild?: boolean;
 };
+
+/**
+ * 加载时保留文案占位，避免按钮宽度变化。
+ */
 export function Button({
   variant = "primary",
   size = "md",
@@ -42,15 +46,19 @@ export function Button({
 }: ButtonProps) {
   const blocked = disabled || loading;
   const classes = cn(
-    "inline-flex shrink-0 items-center justify-center rounded-control border font-medium motion-safe:transition-colors",
+    "relative inline-flex shrink-0 items-center justify-center rounded-control border font-medium transition-colors active:scale-[0.985]",
     variants[variant],
     sizes[size],
     !blocked && hover[variant],
-    disabled && "cursor-not-allowed opacity-55",
-    loading && !disabled && "cursor-wait",
+    disabled && "cursor-not-allowed opacity-50 active:scale-100",
+    loading && !disabled && "cursor-wait active:scale-100",
     className,
   );
-  const indicator = loading && <Spinner className="delayed-indicator" />;
+  const indicator = loading && (
+    <span className="pointer-events-none absolute inset-0 grid place-items-center">
+      <LoadingDots />
+    </span>
+  );
   if (asChild)
     return (
       <Slot
@@ -66,8 +74,16 @@ export function Button({
           },
         })}
       >
+        <Slottable child={children}>
+          {(content) =>
+            loading ? (
+              <span className="inline-flex items-center gap-[inherit] opacity-0">{content}</span>
+            ) : (
+              content
+            )
+          }
+        </Slottable>
         {indicator}
-        <Slottable>{children}</Slottable>
       </Slot>
     );
   return (
@@ -78,8 +94,12 @@ export function Button({
       aria-busy={loading || undefined}
       className={classes}
     >
+      <span
+        className={cn("inline-flex items-center justify-center gap-1.5", loading && "opacity-0")}
+      >
+        {children}
+      </span>
       {indicator}
-      {children}
     </button>
   );
 }

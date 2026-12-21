@@ -3,85 +3,110 @@
   --font-ui:
     system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC",
     sans-serif;
-  --background: #fafaf9;
+
+  /* 5 级暖纸扁平表面阶梯（静态卡片零投影） */
+  --background: #f8f7f4;
   --surface: #ffffff;
-  --surface-raised: #f4f4f2;
-  --edge: #e4e6e7;
-  --control-edge: #818a95;
+  --surface-raised: #f1efea;
+  --edge: #e3e0d8;
+  --track: #e6e3da;
+  --control-edge: #939aa3;
+
   --foreground: #1f2328;
-  --muted: #5f6670;
-  --brand: #1c7ed6;
+  --muted: #5c636d;
+
+  /* Daijob 品牌双色：DAI 蓝 + JOB 青绿 */
+  --brand: #176fbd;
   --brand-mark: #176fbd;
   --on-brand-mark: #ffffff;
   --brand-accent: #0b9c9b;
-  --brand-text: #1762a7;
-  --brand-soft: #eaf3fc;
-  --accent-soft: #e9f6f4;
+  --brand-text: #155fa2;
+  --brand-soft: #e9f2fc;
+  --accent-soft: #e6f5f3;
+
   --action: #176fbd;
   --action-hover: #125fa5;
   --on-action: #ffffff;
+
   --success: #08746d;
-  --success-soft: #e8f6f2;
+  --success-soft: #e6f5f1;
   --warning: #875312;
-  --warning-soft: #fff3dc;
+  --warning-soft: #fdf2db;
   --danger: #b12734;
   --danger-soft: #fcecee;
   --danger-action: #b12734;
   --danger-action-hover: #951f2a;
   --on-danger: #ffffff;
-  --info: #1762a7;
-  --info-soft: #eaf3fc;
+  --info: #155fa2;
+  --info-soft: #e9f2fc;
+
   --focus: #176fbd;
-  --scrim: rgb(18 26 35 / 20%);
-  --shadow-low: 0 1px 2px rgb(31 35 40 / 6%);
-  --shadow-high: 0 8px 24px rgb(31 35 40 / 12%);
+  --scrim: rgb(25 28 32 / 24%);
+  --shadow-low: none;
+  --shadow-high: 0 8px 24px rgb(25 28 32 / 10%);
+
   --radius-label: 6px;
   --radius-control: 8px;
   --radius-panel: 12px;
   --radius-feature: 16px;
+
   --space-unit: 4px;
   --page-gutter: calc(8 * var(--space-unit));
   --page-max: 1280px;
   --measure: 360px;
   --select-menu-width: 360px;
-  --empty-offset: clamp(calc(24 * var(--space-unit)), 21dvh, calc(48 * var(--space-unit)));
+  --empty-offset: clamp(calc(20 * var(--space-unit)), 18dvh, calc(42 * var(--space-unit)));
   --rail: 56px;
-  --rail-expanded: 200px;
-  --assistant: 360px;
-  --duration-ui: 180ms;
+  --rail-expanded: 204px;
+  --assistant: 380px;
+
+  --duration-quick: 140ms;
+  --duration-ui: 200ms;
+  --duration-base: 260ms;
+  --ease-punchy: cubic-bezier(0.2, 0, 0, 1);
+  --ease-settle: cubic-bezier(0.3, 0, 0.55, 1);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  /* 5 级暖炭扁平表面阶梯 */
   --background: #111214;
-  --surface: #1a1b1e;
-  --surface-raised: #222327;
-  --edge: #31343a;
-  --control-edge: #707883;
-  --foreground: #e6e6e6;
-  --muted: #9aa0a6;
+  --surface: #18191d;
+  --surface-raised: #212328;
+  --edge: #2d3037;
+  --track: #2a2d34;
+  --control-edge: #6f7782;
+
+  --foreground: #e8e9ec;
+  --muted: #9aa1aa;
+
   --brand: #4dabf7;
+  --brand-mark: #1c7ed6;
   --brand-accent: #00bebd;
-  --brand-text: #7abff9;
-  --brand-soft: #1c3044;
-  --accent-soft: #1a3434;
+  --brand-text: #7cc0fa;
+  --brand-soft: #1a2d40;
+  --accent-soft: #163333;
+
   --action: #4dabf7;
-  --action-hover: #75bef9;
-  --on-action: #102234;
+  --action-hover: #74befa;
+  --on-action: #0f2031;
+
   --success: #6cd0bd;
-  --success-soft: #1a3532;
+  --success-soft: #173330;
   --warning: #f0bb67;
-  --warning-soft: #392d20;
+  --warning-soft: #382c1f;
   --danger: #ff9ba5;
-  --danger-soft: #3c262e;
+  --danger-soft: #3b252d;
   --danger-action: #b83643;
   --danger-action-hover: #ca414e;
+  --on-danger: #ffffff;
   --info: #8cc7fa;
-  --info-soft: #1c3044;
+  --info-soft: #1a2d40;
+
   --focus: #78c4ff;
-  --scrim: rgb(0 0 0 / 48%);
+  --scrim: rgb(0 0 0 / 50%);
   --shadow-low: none;
-  --shadow-high: none;
+  --shadow-high: 0 10px 28px rgb(0 0 0 / 38%);
 }
 
 @theme inline {
@@ -89,6 +114,7 @@
   --color-canvas: var(--background);
   --color-panel: var(--surface);
   --color-subtle: var(--surface-raised);
+  --color-track: var(--track);
   --color-edge: var(--edge);
   --color-control-edge: var(--control-edge);
   --color-ink: var(--foreground);
@@ -131,5 +157,5 @@
   --spacing-rail-expanded: var(--rail-expanded);
   --spacing-assistant: var(--assistant);
   --default-transition-duration: var(--duration-ui);
-  --default-transition-timing-function: ease-out;
+  --default-transition-timing-function: var(--ease-punchy);
 }

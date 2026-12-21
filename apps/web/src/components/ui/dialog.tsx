@@ -4,7 +4,7 @@ import { useRef, type ReactNode, type ReactElement, type ComponentProps } from "
 import { IconButton } from "./icon-button.tsx";
 
 const formControls =
-  'input:not([type="hidden"]), textarea, select, [role="combobox"], [role="checkbox"], [role="switch"], [role="radio"], [contenteditable="true"]';
+  '[data-dialog-initial], input:not([type="hidden"]), textarea, select, [role="combobox"], [role="checkbox"], [role="switch"], [role="radio"], [contenteditable="true"]';
 
 function canFocus(element: HTMLElement) {
   return (

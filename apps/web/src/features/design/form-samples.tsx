@@ -47,7 +47,7 @@ export function FormSamples() {
         divided
         action={
           <SegmentedControl
-            label="文本示例状态"
+            label="文本控件状态"
             options={sampleStates}
             value={textState}
             onValueChange={setTextState}
@@ -93,7 +93,7 @@ export function FormSamples() {
         divided
         action={
           <SegmentedControl
-            label="选项示例状态"
+            label="选项控件状态"
             options={sampleStates}
             value={state}
             onValueChange={setState}

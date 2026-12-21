@@ -161,7 +161,7 @@ it("加载中的按钮阻止重复提交，复用为链接时也阻止激活", a
   render(
     <>
       <Button loading onClick={action}>
-        保存
+        加载
       </Button>
       <Button asChild loading>
         <a href="#preview" onClick={action}>
@@ -170,8 +170,11 @@ it("加载中的按钮阻止重复提交，复用为链接时也阻止激活", a
       </Button>
     </>,
   );
-  const submit = screen.getByRole("button", { name: /保存/ });
-  const link = screen.getByRole("link", { name: /预览/ });
+  const submit = screen.getByRole("button", { name: "加载" });
+  const link = screen.getByRole("link", { name: "预览" });
+  for (const control of [submit, link]) {
+    expect(within(control).getByRole("status").closest('[aria-hidden="true"]')).toBeNull();
+  }
   expect(submit.getAttribute("aria-busy")).toBe("true");
   expect(link.getAttribute("aria-disabled")).toBe("true");
   await user.click(submit);
